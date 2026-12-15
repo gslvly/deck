@@ -47,11 +47,12 @@ type aliveInfoItem struct {
 }
 
 type ptySession struct {
-	sid       int
-	pid       int
-	cmd       *exec.Cmd
-	ptmx      *os.File
-	shellName string
+	sid        int
+	pid        int
+	initialCwd string
+	cmd        *exec.Cmd
+	ptmx       *os.File
+	shellName  string
 
 	// Per-session ordered write queue so large pastes never block the bridge loop.
 	writeMu     sync.Mutex
@@ -66,14 +67,15 @@ type ptySession struct {
 	done chan struct{}
 }
 
-func newPTYSession(sid int, cmd *exec.Cmd, ptmx *os.File, shellName string) *ptySession {
+func newPTYSession(sid int, initialCwd string, cmd *exec.Cmd, ptmx *os.File, shellName string) *ptySession {
 	s := &ptySession{
-		sid:       sid,
-		pid:       cmd.Process.Pid,
-		cmd:       cmd,
-		ptmx:      ptmx,
-		shellName: shellName,
-		done:      make(chan struct{}),
+		sid:        sid,
+		pid:        cmd.Process.Pid,
+		initialCwd: initialCwd,
+		cmd:        cmd,
+		ptmx:       ptmx,
+		shellName:  shellName,
+		done:       make(chan struct{}),
 	}
 	s.writeCond = sync.NewCond(&s.writeMu)
 	go s.writeLoop()
@@ -232,7 +234,7 @@ func (m *ptyManager) Spawn(cwd string, cols, rows int) (spawnResult, error) {
 	}
 
 	shellName := filepath.Base(m.shell)
-	s := newPTYSession(sid, cmd, ptmx, shellName)
+	s := newPTYSession(sid, dir, cmd, ptmx, shellName)
 
 	m.mu.Lock()
 	m.sessions[sid] = s
@@ -533,6 +535,9 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 
 	if cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", s.pid)); err == nil {
 		item.Cwd = &cwd
+	} else if s.initialCwd != "" {
+		fallback := s.initialCwd
+		item.Cwd = &fallback
 	}
 
 	statBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", s.pid))
@@ -545,11 +550,19 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 	}
 
 	item.Busy = true
+	fgPID := tpgid
 	fg := "?"
-	if commBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", tpgid)); err == nil {
+	if isProcMissingOrZombie(fgPID) {
+		// In pipelines where the process-group leader has exited (e.g. `true | sleep 30`),
+		// find another live member of process group tpgid.
+		if alt := findProcessInGroup(tpgid, s.pid); alt > 0 {
+			fgPID = alt
+		}
+	}
+	if commBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", fgPID)); err == nil {
 		fg = strings.TrimSpace(string(commBytes))
 	}
-	if cmdlineBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", tpgid)); err == nil {
+	if cmdlineBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", fgPID)); err == nil {
 		argv := splitNullArgs(cmdlineBytes)
 		if guess := prettyCmd(fg, argv); guess != "" {
 			fg = guess
@@ -557,28 +570,68 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 	}
 	item.Fg = &fg
 
-	if fgCwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", tpgid)); err == nil {
+	if fgCwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", fgPID)); err == nil {
 		item.Cwd = &fgCwd
 	}
 
 	return item
 }
 
-func parseProcTPGID(stat string) (int, bool) {
+func parseProcStatFields(stat string) (state byte, pgrp int, tpgid int, ok bool) {
 	idx := strings.LastIndexByte(stat, ')')
 	if idx < 0 || idx+2 >= len(stat) {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	fields := strings.Fields(stat[idx+2:])
-	// After ") ", field[0]=state (field 3), ..., field[5]=tpgid (field 8).
-	if len(fields) <= 5 {
-		return 0, false
+	// After ") ", field[0]=state (3), field[1]=ppid (4), field[2]=pgrp (5), ..., field[5]=tpgid (8).
+	if len(fields) <= 5 || len(fields[0]) == 0 {
+		return 0, 0, 0, false
 	}
-	v, err := strconv.Atoi(fields[5])
+	pg, err1 := strconv.Atoi(fields[2])
+	tp, err2 := strconv.Atoi(fields[5])
+	if err1 != nil || err2 != nil {
+		return 0, 0, 0, false
+	}
+	return fields[0][0], pg, tp, true
+}
+
+func parseProcTPGID(stat string) (int, bool) {
+	_, _, tpgid, ok := parseProcStatFields(stat)
+	return tpgid, ok
+}
+
+func isProcMissingOrZombie(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
-		return 0, false
+		return true
 	}
-	return v, true
+	state, _, _, ok := parseProcStatFields(string(b))
+	return !ok || state == 'Z' || state == 'X'
+}
+
+func findProcessInGroup(pgid, excludePID int) int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0
+	}
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 0 || pid == excludePID {
+			continue
+		}
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			continue
+		}
+		state, pg, _, ok := parseProcStatFields(string(b))
+		if ok && pg == pgid && state != 'Z' && state != 'X' {
+			return pid
+		}
+	}
+	return 0
 }
 
 func splitNullArgs(b []byte) []string {

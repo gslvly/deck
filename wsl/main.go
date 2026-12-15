@@ -19,6 +19,8 @@ func main() {
 		err = runHook(os.Args[2:], os.Stdin, os.Getenv)
 	case "open":
 		err = runOpen(os.Args[2:], os.Getenv)
+	case "setup":
+		err = runSetup(os.Args[2:], os.Stdout, os.Getenv)
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -40,5 +42,6 @@ func usage() {
 子命令:
   bridge [--socket <path>]   启动 WSL 桥接进程（stdin/stdout JSON 协议）
   hook [event]               接收 Claude Code hook stdin 并转发信号到 bridge
-  open [dir]                 在 Windows 端 Deck 中打开指定目录（默认当前目录）`)
+  open [dir]                 在 Windows 端 Deck 中打开指定目录（默认当前目录）
+  setup [--uninstall]        合并/卸载 Claude Code hooks 到 ~/.claude/settings.json`)
 }
