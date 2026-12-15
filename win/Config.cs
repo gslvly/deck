@@ -12,8 +12,17 @@ namespace Deck
         public string Distro { get; set; } = "Ubuntu";
         public string Bridge { get; set; } = "~/.local/bin/deck";
         public string Cwd { get; set; } = "~";
-        public List<string> Workspaces { get; set; } = new List<string>();
+
+        // Workspaces explicitly passed on CLI (--open=, --cwd=, positional args)
+        public List<string> CliWorkspaces { get; set; } = new List<string>();
+
+        // Fallback workspaces from config.json when no saved state and no CLI workspaces exist
+        public List<string> DefaultWorkspaces { get; set; } = new List<string>();
+
+        public string DataDir { get; set; } = "";
+        public string InstanceName { get; set; } = "default";
         public string SelfTestOut { get; set; } = "";
+        public int SelfTestStage { get; set; } = 0;
 
         public bool IsSelfTest => !string.IsNullOrWhiteSpace(SelfTestOut);
 
@@ -41,7 +50,7 @@ namespace Deck
                                 var s = item?.ToString()?.Trim();
                                 if (!string.IsNullOrWhiteSpace(s))
                                 {
-                                    cfg.Workspaces.Add(s);
+                                    cfg.DefaultWorkspaces.Add(s);
                                 }
                             }
                         }
@@ -53,16 +62,21 @@ namespace Deck
                 }
             }
 
-            var cliWorkspaces = new List<string>();
             if (args != null)
             {
                 foreach (var arg in args)
                 {
                     if (string.IsNullOrWhiteSpace(arg)) continue;
-                    if (arg.StartsWith("--cwd=", StringComparison.OrdinalIgnoreCase))
+                    if (arg.StartsWith("--open=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var raw = arg.Substring("--open=".Length).Trim();
+                        var decoded = UnescapeArg(raw);
+                        if (!string.IsNullOrWhiteSpace(decoded)) cfg.CliWorkspaces.Add(decoded);
+                    }
+                    else if (arg.StartsWith("--cwd=", StringComparison.OrdinalIgnoreCase))
                     {
                         var v = arg.Substring("--cwd=".Length).Trim();
-                        if (!string.IsNullOrWhiteSpace(v)) cliWorkspaces.Add(v);
+                        if (!string.IsNullOrWhiteSpace(v)) cfg.CliWorkspaces.Add(v);
                     }
                     else if (arg.StartsWith("--distro=", StringComparison.OrdinalIgnoreCase))
                     {
@@ -74,26 +88,45 @@ namespace Deck
                         var v = arg.Substring("--bridge=".Length).Trim();
                         if (!string.IsNullOrWhiteSpace(v)) cfg.Bridge = v;
                     }
+                    else if (arg.StartsWith("--data-dir=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var v = arg.Substring("--data-dir=".Length).Trim();
+                        if (!string.IsNullOrWhiteSpace(v)) cfg.DataDir = v;
+                    }
+                    else if (arg.StartsWith("--instance=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var v = arg.Substring("--instance=".Length).Trim();
+                        if (!string.IsNullOrWhiteSpace(v)) cfg.InstanceName = v;
+                    }
                     else if (arg.StartsWith("--selftest=", StringComparison.OrdinalIgnoreCase))
                     {
                         cfg.SelfTestOut = arg.Substring("--selftest=".Length).Trim();
                     }
+                    else if (arg.StartsWith("--selftest-stage=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (int.TryParse(arg.Substring("--selftest-stage=".Length).Trim(), out var stage))
+                        {
+                            cfg.SelfTestStage = stage;
+                        }
+                    }
                     else if (!arg.StartsWith("--", StringComparison.Ordinal))
                     {
-                        cliWorkspaces.Add(arg.Trim());
+                        cfg.CliWorkspaces.Add(arg.Trim());
                     }
                 }
             }
 
-            if (cliWorkspaces.Count > 0)
-            {
-                cfg.Workspaces = cliWorkspaces;
-                cfg.Cwd = cliWorkspaces[0];
-            }
-            else if (cfg.Workspaces.Count == 0)
+            if (cfg.DefaultWorkspaces.Count == 0)
             {
                 if (string.IsNullOrWhiteSpace(cfg.Cwd)) cfg.Cwd = "~";
-                cfg.Workspaces.Add(cfg.Cwd);
+                cfg.DefaultWorkspaces.Add(cfg.Cwd);
+            }
+
+            if (string.IsNullOrWhiteSpace(cfg.DataDir))
+            {
+                cfg.DataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Deck");
             }
 
             if (string.IsNullOrWhiteSpace(cfg.Bridge))
@@ -102,6 +135,19 @@ namespace Deck
             }
 
             return cfg;
+        }
+
+        private static string UnescapeArg(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            try
+            {
+                return Uri.UnescapeDataString(raw).Trim();
+            }
+            catch
+            {
+                return raw.Trim();
+            }
         }
 
         private static string GetString(Dictionary<string, object> map, string key, string fallback)

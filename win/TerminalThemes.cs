@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Terminal.Wpf;
 
@@ -76,6 +78,78 @@ namespace Deck
             var font = PickFontFamily();
             Log.Info(string.Format("Applying Campbell theme with font '{0}' size {1}", font, fontSize));
             terminal.SetTheme(CreateCampbell(), font, fontSize, BackgroundColor);
+        }
+
+        /// <summary>
+        /// Applies Campbell theme and Nerd Font only after the underlying HwndHost
+        /// (TerminalContainer.BuildWindowCore) has created its native terminal handle.
+        /// Calling SetTheme before the HWND exists is a silent no-op in Microsoft.Terminal.Wpf.
+        /// </summary>
+        public static Action ApplyCampbellWhenReady(TerminalControl terminal, short fontSize = 11, Action onApplied = null)
+        {
+            if (terminal == null) return () => { };
+
+            var done = false;
+            RoutedEventHandler onLoaded = null;
+            DependencyPropertyChangedEventHandler onVisible = null;
+            SizeChangedEventHandler onSize = null;
+            EventHandler onLayout = null;
+
+            void Detach()
+            {
+                if (onLoaded != null) terminal.Loaded -= onLoaded;
+                if (onVisible != null) terminal.IsVisibleChanged -= onVisible;
+                if (onSize != null) terminal.SizeChanged -= onSize;
+                if (onLayout != null) terminal.LayoutUpdated -= onLayout;
+            }
+
+            bool TryApply()
+            {
+                if (done) return true;
+                var host = FindHwndHost(terminal);
+                if (host == null || host.Handle == IntPtr.Zero) return false;
+
+                done = true;
+                Detach();
+                ApplyCampbell(terminal, fontSize);
+                onApplied?.Invoke();
+                return true;
+            }
+
+            if (TryApply())
+            {
+                return () => { };
+            }
+
+            onLoaded = (_, __) => TryApply();
+            onVisible = (_, __) => TryApply();
+            onSize = (_, __) => TryApply();
+            onLayout = (_, __) => TryApply();
+
+            terminal.Loaded += onLoaded;
+            terminal.IsVisibleChanged += onVisible;
+            terminal.SizeChanged += onSize;
+            terminal.LayoutUpdated += onLayout;
+
+            return () =>
+            {
+                done = true;
+                Detach();
+            };
+        }
+
+        private static HwndHost FindHwndHost(DependencyObject parent)
+        {
+            if (parent == null) return null;
+            if (parent is HwndHost host) return host;
+
+            var count = VisualTreeHelper.GetChildrenCount(parent);
+            for (var i = 0; i < count; i++)
+            {
+                var found = FindHwndHost(VisualTreeHelper.GetChild(parent, i));
+                if (found != null) return found;
+            }
+            return null;
         }
     }
 }

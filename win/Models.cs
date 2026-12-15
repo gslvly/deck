@@ -120,6 +120,7 @@ namespace Deck
 
         public BridgeTerminalConnection Connection { get; set; }
         public TerminalControl Control { get; set; }
+        public Action ThemeCleanup { get; set; }
 
         public string EffectiveCwd => !string.IsNullOrWhiteSpace(CurrentCwd) ? CurrentCwd : StartCwd;
 

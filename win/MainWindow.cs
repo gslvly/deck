@@ -25,19 +25,31 @@ namespace Deck
         private const int VkShift = 0x10;
         private const int VkControl = 0x11;
         private const int VkMenu = 0x12;
+        private const int VkO = 0x4F;
         private const int VkT = 0x54;
         private const int VkW = 0x57;
+        private const int SwRestore = 9;
 
         [DllImport("user32.dll")]
         private static extern short GetKeyState(int nVirtKey);
 
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
         private readonly DeckConfig _config;
+        private readonly StateStore _stateStore;
+        private readonly SingleInstance _singleInstance;
         private readonly BridgeClient _bridge;
         private readonly List<WorkspaceItem> _workspaces = new List<WorkspaceItem>();
         private readonly Dictionary<int, TerminalSession> _sessionsBySid = new Dictionary<int, TerminalSession>();
         private readonly Dictionary<string, int> _watchRefCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<WorkspaceItem, HashSet<string>> _workspaceWatches = new Dictionary<WorkspaceItem, HashSet<string>>();
         private readonly Dictionary<ExplorerNode, Border> _nodeRows = new Dictionary<ExplorerNode, Border>();
+        private readonly TaskCompletionSource<bool> _startupReadyTcs =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly DispatcherTimer _infoTimer;
         private bool _infoPollInFlight;
@@ -45,6 +57,7 @@ namespace Deck
         private int _nextWorkspaceId;
         private int _nextSessionId;
         private bool _closing;
+        private bool _suppressPersist;
 
         private WorkspaceItem _activeWorkspace;
         private ExplorerNode _selectedNode;
@@ -57,11 +70,24 @@ namespace Deck
         private StackPanel _sidebarStack;
         private Border _addWorkspaceBar;
         private TextBox _addWorkspaceInput;
+        private TextBlock _addWorkspacePlaceholder;
         private TextBlock _addWorkspaceError;
+        private TextBlock _addWorkspaceSectionTitle;
+        private TextBlock _addWorkspaceSectionHint;
+        private ScrollViewer _addWorkspaceListScroll;
+        private StackPanel _addWorkspaceListPanel;
         private Button _btnToggleHidden;
         private Ellipse _statusDot;
         private TextBlock _statusLabel;
         private TextBlock _statusSessions;
+
+        // Add-workspace recents & completion state
+        private List<RecentWorkspace> _filteredRecents = new List<RecentWorkspace>();
+        private int _recentSelectedIndex = -1;
+        private List<string> _completionItems = new List<string>();
+        private int _completionSelectedIndex = -1;
+        private int _completionSeq;
+        private bool _updatingAddInput;
 
         private ScrollViewer _tabScrollViewer;
         private StackPanel _tabsPanel;
@@ -71,12 +97,16 @@ namespace Deck
         private TextBlock _emptyHint;
         private Button _emptyActionBtn;
 
-        // Self-test capture buffers
+        // Self-test state
         private readonly Dictionary<int, StringBuilder> _selfTestOutputs = new Dictionary<int, StringBuilder>();
+        private TaskCompletionSource<SingleInstanceMessage> _selfTestPipeTcs;
+        private bool _lastJumpListOk;
 
-        public MainWindow(DeckConfig config)
+        public MainWindow(DeckConfig config, StateStore stateStore, SingleInstance singleInstance)
         {
             _config = config;
+            _stateStore = stateStore;
+            _singleInstance = singleInstance;
             Title = "Deck";
             Width = 1220;
             Height = 760;
@@ -305,22 +335,20 @@ namespace Deck
             var border = new Border
             {
                 Background = DarkTheme.ElevatedBgBrush,
-                BorderBrush = DarkTheme.BorderBrush,
+                BorderBrush = DarkTheme.BorderStrongBrush,
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(8, 8, 8, 8),
                 Visibility = Visibility.Collapsed
             };
 
             var stack = new StackPanel();
-            var label = new TextBlock
-            {
-                Text = "输入 WSL 路径（支持 ~/ 或 /），回车添加",
-                Foreground = DarkTheme.TextSecondaryBrush,
-                FontSize = 11.5,
-                Margin = new Thickness(2, 0, 0, 5)
-            };
-            stack.Children.Add(label);
 
+            // Search / path input row
+            var inputRow = new Grid();
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var inputBoxGrid = new Grid();
             _addWorkspaceInput = new TextBox
             {
                 Background = DarkTheme.InputBgBrush,
@@ -335,31 +363,32 @@ namespace Deck
             };
             _addWorkspaceInput.GotFocus += (_, __) => _addWorkspaceInput.BorderBrush = DarkTheme.AccentBrush;
             _addWorkspaceInput.LostFocus += (_, __) => _addWorkspaceInput.BorderBrush = DarkTheme.BorderStrongBrush;
-            _addWorkspaceInput.KeyDown += async (_, e) =>
+            _addWorkspaceInput.TextChanged += OnAddWorkspaceInputTextChanged;
+            _addWorkspaceInput.PreviewKeyDown += OnAddWorkspaceInputPreviewKeyDown;
+
+            _addWorkspacePlaceholder = new TextBlock
             {
-                if (e.Key == Key.Escape)
-                {
-                    e.Handled = true;
-                    HideAddWorkspaceBar();
-                }
-                else if (e.Key == Key.Enter)
-                {
-                    e.Handled = true;
-                    var path = _addWorkspaceInput.Text.Trim();
-                    if (string.IsNullOrEmpty(path)) return;
-                    var err = await AddWorkspaceAsync(path);
-                    if (err != null)
-                    {
-                        _addWorkspaceError.Text = err;
-                        _addWorkspaceError.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        HideAddWorkspaceBar();
-                    }
-                }
+                Text = "搜索最近工作台，或输入 ~/ / 路径…",
+                Foreground = DarkTheme.TextMutedBrush,
+                FontSize = 12,
+                Margin = new Thickness(9, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            stack.Children.Add(_addWorkspaceInput);
+
+            inputBoxGrid.Children.Add(_addWorkspaceInput);
+            inputBoxGrid.Children.Add(_addWorkspacePlaceholder);
+            Grid.SetColumn(inputBoxGrid, 0);
+            inputRow.Children.Add(inputBoxGrid);
+
+            var closeBarBtn = DarkTheme.CreateIconButton("close", "关闭 (Esc)", 24, 11);
+            closeBarBtn.Margin = new Thickness(4, 0, 0, 0);
+            closeBarBtn.Click += (_, __) => HideAddWorkspaceBar();
+            Grid.SetColumn(closeBarBtn, 1);
+            inputRow.Children.Add(closeBarBtn);
+
+            stack.Children.Add(inputRow);
 
             _addWorkspaceError = new TextBlock
             {
@@ -370,6 +399,45 @@ namespace Deck
                 Visibility = Visibility.Collapsed
             };
             stack.Children.Add(_addWorkspaceError);
+
+            // Section header (Recent workspaces / Path completion)
+            var secHeader = new Grid { Margin = new Thickness(2, 8, 2, 4) };
+            secHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            secHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _addWorkspaceSectionTitle = new TextBlock
+            {
+                Text = "最近工作台",
+                Foreground = DarkTheme.TextSecondaryBrush,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_addWorkspaceSectionTitle, 0);
+            secHeader.Children.Add(_addWorkspaceSectionTitle);
+
+            _addWorkspaceSectionHint = new TextBlock
+            {
+                Text = "↑↓ 选择 · Enter 打开",
+                Foreground = DarkTheme.TextMutedBrush,
+                FontSize = 10.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_addWorkspaceSectionHint, 1);
+            secHeader.Children.Add(_addWorkspaceSectionHint);
+            stack.Children.Add(secHeader);
+
+            _addWorkspaceListPanel = new StackPanel();
+            _addWorkspaceListScroll = new ScrollViewer
+            {
+                Content = _addWorkspaceListPanel,
+                MaxHeight = 230,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Background = Brushes.Transparent,
+                Focusable = false
+            };
+            stack.Children.Add(_addWorkspaceListScroll);
 
             border.Child = stack;
             return border;
@@ -544,6 +612,7 @@ namespace Deck
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
             ComponentDispatcher.ThreadFilterMessage += OnThreadFilterMessage;
+            _singleInstance?.SetMessageHandler(OnSingleInstanceMessage);
 
             try
             {
@@ -553,39 +622,221 @@ namespace Deck
                 _statusLabel.Text = "WSL · " + _bridge.Distro;
                 _infoTimer.Start();
 
+                JumpListManager.EnsureStartMenuShortcut();
+
                 if (_config.IsSelfTest)
                 {
                     _ = RunSelfTestAsync();
                     return;
                 }
 
-                // Open configured initial workspaces
-                var openedAny = false;
-                foreach (var wsPath in _config.Workspaces)
-                {
-                    var err = await AddWorkspaceAsync(wsPath, activate: !openedAny);
-                    if (err == null)
-                    {
-                        openedAny = true;
-                    }
-                    else
-                    {
-                        Log.Error("Failed to open initial workspace " + wsPath + ": " + err);
-                    }
-                }
-
-                if (!openedAny)
-                {
-                    await AddWorkspaceAsync(ready.Home, activate: true);
-                }
+                await RestoreAndOpenInitialWorkspacesAsync(ready);
+                _startupReadyTcs.TrySetResult(true);
             }
             catch (Exception ex)
             {
                 Log.Error("Bridge initialization failed", ex);
                 _statusDot.Fill = DarkTheme.DangerBrush;
                 _statusLabel.Text = "WSL 连接失败";
+                _startupReadyTcs.TrySetException(ex);
                 UpdateEmptyOverlay();
             }
+        }
+
+        private async Task RestoreAndOpenInitialWorkspacesAsync(ReadyInfo ready)
+        {
+            _suppressPersist = true;
+            try
+            {
+                var savedActive = _stateStore.State.ActiveWorkspace;
+                WorkspaceItem savedActiveWs = null;
+
+                // 1. Restore previously open workspaces from state.json (if any)
+                if (_stateStore.HasSavedState && _stateStore.State.OpenWorkspaces.Count > 0)
+                {
+                    foreach (var savedPath in _stateStore.State.OpenWorkspaces.ToList())
+                    {
+                        var err = await AddWorkspaceAsync(savedPath, activate: false, recordRecent: false);
+                        if (err != null)
+                        {
+                            Log.Info("Skipped missing saved workspace " + savedPath + ": " + err);
+                        }
+                        else if (!string.IsNullOrEmpty(savedActive))
+                        {
+                            var ws = _workspaces.LastOrDefault();
+                            if (ws != null && string.Equals(ws.RootPath, savedActive, StringComparison.Ordinal))
+                            {
+                                savedActiveWs = ws;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Add and activate any workspaces explicitly requested via CLI (--open=, positional, --cwd=)
+                if (_config.CliWorkspaces.Count > 0)
+                {
+                    foreach (var cliPath in _config.CliWorkspaces)
+                    {
+                        var err = await AddWorkspaceAsync(cliPath, activate: true, recordRecent: true);
+                        if (err != null)
+                        {
+                            Log.Error("Failed to open CLI workspace " + cliPath + ": " + err);
+                        }
+                    }
+                }
+                else if (_workspaces.Count > 0)
+                {
+                    SelectWorkspace(savedActiveWs ?? _workspaces[0]);
+                }
+                else if (!_stateStore.HasSavedState)
+                {
+                    // First-ever launch: open defaults from config.json
+                    var openedAny = false;
+                    foreach (var defPath in _config.DefaultWorkspaces)
+                    {
+                        var err = await AddWorkspaceAsync(defPath, activate: !openedAny, recordRecent: true);
+                        if (err == null)
+                        {
+                            openedAny = true;
+                        }
+                        else
+                        {
+                            Log.Error("Failed to open default workspace " + defPath + ": " + err);
+                        }
+                    }
+
+                    if (!openedAny)
+                    {
+                        await AddWorkspaceAsync(ready.Home, activate: true, recordRecent: true);
+                    }
+                }
+                else if (_stateStore.State.OpenWorkspaces.Count > 0)
+                {
+                    // All previously saved workspaces vanished on disk; fall back to home
+                    await AddWorkspaceAsync(ready.Home, activate: true, recordRecent: true);
+                }
+                else
+                {
+                    // User closed all workspaces before quitting
+                    UpdateEmptyOverlay();
+                }
+            }
+            finally
+            {
+                _suppressPersist = false;
+            }
+
+            PersistOpenWorkspaces();
+            SyncJumpList();
+        }
+
+        private void OnSingleInstanceMessage(SingleInstanceMessage msg)
+        {
+            if (msg == null) return;
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                if (_closing) return;
+                Log.Info(string.Format("SingleInstance received message: workspaces=[{0}] activate={1}",
+                    string.Join(", ", msg.Workspaces), msg.Activate));
+
+                if (msg.Activate)
+                {
+                    BringToForeground();
+                }
+
+                try
+                {
+                    await _startupReadyTcs.Task;
+                }
+                catch
+                {
+                    return;
+                }
+
+                if (_closing) return;
+
+                foreach (var wsPath in msg.Workspaces)
+                {
+                    var err = await AddWorkspaceAsync(wsPath, activate: true, recordRecent: true);
+                    if (err != null)
+                    {
+                        Log.Error("SingleInstance failed to add workspace " + wsPath + ": " + err);
+                    }
+                }
+
+                _selfTestPipeTcs?.TrySetResult(msg);
+            }));
+        }
+
+        private void BringToForeground()
+        {
+            try
+            {
+                if (WindowState == WindowState.Minimized)
+                {
+                    WindowState = WindowState.Normal;
+                }
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    ShowWindow(hwnd, SwRestore);
+                }
+                Show();
+                Activate();
+                var prevTopmost = Topmost;
+                Topmost = true;
+                Topmost = prevTopmost;
+                if (hwnd != IntPtr.Zero)
+                {
+                    SetForegroundWindow(hwnd);
+                }
+                FocusActiveTerminal();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("BringToForeground failed", ex);
+            }
+        }
+
+        private void PersistOpenWorkspaces()
+        {
+            if (_suppressPersist || _stateStore == null) return;
+            _stateStore.SetOpenWorkspaces(
+                _workspaces.Select(w => w.RootPath),
+                _activeWorkspace?.RootPath ?? "");
+        }
+
+        private void RecordRecentAndSyncJumpList(string normPath)
+        {
+            if (_stateStore == null || string.IsNullOrWhiteSpace(normPath)) return;
+            _stateStore.RecordRecent(normPath);
+            SyncJumpList();
+            if (_addWorkspaceBar != null && _addWorkspaceBar.Visibility == Visibility.Visible)
+            {
+                RefreshAddWorkspaceList();
+            }
+        }
+
+        private void RemoveRecentAndSyncJumpList(string path)
+        {
+            if (_stateStore == null || string.IsNullOrWhiteSpace(path)) return;
+            if (_stateStore.RemoveRecent(path))
+            {
+                SyncJumpList();
+                if (_addWorkspaceBar != null && _addWorkspaceBar.Visibility == Visibility.Visible)
+                {
+                    RefreshAddWorkspaceList();
+                }
+            }
+        }
+
+        private void SyncJumpList()
+        {
+            if (_stateStore == null) return;
+            _lastJumpListOk = JumpListManager.Update(
+                _stateStore.GetRecentsSnapshot(),
+                _bridge.Home,
+                removedPath => Dispatcher.BeginInvoke(new Action(() => RemoveRecentAndSyncJumpList(removedPath))));
         }
 
         private void OnWindowActivated(object sender, EventArgs e)
@@ -628,6 +879,13 @@ namespace Deck
                 return;
             }
 
+            if (vk == VkO && ctrl && shift && !alt)
+            {
+                handled = true;
+                ToggleAddWorkspaceBar();
+                return;
+            }
+
             if (vk == VkW && ctrl && shift && !alt)
             {
                 handled = true;
@@ -646,8 +904,14 @@ namespace Deck
                 return;
             }
             _addWorkspaceError.Visibility = Visibility.Collapsed;
+            _updatingAddInput = true;
             _addWorkspaceInput.Text = "";
+            _updatingAddInput = false;
+            _addWorkspacePlaceholder.Visibility = Visibility.Visible;
+            _completionItems.Clear();
+            _completionSelectedIndex = -1;
             _addWorkspaceBar.Visibility = Visibility.Visible;
+            RefreshAddWorkspaceList();
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {
                 _addWorkspaceInput.Focus();
@@ -656,9 +920,484 @@ namespace Deck
 
         private void HideAddWorkspaceBar()
         {
+            _completionSeq++;
+            _completionItems.Clear();
+            _completionSelectedIndex = -1;
             _addWorkspaceBar.Visibility = Visibility.Collapsed;
             _addWorkspaceError.Visibility = Visibility.Collapsed;
             FocusActiveTerminal();
+        }
+
+        private static bool IsPathInput(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.StartsWith("~", StringComparison.Ordinal) || text.StartsWith("/", StringComparison.Ordinal);
+        }
+
+        private void OnAddWorkspaceInputTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_updatingAddInput) return;
+            _addWorkspacePlaceholder.Visibility = string.IsNullOrEmpty(_addWorkspaceInput.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            _addWorkspaceError.Visibility = Visibility.Collapsed;
+            RefreshAddWorkspaceList();
+        }
+
+        private async void OnAddWorkspaceInputPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            var raw = _addWorkspaceInput.Text.Trim();
+            var pathMode = IsPathInput(raw);
+
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                HideAddWorkspaceBar();
+                return;
+            }
+
+            if (e.Key == Key.Down || e.Key == Key.Up)
+            {
+                e.Handled = true;
+                var delta = e.Key == Key.Down ? 1 : -1;
+                if (pathMode && _completionItems.Count > 0)
+                {
+                    if (_completionSelectedIndex < 0)
+                    {
+                        _completionSelectedIndex = delta > 0 ? 0 : _completionItems.Count - 1;
+                    }
+                    else
+                    {
+                        _completionSelectedIndex = (_completionSelectedIndex + delta + _completionItems.Count) % _completionItems.Count;
+                    }
+                    RenderCompletionList();
+                    ScrollSelectedAddItemIntoView(_completionSelectedIndex);
+                }
+                else if (!pathMode && _filteredRecents.Count > 0)
+                {
+                    if (_recentSelectedIndex < 0)
+                    {
+                        _recentSelectedIndex = delta > 0 ? 0 : _filteredRecents.Count - 1;
+                    }
+                    else
+                    {
+                        _recentSelectedIndex = (_recentSelectedIndex + delta + _filteredRecents.Count) % _filteredRecents.Count;
+                    }
+                    RenderRecentList();
+                    ScrollSelectedAddItemIntoView(_recentSelectedIndex);
+                }
+                return;
+            }
+
+            if (e.Key == Key.Tab)
+            {
+                e.Handled = true;
+                if (pathMode && _completionItems.Count > 0)
+                {
+                    var idx = _completionSelectedIndex >= 0 && _completionSelectedIndex < _completionItems.Count
+                        ? _completionSelectedIndex
+                        : 0;
+                    var chosen = _completionItems[idx].TrimEnd('/') + "/";
+                    SetAddWorkspaceInputText(chosen);
+                }
+                else if (!pathMode && _filteredRecents.Count > 0)
+                {
+                    var idx = _recentSelectedIndex >= 0 && _recentSelectedIndex < _filteredRecents.Count
+                        ? _recentSelectedIndex
+                        : 0;
+                    var chosen = WslPath.Shorten(_filteredRecents[idx].Path, _bridge.Home).TrimEnd('/') + "/";
+                    SetAddWorkspaceInputText(chosen);
+                }
+                return;
+            }
+
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await SubmitAddWorkspaceInputAsync();
+            }
+        }
+
+        private void SetAddWorkspaceInputText(string text)
+        {
+            _updatingAddInput = true;
+            _addWorkspaceInput.Text = text ?? "";
+            _addWorkspaceInput.CaretIndex = _addWorkspaceInput.Text.Length;
+            _updatingAddInput = false;
+            _addWorkspacePlaceholder.Visibility = string.IsNullOrEmpty(_addWorkspaceInput.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            _addWorkspaceError.Visibility = Visibility.Collapsed;
+            RefreshAddWorkspaceList();
+        }
+
+        private async Task SubmitAddWorkspaceInputAsync()
+        {
+            var raw = _addWorkspaceInput.Text.Trim();
+            string target = null;
+
+            if (IsPathInput(raw))
+            {
+                if (_completionSelectedIndex >= 0 && _completionSelectedIndex < _completionItems.Count)
+                {
+                    target = _completionItems[_completionSelectedIndex];
+                }
+                else
+                {
+                    target = raw;
+                }
+            }
+            else if (_recentSelectedIndex >= 0 && _recentSelectedIndex < _filteredRecents.Count)
+            {
+                target = _filteredRecents[_recentSelectedIndex].Path;
+            }
+            else if (!string.IsNullOrEmpty(raw))
+            {
+                target = raw;
+            }
+
+            if (string.IsNullOrWhiteSpace(target)) return;
+
+            var err = await AddWorkspaceAsync(target, activate: true, recordRecent: true);
+            if (err != null)
+            {
+                _addWorkspaceError.Text = err;
+                _addWorkspaceError.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                HideAddWorkspaceBar();
+            }
+        }
+
+        private void RefreshAddWorkspaceList()
+        {
+            var raw = _addWorkspaceInput.Text.Trim();
+            if (IsPathInput(raw))
+            {
+                _ = FetchPathCompletionsAsync(raw);
+            }
+            else
+            {
+                _completionSeq++;
+                _completionItems.Clear();
+                _completionSelectedIndex = -1;
+                UpdateFilteredRecents(raw);
+                RenderRecentList();
+            }
+        }
+
+        private async Task FetchPathCompletionsAsync(string rawInput)
+        {
+            var seq = ++_completionSeq;
+            var query = rawInput == "~" ? "~/" : rawInput;
+
+            List<string> results;
+            try
+            {
+                results = await _bridge.CompleteAsync(query);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Path completion failed for " + query, ex);
+                results = new List<string>();
+            }
+
+            if (seq != _completionSeq || _closing || _addWorkspaceBar.Visibility != Visibility.Visible) return;
+
+            _completionItems = results ?? new List<string>();
+            _completionSelectedIndex = -1;
+            RenderCompletionList();
+        }
+
+        private void UpdateFilteredRecents(string query)
+        {
+            var all = _stateStore != null ? _stateStore.GetRecentsSnapshot() : new List<RecentWorkspace>();
+            var q = (query ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(q))
+            {
+                _filteredRecents = all;
+            }
+            else
+            {
+                _filteredRecents = all.Where(r =>
+                {
+                    var name = WslPath.BaseName(r.Path).ToLowerInvariant();
+                    var shortened = WslPath.Shorten(r.Path, _bridge.Home).ToLowerInvariant();
+                    return name.Contains(q) || shortened.Contains(q) || r.Path.ToLowerInvariant().Contains(q);
+                }).ToList();
+            }
+
+            if (_filteredRecents.Count == 0)
+            {
+                _recentSelectedIndex = -1;
+            }
+            else if (_recentSelectedIndex < 0 || _recentSelectedIndex >= _filteredRecents.Count)
+            {
+                _recentSelectedIndex = 0;
+            }
+        }
+
+        private void RenderRecentList()
+        {
+            var hasQuery = !string.IsNullOrWhiteSpace(_addWorkspaceInput.Text);
+            _addWorkspaceSectionTitle.Text = hasQuery ? "匹配的工作台" : "最近工作台";
+            _addWorkspaceSectionHint.Text = "↑↓ 选择 · Enter 打开";
+            _addWorkspaceListPanel.Children.Clear();
+
+            if (_filteredRecents.Count == 0)
+            {
+                _addWorkspaceListPanel.Children.Add(new TextBlock
+                {
+                    Text = hasQuery
+                        ? "没有匹配的最近工作台（输入 ~/ 或 / 可直接补全路径）"
+                        : "暂无最近工作台，输入 ~/ 或 / 路径添加",
+                    Foreground = DarkTheme.TextMutedBrush,
+                    FontSize = 11.5,
+                    Margin = new Thickness(4, 6, 4, 6),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                return;
+            }
+
+            var openSet = new HashSet<string>(_workspaces.Select(w => w.RootPath), StringComparer.Ordinal);
+
+            for (var i = 0; i < _filteredRecents.Count; i++)
+            {
+                var idx = i;
+                var rec = _filteredRecents[i];
+                var isSelected = i == _recentSelectedIndex;
+                var isOpen = openSet.Contains(rec.Path);
+                var shortPath = WslPath.Shorten(rec.Path, _bridge.Home);
+
+                var row = new Border
+                {
+                    Background = isSelected ? DarkTheme.SelectedBrush : Brushes.Transparent,
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 4, 4, 4),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = shortPath
+                };
+
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var folderIcon = DarkTheme.CreateIcon("folder", 13, DarkTheme.FolderIconBrush);
+                folderIcon.HorizontalAlignment = HorizontalAlignment.Left;
+                folderIcon.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(folderIcon, 0);
+                grid.Children.Add(folderIcon);
+
+                var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
+                titleLine.Children.Add(new TextBlock
+                {
+                    Text = WslPath.BaseName(rec.Path),
+                    Foreground = DarkTheme.TextPrimaryBrush,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.Medium,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                if (isOpen)
+                {
+                    titleLine.Children.Add(new Border
+                    {
+                        Background = DarkTheme.BadgeGrayBgBrush,
+                        CornerRadius = new CornerRadius(3),
+                        Padding = new Thickness(4, 0, 4, 0),
+                        Margin = new Thickness(6, 1, 0, 1),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = "已打开",
+                            Foreground = DarkTheme.TextSecondaryBrush,
+                            FontSize = 10
+                        }
+                    });
+                }
+                textStack.Children.Add(titleLine);
+
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = shortPath,
+                    Foreground = DarkTheme.TextMutedBrush,
+                    FontSize = 11,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 1, 0, 0)
+                });
+                Grid.SetColumn(textStack, 1);
+                grid.Children.Add(textStack);
+
+                var removeBtn = DarkTheme.CreateIconButton("close", "从最近列表移除", 20, 10);
+                removeBtn.Opacity = isSelected ? 0.85 : 0.0;
+                removeBtn.Margin = new Thickness(4, 0, 0, 0);
+                removeBtn.Click += (_, ev) =>
+                {
+                    ev.Handled = true;
+                    RemoveRecentAndSyncJumpList(rec.Path);
+                };
+                Grid.SetColumn(removeBtn, 2);
+                grid.Children.Add(removeBtn);
+
+                row.Child = grid;
+
+                row.MouseEnter += (_, __) =>
+                {
+                    if (_recentSelectedIndex != idx) row.Background = DarkTheme.HoverBrush;
+                    removeBtn.Opacity = 1.0;
+                };
+                row.MouseLeave += (_, __) =>
+                {
+                    row.Background = _recentSelectedIndex == idx ? DarkTheme.SelectedBrush : Brushes.Transparent;
+                    removeBtn.Opacity = _recentSelectedIndex == idx ? 0.85 : 0.0;
+                };
+                row.MouseLeftButtonDown += async (_, ev) =>
+                {
+                    if (ev.Handled) return;
+                    ev.Handled = true;
+                    var err = await AddWorkspaceAsync(rec.Path, activate: true, recordRecent: true);
+                    if (err != null)
+                    {
+                        _addWorkspaceError.Text = err;
+                        _addWorkspaceError.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        HideAddWorkspaceBar();
+                    }
+                };
+
+                _addWorkspaceListPanel.Children.Add(row);
+            }
+        }
+
+        private void RenderCompletionList()
+        {
+            _addWorkspaceSectionTitle.Text = "路径补全";
+            _addWorkspaceSectionHint.Text = "Tab 补全 · Enter 打开";
+            _addWorkspaceListPanel.Children.Clear();
+
+            if (_completionItems.Count == 0)
+            {
+                _addWorkspaceListPanel.Children.Add(new TextBlock
+                {
+                    Text = "没有匹配的目录（按 Enter 尝试直接打开）",
+                    Foreground = DarkTheme.TextMutedBrush,
+                    FontSize = 11.5,
+                    Margin = new Thickness(4, 6, 4, 6),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                return;
+            }
+
+            var openSet = new HashSet<string>(_workspaces.Select(w => w.RootPath), StringComparer.Ordinal);
+
+            for (var i = 0; i < _completionItems.Count; i++)
+            {
+                var idx = i;
+                var candidate = _completionItems[i];
+                var isSelected = i == _completionSelectedIndex;
+                var expanded = ExpandForDisplayCheck(candidate);
+                var isOpen = openSet.Contains(expanded);
+
+                var row = new Border
+                {
+                    Background = isSelected ? DarkTheme.SelectedBrush : Brushes.Transparent,
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = candidate
+                };
+
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var folderIcon = DarkTheme.CreateIcon("folder", 12, DarkTheme.FolderIconBrush);
+                folderIcon.HorizontalAlignment = HorizontalAlignment.Left;
+                folderIcon.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(folderIcon, 0);
+                grid.Children.Add(folderIcon);
+
+                var pathBlock = new TextBlock
+                {
+                    Text = candidate,
+                    Foreground = DarkTheme.TextPrimaryBrush,
+                    FontFamily = new FontFamily("Consolas, Segoe UI, Microsoft YaHei UI"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(pathBlock, 1);
+                grid.Children.Add(pathBlock);
+
+                if (isOpen)
+                {
+                    var tag = new TextBlock
+                    {
+                        Text = "已打开",
+                        Foreground = DarkTheme.TextMutedBrush,
+                        FontSize = 10.5,
+                        Margin = new Thickness(6, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(tag, 2);
+                    grid.Children.Add(tag);
+                }
+
+                row.Child = grid;
+
+                row.MouseEnter += (_, __) =>
+                {
+                    if (_completionSelectedIndex != idx) row.Background = DarkTheme.HoverBrush;
+                };
+                row.MouseLeave += (_, __) =>
+                {
+                    row.Background = _completionSelectedIndex == idx ? DarkTheme.SelectedBrush : Brushes.Transparent;
+                };
+                row.MouseLeftButtonDown += async (_, ev) =>
+                {
+                    if (ev.Handled) return;
+                    ev.Handled = true;
+                    var err = await AddWorkspaceAsync(candidate, activate: true, recordRecent: true);
+                    if (err != null)
+                    {
+                        _addWorkspaceError.Text = err;
+                        _addWorkspaceError.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        HideAddWorkspaceBar();
+                    }
+                };
+
+                _addWorkspaceListPanel.Children.Add(row);
+            }
+        }
+
+        private string ExpandForDisplayCheck(string p)
+        {
+            if (string.IsNullOrWhiteSpace(p)) return "/";
+            if (p == "~") return WslPath.Normalize(_bridge.Home);
+            if (p.StartsWith("~/", StringComparison.Ordinal))
+            {
+                return WslPath.Normalize(_bridge.Home + p.Substring(1));
+            }
+            return WslPath.Normalize(p);
+        }
+
+        private void ScrollSelectedAddItemIntoView(int idx)
+        {
+            if (idx < 0 || idx >= _addWorkspaceListPanel.Children.Count) return;
+            if (_addWorkspaceListPanel.Children[idx] is FrameworkElement el)
+            {
+                el.BringIntoView();
+            }
         }
 
         private void UpdateHiddenToggleVisual()
@@ -671,7 +1410,7 @@ namespace Deck
         // Workspace & Explorer Tree Management
         // =====================================================================
 
-        private async Task<string> AddWorkspaceAsync(string rawPath, bool activate = true)
+        private async Task<string> AddWorkspaceAsync(string rawPath, bool activate = true, bool recordRecent = true)
         {
             if (string.IsNullOrWhiteSpace(rawPath)) return "请输入路径";
 
@@ -699,6 +1438,8 @@ namespace Deck
                 {
                     await LoadNodeChildrenAsync(existing.RootNode);
                 }
+                if (recordRecent) RecordRecentAndSyncJumpList(normPath);
+                PersistOpenWorkspaces();
                 return null;
             }
 
@@ -738,6 +1479,9 @@ namespace Deck
             UpdateWindowTitle();
             UpdateStatusCounts();
 
+            if (recordRecent) RecordRecentAndSyncJumpList(normPath);
+            PersistOpenWorkspaces();
+
             await LoadNodeChildrenAsync(rootNode);
             return null;
         }
@@ -751,6 +1495,7 @@ namespace Deck
                 RenderSidebar();
                 RenderTabs();
                 UpdateWindowTitle();
+                PersistOpenWorkspaces();
                 return;
             }
 
@@ -779,6 +1524,7 @@ namespace Deck
             RenderSidebar();
             RenderTabs();
             UpdateWindowTitle();
+            PersistOpenWorkspaces();
             FocusActiveTerminal();
         }
 
@@ -841,6 +1587,11 @@ namespace Deck
             RenderTabs();
             UpdateWindowTitle();
             UpdateStatusCounts();
+            PersistOpenWorkspaces();
+            if (_addWorkspaceBar.Visibility == Visibility.Visible)
+            {
+                RefreshAddWorkspaceList();
+            }
             FocusActiveTerminal();
         }
 
@@ -1147,11 +1898,13 @@ namespace Deck
             ws.Sessions.Add(session);
             _terminalHost.Children.Add(term);
 
-            TerminalThemes.ApplyCampbell(term, 11);
-            if (term.Columns > 0 && term.Rows > 0)
+            session.ThemeCleanup = TerminalThemes.ApplyCampbellWhenReady(term, 11, () =>
             {
-                conn.Resize((uint)term.Rows, (uint)term.Columns);
-            }
+                if (!session.Exited && term.Columns > 0 && term.Rows > 0)
+                {
+                    conn.Resize((uint)term.Rows, (uint)term.Columns);
+                }
+            });
             term.Connection = conn;
 
             if (activate || ws.ActiveSession == null)
@@ -1316,6 +2069,8 @@ namespace Deck
             }
 
             session.Exited = true;
+            try { session.ThemeCleanup?.Invoke(); } catch { }
+            session.ThemeCleanup = null;
             try { session.Connection?.Close(); } catch { }
 
             if (session.Control != null)
@@ -1924,6 +2679,7 @@ namespace Deck
                     var insertIdx = insertAfter ? targetIdx + 1 : targetIdx;
                     _workspaces.Insert(Math.Max(0, Math.Min(_workspaces.Count, insertIdx)), dragged);
                     RenderSidebar();
+                    PersistOpenWorkspaces();
                     e.Handled = true;
                 };
             }
@@ -2315,150 +3071,229 @@ namespace Deck
                     : outPath;
                 Directory.CreateDirectory(outDir);
 
-                var ws1Path = _config.Workspaces.Count > 0 ? _config.Workspaces[0] : "/home/edy/deck";
-                var ws2Path = _config.Workspaces.Count > 1 ? _config.Workspaces[1] : "/home/edy/termhub";
-
-                Log.Info("SelfTest: opening two workspaces: " + ws1Path + " & " + ws2Path);
-                var err1 = await AddWorkspaceAsync(ws1Path, activate: true);
-                var err2 = await AddWorkspaceAsync(ws2Path, activate: false);
-                if (err1 != null || err2 != null)
+                if (_config.SelfTestStage == 1)
                 {
-                    throw new InvalidOperationException("Failed to open workspaces: " + err1 + " / " + err2);
+                    await RunSelfTestStage1Async(outDir);
                 }
-
-                var ws1 = _workspaces[0];
-                var ws2 = _workspaces[1];
-                var s1Root = ws1.ActiveSession;
-                var s2Root = ws2.ActiveSession;
-
-                // Wait for shells & directory trees to settle
-                await Task.Delay(2200);
-
-                // Run command in workspace 1 root session
-                s1Root.Connection.WriteInput("echo '工作台1 根目录验证：Deck Go Bridge OK' && pwd\r");
-                await Task.Delay(900);
-
-                // Find subfolder 'win' inside workspace 1
-                var winNode = ws1.RootNode.Children.FirstOrDefault(c => c.IsDir && c.Name == "win")
-                              ?? ws1.RootNode.Children.FirstOrDefault(c => c.IsDir);
-                if (winNode == null)
+                else if (_config.SelfTestStage == 2)
                 {
-                    throw new InvalidOperationException("No subfolder found in workspace 1 tree");
+                    await RunSelfTestStage2Async(outDir);
                 }
-
-                // Expand the subfolder so tree depth & scrolling are visible too
-                await ToggleNodeAsync(winNode);
-                await Task.Delay(500);
-
-                // Screenshot 1: Right-click context menu on subfolder 'win' (proves dark context menu + dark scrollbars + two workspaces)
-                ContextMenu openedMenu = null;
-                if (_nodeRows.TryGetValue(winNode, out var winRow))
+                else
                 {
-                    _selectedNode = winNode;
-                    RenderSidebar();
-                    if (_nodeRows.TryGetValue(winNode, out winRow))
-                    {
-                        openedMenu = OpenExplorerContextMenu(winNode, winRow, PlacementMode.Bottom);
-                    }
+                    await RunSelfTestLegacyAsync(outDir, outPath);
                 }
-                await Task.Delay(350);
-                var png1 = System.IO.Path.Combine(outDir, "verify-1-context-menu.png");
-                WindowCapture.CaptureWindowPng(this, png1, openPopup: openedMenu);
-                Log.Info("SelfTest saved " + png1);
-
-                if (openedMenu != null)
-                {
-                    openedMenu.IsOpen = false;
-                }
-                await Task.Delay(200);
-
-                // Invoke "在此打开 bash" on subfolder 'win'
-                var s1Win = CreateSession(ws1, winNode.Path, activate: true);
-                await Task.Delay(2000);
-                s1Win.Connection.WriteInput("pwd && ls -1 | head -n 8 && printf '\\033[32m● 已完成\\033[0m  \\033[33m● 待审批\\033[0m  \\033[34m● 强调色\\033[0m\\n'\r");
-                await Task.Delay(1000);
-
-                // Poll info once so cwd/fg/badges reflect live state
-                await PollSessionInfoAsync();
-                await Task.Delay(300);
-
-                // Screenshot 2: Subfolder bash opened + 2 tabs in workspace 1 + folder badges on deck & win
-                var png2 = System.IO.Path.Combine(outDir, "verify-2-subfolder-bash.png");
-                WindowCapture.CaptureWindowPng(this, png2);
-                Log.Info("SelfTest saved " + png2);
-
-                // Verify switching session via CycleActiveWorkspaceSession (Ctrl+Tab path) back to root session
-                CycleActiveWorkspaceSession(1);
-                await Task.Delay(700);
-                var switchedBackToRoot = _activeWorkspace == ws1 && _activeWorkspace.ActiveSession == s1Root;
-
-                // Switch back to win session and start a short foreground process so tab shows running program
-                CycleActiveWorkspaceSession(1);
-                await Task.Delay(500);
-                s1Win.Connection.WriteInput("sleep 6\r");
-                await Task.Delay(600);
-                await PollSessionInfoAsync();
-                await Task.Delay(300);
-
-                // Switch workspace to workspace 2 (termhub)
-                SelectWorkspace(ws2);
-                await Task.Delay(800);
-                s2Root.Connection.WriteInput("echo '工作台2 验证：已切换工作台' && pwd && ls -1\r");
-                await Task.Delay(1000);
-                await PollSessionInfoAsync();
-                await Task.Delay(300);
-
-                // Screenshot 3: Switched to workspace 2 (termhub), workspace 1 sessions stay alive in background
-                var png3 = System.IO.Path.Combine(outDir, "verify-3-switch-workspace.png");
-                WindowCapture.CaptureWindowPng(this, png3);
-                Log.Info("SelfTest saved " + png3);
-
-                // Switch back to workspace 1 and verify session tab shows running program & previous output intact
-                SelectWorkspace(ws1);
-                await Task.Delay(700);
-                await PollSessionInfoAsync();
-                await Task.Delay(300);
-
-                // Screenshot 4: Back to workspace 1 with live running foreground process & multi-tab + folder badges
-                var png4 = System.IO.Path.Combine(outDir, "verify-4-switch-back-session.png");
-                WindowCapture.CaptureWindowPng(this, png4);
-                Log.Info("SelfTest saved " + png4);
-
-                // Also write legacy verify-terminal.png if caller passed a .png filename
-                if (outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Copy(png2, outPath, overwrite: true);
-                }
-
-                string out1, outWin, out2;
-                lock (_selfTestOutputs)
-                {
-                    lock (_selfTestOutputs[s1Root.Id]) out1 = _selfTestOutputs[s1Root.Id].ToString();
-                    lock (_selfTestOutputs[s1Win.Id]) outWin = _selfTestOutputs[s1Win.Id].ToString();
-                    lock (_selfTestOutputs[s2Root.Id]) out2 = _selfTestOutputs[s2Root.Id].ToString();
-                }
-
-                Log.Info(string.Format(
-                    "SelfTest summary: workspaces={0} ws1Tabs={1} ws2Tabs={2} switchedBackToRoot={3} ws1Badge={4} winBadge={5} ws2Badge={6} winFg={7} out1Len={8} outWinLen={9} out2Len={10}",
-                    _workspaces.Count,
-                    ws1.Sessions.Count,
-                    ws2.Sessions.Count,
-                    switchedBackToRoot,
-                    ws1.RootNode.BadgeCount,
-                    winNode.BadgeCount,
-                    ws2.RootNode.BadgeCount,
-                    s1Win.Fg ?? "(idle)",
-                    out1.Length,
-                    outWin.Length,
-                    out2.Length));
 
                 Close();
             }
             catch (Exception ex)
             {
                 Log.Error("SelfTest failed", ex);
+                Environment.ExitCode = 1;
                 Close();
             }
+        }
+
+        private async Task RunSelfTestStage1Async(string outDir)
+        {
+            var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
+            Log.Info("SelfTest Stage 1: opening initial workspace " + ws1Path);
+
+            var err1 = await AddWorkspaceAsync(ws1Path, activate: true, recordRecent: true);
+            if (err1 != null)
+            {
+                throw new InvalidOperationException("Failed to open ws1: " + err1);
+            }
+            _startupReadyTcs.TrySetResult(true);
+
+            var ws1 = _workspaces[0];
+            var s1 = ws1.ActiveSession;
+            await Task.Delay(2200);
+
+            s1.Connection.WriteInput("pwd && ls -1 | head -n 6\r");
+            await Task.Delay(1200);
+            await PollSessionInfoAsync();
+
+            // 1. Open "+ 添加工作台" panel and trigger ~/ path completion
+            ToggleAddWorkspaceBar(forceShow: true);
+            await Task.Delay(250);
+            SetAddWorkspaceInputText("~/");
+            await Task.Delay(700);
+
+            var completionCount = _completionItems.Count;
+            var hasDeckCompletion = _completionItems.Any(c => c.EndsWith("/deck", StringComparison.Ordinal));
+            var hasTermhubCompletion = _completionItems.Any(c => c.EndsWith("/termhub", StringComparison.Ordinal));
+            Log.Info(string.Format("SelfTest Stage 1 path completion '~/': count={0} hasDeck={1} hasTermhub={2}",
+                completionCount, hasDeckCompletion, hasTermhubCompletion));
+            if (completionCount == 0 || !hasDeckCompletion)
+            {
+                throw new InvalidOperationException("Path completion for '~/' returned insufficient results: " + completionCount);
+            }
+
+            // Highlight first completion item so keyboard selection visual is visible too
+            _completionSelectedIndex = 0;
+            RenderCompletionList();
+            await Task.Delay(250);
+
+            var png1 = System.IO.Path.Combine(outDir, "verify-1-add-path-complete.png");
+            WindowCapture.CaptureWindowPng(this, png1);
+            Log.Info("SelfTest Stage 1 saved " + png1);
+
+            HideAddWorkspaceBar();
+            await Task.Delay(250);
+
+            // 2. Signal verify.sh that Stage 1 is ready for a second Deck.exe launch (single-instance pipe test)
+            _selfTestPipeTcs = new TaskCompletionSource<SingleInstanceMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readyFlag = System.IO.Path.Combine(_stateStore.DataDir, "stage1-ready.txt");
+            Directory.CreateDirectory(_stateStore.DataDir);
+            File.WriteAllText(readyFlag, "ready\n", new UTF8Encoding(false));
+            Log.Info("SelfTest Stage 1 waiting for secondary instance message (flag=" + readyFlag + ")");
+
+            var completed = await Task.WhenAny(_selfTestPipeTcs.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            if (completed != _selfTestPipeTcs.Task)
+            {
+                throw new TimeoutException("Timed out waiting for secondary instance message via named pipe");
+            }
+
+            var pipeMsg = await _selfTestPipeTcs.Task;
+            Log.Info("SelfTest Stage 1 processed secondary instance workspaces: " + string.Join(", ", pipeMsg.Workspaces));
+
+            await Task.Delay(2400);
+            if (_workspaces.Count < 2 || _activeWorkspace == null || _activeWorkspace.ActiveSession == null)
+            {
+                throw new InvalidOperationException("Expected >= 2 workspaces after secondary launch, got " + _workspaces.Count);
+            }
+
+            // Run ls -1 in the newly added workspace to also verify Nerd Font icons on background/added terminal
+            _activeWorkspace.ActiveSession.Connection.WriteInput("pwd && ls -1\r");
+            await Task.Delay(1200);
+            await PollSessionInfoAsync();
+            await Task.Delay(300);
+
+            var png2 = System.IO.Path.Combine(outDir, "verify-2-single-instance.png");
+            WindowCapture.CaptureWindowPng(this, png2);
+            Log.Info("SelfTest Stage 1 saved " + png2);
+
+            // Verify Jump List write succeeded
+            SyncJumpList();
+            if (!_lastJumpListOk)
+            {
+                throw new InvalidOperationException("JumpListManager.Update reported failure or rejected items");
+            }
+
+            PersistOpenWorkspaces();
+            Log.Info(string.Format(
+                "SelfTest Stage 1 summary: workspaces={0} active={1} recents={2} completionCount={3} jumpListOk={4}",
+                _workspaces.Count,
+                _activeWorkspace.RootPath,
+                _stateStore.GetRecentsSnapshot().Count,
+                completionCount,
+                _lastJumpListOk));
+        }
+
+        private async Task RunSelfTestStage2Async(string outDir)
+        {
+            Log.Info("SelfTest Stage 2: restoring workspaces from " + _stateStore.StatePath);
+            await RestoreAndOpenInitialWorkspacesAsync(_bridge.ReadyInfo);
+            _startupReadyTcs.TrySetResult(true);
+
+            if (_workspaces.Count < 2)
+            {
+                throw new InvalidOperationException("Expected >= 2 restored workspaces in Stage 2, got " + _workspaces.Count);
+            }
+
+            var wsNames = string.Join(", ", _workspaces.Select(w => w.RootPath));
+            var allHaveRootSession = _workspaces.All(w => w.Sessions.Count == 1);
+            Log.Info(string.Format("SelfTest Stage 2 restored: count={0} active={1} allHaveRootSession={2} paths=[{3}]",
+                _workspaces.Count, _activeWorkspace?.RootPath ?? "", allHaveRootSession, wsNames));
+
+            if (!allHaveRootSession)
+            {
+                throw new InvalidOperationException("Not all restored workspaces opened a root session");
+            }
+
+            await Task.Delay(2400);
+            if (_activeWorkspace?.ActiveSession != null)
+            {
+                _activeWorkspace.ActiveSession.Connection.WriteInput("echo '重启恢复验证 OK' && pwd\r");
+                await Task.Delay(1000);
+            }
+            await PollSessionInfoAsync();
+            await Task.Delay(300);
+
+            var png3 = System.IO.Path.Combine(outDir, "verify-3-restored.png");
+            WindowCapture.CaptureWindowPng(this, png3);
+            Log.Info("SelfTest Stage 2 saved " + png3);
+
+            // Switch to first workspace (deck) so git prompt icon (U+E0A0) is visible behind the recents panel
+            SelectWorkspace(_workspaces[0]);
+            await Task.Delay(1200);
+
+            // Open "+ 添加工作台" to show persisted recent workspaces list
+            ToggleAddWorkspaceBar(forceShow: true);
+            await Task.Delay(400);
+            var recentsCount = _filteredRecents.Count;
+            if (recentsCount < 2)
+            {
+                throw new InvalidOperationException("Expected >= 2 recents in add-workspace panel, got " + recentsCount);
+            }
+
+            var png4 = System.IO.Path.Combine(outDir, "verify-4-recents.png");
+            WindowCapture.CaptureWindowPng(this, png4);
+            Log.Info("SelfTest Stage 2 saved " + png4);
+
+            // Test recent workspaces search filtering
+            SetAddWorkspaceInputText("dec");
+            await Task.Delay(350);
+            var filteredCount = _filteredRecents.Count;
+            var matchedDeck = _filteredRecents.Any(r => r.Path.EndsWith("/deck", StringComparison.Ordinal));
+            if (filteredCount != 1 || !matchedDeck)
+            {
+                throw new InvalidOperationException(string.Format("Search filter 'dec' failed: count={0} matchedDeck={1}",
+                    filteredCount, matchedDeck));
+            }
+
+            var png5 = System.IO.Path.Combine(outDir, "verify-5-recents-search.png");
+            WindowCapture.CaptureWindowPng(this, png5);
+            Log.Info("SelfTest Stage 2 saved " + png5);
+
+            Log.Info(string.Format(
+                "SelfTest Stage 2 summary: restored={0} activeBeforeSwitch={1} recentsCount={2} filteredCount={3} jumpListOk={4}",
+                _workspaces.Count,
+                _stateStore.State.ActiveWorkspace,
+                recentsCount,
+                filteredCount,
+                _lastJumpListOk));
+        }
+
+        private async Task RunSelfTestLegacyAsync(string outDir, string outPath)
+        {
+            var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
+            var ws2Path = _config.CliWorkspaces.Count > 1 ? _config.CliWorkspaces[1] : "/home/edy/termhub";
+
+            Log.Info("SelfTest Legacy: opening two workspaces: " + ws1Path + " & " + ws2Path);
+            var err1 = await AddWorkspaceAsync(ws1Path, activate: true, recordRecent: true);
+            var err2 = await AddWorkspaceAsync(ws2Path, activate: false, recordRecent: true);
+            if (err1 != null || err2 != null)
+            {
+                throw new InvalidOperationException("Failed to open workspaces: " + err1 + " / " + err2);
+            }
+            _startupReadyTcs.TrySetResult(true);
+
+            var ws1 = _workspaces[0];
+            var s1Root = ws1.ActiveSession;
+            await Task.Delay(2200);
+            s1Root.Connection.WriteInput("echo 'Deck OK' && pwd && ls -1 | head -n 6\r");
+            await Task.Delay(1000);
+            await PollSessionInfoAsync();
+
+            var png = System.IO.Path.Combine(outDir, "verify-1-terminal.png");
+            WindowCapture.CaptureWindowPng(this, png);
+            if (outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(png, outPath, overwrite: true);
+            }
+            Log.Info("SelfTest Legacy saved " + png);
         }
 
         private void OnClosed(object sender, EventArgs e)
@@ -2466,11 +3301,16 @@ namespace Deck
             _closing = true;
             _infoTimer.Stop();
             ComponentDispatcher.ThreadFilterMessage -= OnThreadFilterMessage;
+            _singleInstance?.SetMessageHandler(null);
+
+            PersistOpenWorkspaces();
 
             foreach (var ws in _workspaces.ToList())
             {
                 foreach (var session in ws.Sessions.ToList())
                 {
+                    try { session.ThemeCleanup?.Invoke(); } catch { }
+                    session.ThemeCleanup = null;
                     try { session.Connection?.Close(); } catch { }
                     if (session.Control != null)
                     {
