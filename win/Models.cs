@@ -117,6 +117,10 @@ namespace Deck
         public int ExitCode { get; set; }
         public string ExitSignal { get; set; }
         public SignalKind UnreadSignal { get; set; } = SignalKind.None;
+        public string LastSignalTitle { get; set; }
+        public string LastSignalMessage { get; set; }
+        public string LastSignalSource { get; set; }
+        public DateTime? LastSignalAt { get; set; }
 
         public BridgeTerminalConnection Connection { get; set; }
         public TerminalControl Control { get; set; }

@@ -73,6 +73,22 @@ namespace Deck
         public static readonly SolidColorBrush BadgeGrayBgBrush = Freeze(Color.FromRgb(0x30, 0x30, 0x36));
         public static readonly SolidColorBrush BadgeGrayFgBrush = Freeze(Color.FromRgb(0xB4, 0xB4, 0xBC));
 
+        // Signal banner & toast surfaces
+        public static readonly SolidColorBrush ApprovalBannerBgBrush = Freeze(Color.FromRgb(0x23, 0x1D, 0x0F));
+        public static readonly SolidColorBrush ApprovalBannerHoverBrush = Freeze(Color.FromRgb(0x2D, 0x25, 0x13));
+        public static readonly SolidColorBrush ApprovalBannerBorderBrush = Freeze(Color.FromRgb(0x47, 0x38, 0x16));
+        public static readonly SolidColorBrush ApprovalHintBrush = Freeze(Color.FromRgb(0xD6, 0xA8, 0x3A));
+
+        public static readonly SolidColorBrush DoneBannerBgBrush = Freeze(Color.FromRgb(0x10, 0x22, 0x16));
+        public static readonly SolidColorBrush DoneBannerHoverBrush = Freeze(Color.FromRgb(0x16, 0x2C, 0x1D));
+        public static readonly SolidColorBrush DoneBannerBorderBrush = Freeze(Color.FromRgb(0x22, 0x45, 0x2C));
+        public static readonly SolidColorBrush DoneHintBrush = Freeze(Color.FromRgb(0x63, 0xC9, 0x72));
+
+        public static readonly SolidColorBrush ToastBgBrush = Freeze(Color.FromRgb(0x1C, 0x1C, 0x21));
+        public static readonly SolidColorBrush ToastHoverBgBrush = Freeze(Color.FromRgb(0x24, 0x24, 0x2B));
+        public static readonly SolidColorBrush ToastBorderBrush = Freeze(Color.FromRgb(0x38, 0x38, 0x42));
+        public static readonly SolidColorBrush ToastHoverBorderBrush = Freeze(Color.FromRgb(0x4C, 0x4C, 0x58));
+
         private static SolidColorBrush Freeze(Color c)
         {
             var b = new SolidColorBrush(c);

@@ -39,6 +39,24 @@ namespace Deck
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
         private readonly DeckConfig _config;
         private readonly StateStore _stateStore;
         private readonly SingleInstance _singleInstance;
@@ -96,10 +114,13 @@ namespace Deck
         private TextBlock _emptyTitle;
         private TextBlock _emptyHint;
         private Button _emptyActionBtn;
+        private StackPanel _bannerHost;
+        private NotificationManager _notifications;
 
         // Self-test state
         private readonly Dictionary<int, StringBuilder> _selfTestOutputs = new Dictionary<int, StringBuilder>();
         private TaskCompletionSource<SingleInstanceMessage> _selfTestPipeTcs;
+        private TaskCompletionSource<BridgeSignalEvent> _selfTestSignalTcs;
         private bool _lastJumpListOk;
 
         public MainWindow(DeckConfig config, StateStore stateStore, SingleInstance singleInstance)
@@ -127,6 +148,7 @@ namespace Deck
             _infoTimer.Tick += async (_, __) => await PollSessionInfoAsync();
 
             BuildLayout();
+            _notifications = new NotificationManager(this, _bannerHost, OnNotificationClicked);
 
             SourceInitialized += (_, __) => DarkTheme.EnableDarkTitleBar(this);
             Loaded += OnLoaded;
@@ -136,6 +158,18 @@ namespace Deck
 
         private void BuildLayout()
         {
+            var outer = new Grid { Background = DarkTheme.TermBgBrush };
+            outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            _bannerHost = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetRow(_bannerHost, 0);
+            outer.Children.Add(_bannerHost);
+
             var root = new Grid { Background = DarkTheme.TermBgBrush };
             root.ColumnDefinitions.Add(new ColumnDefinition
             {
@@ -158,7 +192,10 @@ namespace Deck
             Grid.SetColumn(mainPane, 2);
             root.Children.Add(mainPane);
 
-            Content = root;
+            Grid.SetRow(root, 1);
+            outer.Children.Add(root);
+
+            Content = outer;
         }
 
         private UIElement BuildSidebar()
@@ -782,14 +819,43 @@ namespace Deck
                     ShowWindow(hwnd, SwRestore);
                 }
                 Show();
-                Activate();
-                var prevTopmost = Topmost;
-                Topmost = true;
-                Topmost = prevTopmost;
-                if (hwnd != IntPtr.Zero)
+
+                var fg = GetForegroundWindow();
+                var curTid = GetCurrentThreadId();
+                uint fgTid = 0;
+                var attached = false;
+                if (fg != IntPtr.Zero && fg != hwnd)
                 {
-                    SetForegroundWindow(hwnd);
+                    fgTid = GetWindowThreadProcessId(fg, out _);
+                    if (fgTid != 0 && fgTid != curTid)
+                    {
+                        attached = AttachThreadInput(curTid, fgTid, true);
+                    }
                 }
+
+                try
+                {
+                    Activate();
+                    var prevTopmost = Topmost;
+                    Topmost = true;
+                    Topmost = prevTopmost;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        BringWindowToTop(hwnd);
+                        if (!SetForegroundWindow(hwnd))
+                        {
+                            SwitchToThisWindow(hwnd, true);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (attached)
+                    {
+                        AttachThreadInput(curTid, fgTid, false);
+                    }
+                }
+
                 FocusActiveTerminal();
             }
             catch (Exception ex)
@@ -842,14 +908,39 @@ namespace Deck
         private void OnWindowActivated(object sender, EventArgs e)
         {
             if (!IsLoaded || _closing) return;
-            if (_activeWorkspace?.ActiveSession != null)
+            var activeSession = _activeWorkspace?.ActiveSession;
+            _notifications?.OnMainWindowActivated(activeSession);
+            if (activeSession != null)
             {
-                ClearSessionUnreadSignal(_activeWorkspace.ActiveSession);
+                ClearSessionUnreadSignal(activeSession);
                 if (_addWorkspaceBar.Visibility != Visibility.Visible)
                 {
                     FocusActiveTerminal();
                 }
             }
+        }
+
+        private void OnNotificationClicked(SignalAlert alert)
+        {
+            if (_closing || alert == null) return;
+
+            // Switch target session BEFORE BringToForeground so OnWindowActivated
+            // does not accidentally mark the previously active session as read.
+            var session = alert.Session;
+            if (session != null &&
+                !session.Exited &&
+                session.Workspace != null &&
+                _workspaces.Contains(session.Workspace) &&
+                session.Workspace.Sessions.Contains(session))
+            {
+                ActivateSession(session);
+            }
+            else if (alert.Workspace != null && _workspaces.Contains(alert.Workspace))
+            {
+                SelectWorkspace(alert.Workspace);
+            }
+
+            BringToForeground();
         }
 
         private void OnThreadFilterMessage(ref MSG msg, ref bool handled)
@@ -1827,22 +1918,51 @@ namespace Deck
                     ? SignalKind.Approval
                     : SignalKind.Done;
 
-                var isCurrentlyViewed = IsActive &&
-                                        _activeWorkspace == session.Workspace &&
-                                        _activeWorkspace.ActiveSession == session;
+                var shouldUpdateStatus = kind == SignalKind.Approval ||
+                                         session.UnreadSignal != SignalKind.Approval ||
+                                         string.Equals(ev.Source, "hook", StringComparison.OrdinalIgnoreCase);
 
-                if (!isCurrentlyViewed)
+                if (shouldUpdateStatus)
                 {
-                    // Don't downgrade pending approval to done
-                    if (session.UnreadSignal != SignalKind.Approval || kind == SignalKind.Approval)
-                    {
-                        session.UnreadSignal = kind;
-                    }
+                    session.UnreadSignal = kind;
+                    session.LastSignalTitle = ev.Title;
+                    session.LastSignalMessage = ev.Message;
+                    session.LastSignalSource = ev.Source;
+                    session.LastSignalAt = DateTime.Now;
+                }
+
+                var inForeground = TaskbarFlasher.IsWindowInForeground(this);
+                var isActiveSession = _activeWorkspace == session.Workspace &&
+                                      _activeWorkspace.ActiveSession == session;
+
+                Log.Info(string.Format(
+                    "Signal received: sid={0} kind={1} source={2} inForeground={3} isActiveSession={4} windowState={5} title='{6}' msg='{7}'",
+                    ev.Sid, kind, ev.Source ?? "", inForeground, isActiveSession, WindowState,
+                    ev.Title ?? "", ev.Message ?? ""));
+
+                if (inForeground && isActiveSession)
+                {
+                    // Case 1: 窗口在前台且正在看这个会话 -> 只更新状态点，不打扰
+                    _notifications?.DismissForSession(session);
+                }
+                else if (inForeground)
+                {
+                    // Case 2: 窗口在前台但在看别的会话或别的工作台 -> 窗口顶部横幅
+                    var alert = _notifications.CreateAlert(session, ev, kind);
+                    _notifications.ShowBanner(alert);
+                }
+                else
+                {
+                    // Case 3: 窗口最小化或不在前台 -> 右下角提醒 + 任务栏图标闪烁
+                    var alert = _notifications.CreateAlert(session, ev, kind);
+                    _notifications.ShowToast(alert);
                 }
 
                 RecomputeAllBadges();
                 RenderSidebar();
                 RenderTabs();
+
+                _selfTestSignalTcs?.TrySetResult(ev);
             }));
         }
 
@@ -1894,6 +2014,7 @@ namespace Deck
 
             conn.SessionStarted += res => OnSessionStarted(session, res);
             conn.SessionExited += (code, signal) => OnSessionExited(session, code, signal);
+            conn.InputWritten += data => OnSessionUserInput(session, data);
 
             ws.Sessions.Add(session);
             _terminalHost.Children.Add(term);
@@ -2012,10 +2133,47 @@ namespace Deck
             FocusActiveTerminal();
         }
 
+        private void OnSessionUserInput(TerminalSession session, string data)
+        {
+            if (session == null || string.IsNullOrEmpty(data)) return;
+            if (IsTerminalProtocolResponse(data)) return;
+            if (session.UnreadSignal == SignalKind.None) return;
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_closing) return;
+                if (session.UnreadSignal == SignalKind.None) return;
+                if (_activeWorkspace == session.Workspace &&
+                    _activeWorkspace.ActiveSession == session &&
+                    TaskbarFlasher.IsWindowInForeground(this))
+                {
+                    ClearSessionUnreadSignal(session);
+                }
+            }));
+        }
+
+        private static bool IsTerminalProtocolResponse(string data)
+        {
+            if (string.IsNullOrEmpty(data) || data[0] != '\x1b') return false;
+            if (data.StartsWith("\x1b[", StringComparison.Ordinal))
+            {
+                var last = data[data.Length - 1];
+                if (last == 'R' || last == 'c' || last == 'n') return true;
+            }
+            if (data.StartsWith("\x1b]", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         private void ClearSessionUnreadSignal(TerminalSession session)
         {
-            if (session == null || session.UnreadSignal == SignalKind.None) return;
+            if (session == null) return;
+            _notifications?.DismissForSession(session);
+            if (session.UnreadSignal == SignalKind.None) return;
             session.UnreadSignal = SignalKind.None;
+            session.LastSignalTitle = null;
+            session.LastSignalMessage = null;
+            session.LastSignalSource = null;
+            session.LastSignalAt = null;
             RecomputeAllBadges();
             RenderSidebar();
             RenderTabs();
@@ -2068,6 +2226,7 @@ namespace Deck
                 _sessionsBySid.Remove(session.Sid);
             }
 
+            _notifications?.DismissForSession(session);
             session.Exited = true;
             try { session.ThemeCleanup?.Invoke(); } catch { }
             session.ThemeCleanup = null;
@@ -2860,8 +3019,8 @@ namespace Deck
             {
                 var dot = new Ellipse
                 {
-                    Width = 7,
-                    Height = 7,
+                    Width = 8,
+                    Height = 8,
                     Fill = session.UnreadSignal == SignalKind.Approval
                         ? DarkTheme.ApprovalBrush
                         : DarkTheme.DoneBrush,
@@ -2976,6 +3135,22 @@ namespace Deck
             {
                 sb.Append("\n运行中：").Append(session.Fg);
             }
+            if (session.UnreadSignal == SignalKind.Approval)
+            {
+                sb.Append("\n待审批");
+                if (!string.IsNullOrWhiteSpace(session.LastSignalMessage))
+                {
+                    sb.Append("：").Append(session.LastSignalMessage);
+                }
+            }
+            else if (session.UnreadSignal == SignalKind.Done)
+            {
+                sb.Append("\n已完成");
+                if (!string.IsNullOrWhiteSpace(session.LastSignalMessage))
+                {
+                    sb.Append("：").Append(session.LastSignalMessage);
+                }
+            }
             return sb.ToString();
         }
 
@@ -3079,6 +3254,10 @@ namespace Deck
                 {
                     await RunSelfTestStage2Async(outDir);
                 }
+                else if (_config.SelfTestStage == 3)
+                {
+                    await RunSelfTestStage3Async(outDir);
+                }
                 else
                 {
                     await RunSelfTestLegacyAsync(outDir, outPath);
@@ -3089,8 +3268,7 @@ namespace Deck
             catch (Exception ex)
             {
                 Log.Error("SelfTest failed", ex);
-                Environment.ExitCode = 1;
-                Close();
+                Application.Current?.Shutdown(1);
             }
         }
 
@@ -3266,6 +3444,260 @@ namespace Deck
                 _lastJumpListOk));
         }
 
+        private async Task<BridgeSignalEvent> TriggerSignalCommandAsync(TerminalSession session, string bashCmd, int timeoutMs = 8000)
+        {
+            var tcs = new TaskCompletionSource<BridgeSignalEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _selfTestSignalTcs = tcs;
+            session.Connection.WriteInput(bashCmd + "\r");
+
+            var done = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+            _selfTestSignalTcs = null;
+            if (done != tcs.Task)
+            {
+                throw new TimeoutException("Timed out waiting for signal from command: " + bashCmd);
+            }
+            return await tcs.Task;
+        }
+
+        private async Task RunSelfTestStage3Async(string outDir)
+        {
+            var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
+            var ws2Path = _config.CliWorkspaces.Count > 1 ? _config.CliWorkspaces[1] : "/home/edy/termhub";
+
+            Log.Info("SelfTest Stage 3 (Signals & Notifications): ws1=" + ws1Path + " ws2=" + ws2Path);
+            var err1 = await AddWorkspaceAsync(ws1Path, activate: true, recordRecent: false);
+            var err2 = await AddWorkspaceAsync(ws2Path, activate: false, recordRecent: false);
+            if (err1 != null || err2 != null)
+            {
+                throw new InvalidOperationException("Failed to open workspaces: " + err1 + " / " + err2);
+            }
+            _startupReadyTcs.TrySetResult(true);
+
+            var ws1 = _workspaces[0];
+            var ws2 = _workspaces[1];
+            var s1 = ws1.ActiveSession;
+            var s2 = ws2.ActiveSession;
+
+            // Wait for both login shells & SIDs to be ready
+            for (var i = 0; i < 60 && (s1.Sid <= 0 || s2.Sid <= 0); i++)
+            {
+                await Task.Delay(100);
+            }
+            if (s1.Sid <= 0 || s2.Sid <= 0)
+            {
+                throw new InvalidOperationException("Sessions did not start in time: s1=" + s1.Sid + " s2=" + s2.Sid);
+            }
+
+            await Task.Delay(1800);
+            BringToForeground();
+            await Task.Delay(400);
+
+            if (!TaskbarFlasher.IsWindowInForeground(this))
+            {
+                throw new InvalidOperationException("MainWindow is not in foreground at start of Stage 3");
+            }
+
+            // =================================================================
+            // Case 1: 窗口在前台且正在看该会话 -> 只更新状态点，不打扰
+            // =================================================================
+            Log.Info("Stage 3 Case 1: currently viewing session s1 (ws1)");
+            var ev1a = await TriggerSignalCommandAsync(s1,
+                "printf '%s' '{\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\",\"title\":\"Claude Code\",\"message\":\"Claude needs your permission to run git status\"}' | deck hook Notification");
+            await Task.Delay(350);
+
+            if (ev1a.Sid != s1.Sid || s1.UnreadSignal != SignalKind.Approval)
+            {
+                throw new InvalidOperationException("Case 1 Approval failed: unread=" + s1.UnreadSignal);
+            }
+            if (_notifications.ActiveBannerCount != 0 || _notifications.ActiveToastCount != 0 || _notifications.IsTaskbarFlashing)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Case 1 should not disturb: banners={0} toasts={1} flashing={2}",
+                    _notifications.ActiveBannerCount, _notifications.ActiveToastCount, _notifications.IsTaskbarFlashing));
+            }
+            var png1a = System.IO.Path.Combine(outDir, "verify-signal-1-current-approval.png");
+            WindowCapture.CaptureWindowPng(this, png1a);
+            Log.Info("Stage 3 saved " + png1a);
+
+            // Also test Stop (Done) in currently viewed session
+            var ev1b = await TriggerSignalCommandAsync(s1,
+                "printf '%s' '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"已完成模块重构与单元测试\"}' | deck hook Stop");
+            await Task.Delay(350);
+
+            if (ev1b.Sid != s1.Sid || s1.UnreadSignal != SignalKind.Done)
+            {
+                throw new InvalidOperationException("Case 1 Done failed: unread=" + s1.UnreadSignal);
+            }
+            if (_notifications.ActiveBannerCount != 0 || _notifications.ActiveToastCount != 0 || _notifications.IsTaskbarFlashing)
+            {
+                throw new InvalidOperationException("Case 1 Done should not disturb");
+            }
+            var png1b = System.IO.Path.Combine(outDir, "verify-signal-1-current-done.png");
+            WindowCapture.CaptureWindowPng(this, png1b);
+            Log.Info("Stage 3 saved " + png1b);
+
+            // Typing in the active terminal clears its status dot
+            s1.Connection.WriteInput("true\r");
+            await Task.Delay(300);
+            if (s1.UnreadSignal != SignalKind.None)
+            {
+                throw new InvalidOperationException("Case 1 typing did not clear unread status dot: " + s1.UnreadSignal);
+            }
+
+            // =================================================================
+            // Case 2: 窗口在前台但在看别的工作台 -> 窗口顶部横幅 + 侧栏徽标变色
+            // =================================================================
+            Log.Info("Stage 3 Case 2: viewing ws2 while signal arrives from ws1");
+            SelectWorkspace(ws2);
+            await Task.Delay(400);
+            s2.Connection.WriteInput("pwd && ls -1 | head -n 5\r");
+            await Task.Delay(600);
+
+            var ev2a = await TriggerSignalCommandAsync(s1,
+                "printf '%s' '{\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\",\"title\":\"Claude Code\",\"message\":\"Claude needs your permission to edit win/MainWindow.cs\"}' | deck hook Notification");
+            await Task.Delay(400);
+
+            if (ev2a.Sid != s1.Sid || s1.UnreadSignal != SignalKind.Approval)
+            {
+                throw new InvalidOperationException("Case 2 Approval failed: unread=" + s1.UnreadSignal);
+            }
+            if (_notifications.ActiveBannerCount != 1 || _notifications.ActiveToastCount != 0 || _notifications.IsTaskbarFlashing)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Case 2 expected 1 banner, 0 toast, no flash; got banners={0} toasts={1} flashing={2}",
+                    _notifications.ActiveBannerCount, _notifications.ActiveToastCount, _notifications.IsTaskbarFlashing));
+            }
+            if (ws1.RootNode.BadgeSignal != SignalKind.Approval)
+            {
+                throw new InvalidOperationException("Case 2 sidebar workspace badge should be Approval");
+            }
+
+            var png2a = System.IO.Path.Combine(outDir, "verify-signal-2-other-workspace-banner.png");
+            WindowCapture.CaptureWindowPng(this, png2a);
+            Log.Info("Stage 3 saved " + png2a);
+
+            // Verify clicking banner jumps back to ws1 / s1 and clears unread
+            if (!_notifications.ClickTopBanner())
+            {
+                throw new InvalidOperationException("Case 2 ClickTopBanner returned false");
+            }
+            await Task.Delay(350);
+            if (_activeWorkspace != ws1 || ws1.ActiveSession != s1 || s1.UnreadSignal != SignalKind.None || _notifications.ActiveBannerCount != 0)
+            {
+                throw new InvalidOperationException("Case 2 banner click did not jump/clear cleanly");
+            }
+
+            // Also verify OSC 9 Done signal from ws2 while viewing ws1
+            var ev2b = await TriggerSignalCommandAsync(s2,
+                "printf '\\033]9;Build and tests finished cleanly\\007'");
+            await Task.Delay(400);
+
+            if (ev2b.Sid != s2.Sid || s2.UnreadSignal != SignalKind.Done || _notifications.ActiveBannerCount != 1)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Case 2b OSC 9 Done failed: unread={0} banners={1} source={2}",
+                    s2.UnreadSignal, _notifications.ActiveBannerCount, ev2b.Source));
+            }
+            var png2b = System.IO.Path.Combine(outDir, "verify-signal-2b-osc-done-banner.png");
+            WindowCapture.CaptureWindowPng(this, png2b);
+            Log.Info("Stage 3 saved " + png2b);
+
+            // Clear Case 2b banner & unread before Case 3
+            ClearSessionUnreadSignal(s2);
+            await Task.Delay(200);
+
+            // =================================================================
+            // Case 3: 窗口最小化 -> 右下角提醒 + 任务栏图标闪烁
+            //         待审批不自动消失；已完成 8 秒后自动消失；点击提醒恢复并跳转
+            // =================================================================
+            Log.Info("Stage 3 Case 3: minimizing window and triggering Approval + Done toasts");
+            SelectWorkspace(ws2);
+            await Task.Delay(250);
+
+            WindowState = WindowState.Minimized;
+            await Task.Delay(600);
+
+            if (TaskbarFlasher.IsWindowInForeground(this))
+            {
+                throw new InvalidOperationException("Case 3 window should not be in foreground after minimize");
+            }
+
+            // Trigger Approval in ws1 (s1) via deck hook Notification
+            var ev3a = await TriggerSignalCommandAsync(s1,
+                "printf '%s' '{\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\",\"title\":\"Claude Code\",\"message\":\"Claude needs your permission to run scripts/install.sh\"}' | deck hook Notification");
+            await Task.Delay(400);
+
+            // Trigger Done in ws2 (s2) via deck hook Stop
+            var ev3b = await TriggerSignalCommandAsync(s2,
+                "printf '%s' '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"已完成全部接口回归验证，无报错\"}' | deck hook Stop");
+            await Task.Delay(600);
+
+            if (ev3a.Sid != s1.Sid || ev3b.Sid != s2.Sid)
+            {
+                throw new InvalidOperationException("Case 3 signal SID mismatch");
+            }
+            if (_notifications.ActiveToastCount != 2 || _notifications.ActiveBannerCount != 0 || !_notifications.IsTaskbarFlashing)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Case 3 expected 2 toasts, 0 banners, flashing=true; got toasts={0} banners={1} flashing={2}",
+                    _notifications.ActiveToastCount, _notifications.ActiveBannerCount, _notifications.IsTaskbarFlashing));
+            }
+
+            // Capture bottom-right corner of desktop (includes both stacked toasts & taskbar!)
+            var png3Corner = System.IO.Path.Combine(outDir, "verify-signal-3-minimized-toast.png");
+            WindowCapture.CaptureDesktopPng(png3Corner, bottomRightWidth: 960, bottomRightHeight: 540);
+            Log.Info("Stage 3 saved " + png3Corner);
+
+            // Wait 8.6s to verify Done auto-dismisses after 8s while Approval stays persistent
+            Log.Info("Stage 3 waiting 8.6s to verify Done auto-dismiss vs persistent Approval...");
+            await Task.Delay(8600);
+
+            if (_notifications.ActiveToastCount != 1)
+            {
+                throw new InvalidOperationException("Expected exactly 1 toast (Approval) after 8.6s, got " + _notifications.ActiveToastCount);
+            }
+            if (_notifications.ActiveToasts[0].Alert.Kind != SignalKind.Approval)
+            {
+                throw new InvalidOperationException("Remaining toast after 8.6s should be Approval, got " + _notifications.ActiveToasts[0].Alert.Kind);
+            }
+            Log.Info("Stage 3 auto-dismiss check passed: Done dismissed after 8s, Approval still persistent");
+
+            // Click remaining Approval toast -> should restore window, stop taskbar flash, jump to ws1 / s1
+            if (!_notifications.ClickTopToast())
+            {
+                throw new InvalidOperationException("Case 3 ClickTopToast returned false");
+            }
+            await Task.Delay(600);
+
+            if (WindowState == WindowState.Minimized)
+            {
+                throw new InvalidOperationException("Window stayed minimized after clicking toast");
+            }
+            if (_activeWorkspace != ws1 || ws1.ActiveSession != s1)
+            {
+                throw new InvalidOperationException("Clicking toast did not jump to ws1 / s1");
+            }
+            if (_notifications.ActiveToastCount != 0 || _notifications.IsTaskbarFlashing || s1.UnreadSignal != SignalKind.None)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Post-toast-click cleanup incomplete: toasts={0} flashing={1} s1Unread={2}",
+                    _notifications.ActiveToastCount, _notifications.IsTaskbarFlashing, s1.UnreadSignal));
+            }
+            if (s2.UnreadSignal != SignalKind.Done)
+            {
+                throw new InvalidOperationException("Clicking s1 toast should preserve s2 unread Done status, got " + s2.UnreadSignal);
+            }
+
+            var png4 = System.IO.Path.Combine(outDir, "verify-signal-4-after-toast-click.png");
+            WindowCapture.CaptureWindowPng(this, png4);
+            Log.Info("Stage 3 saved " + png4);
+
+            Log.Info(string.Format(
+                "SelfTest Stage 3 ALL PASSED: flashTriggers={0} finalActive={1}",
+                _notifications.TaskbarFlashTriggers,
+                _activeWorkspace.RootPath));
+        }
+
         private async Task RunSelfTestLegacyAsync(string outDir, string outPath)
         {
             var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
@@ -3300,6 +3732,7 @@ namespace Deck
         {
             _closing = true;
             _infoTimer.Stop();
+            _notifications?.Dispose();
             ComponentDispatcher.ThreadFilterMessage -= OnThreadFilterMessage;
             _singleInstance?.SetMessageHandler(null);
 

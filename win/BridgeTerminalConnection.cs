@@ -21,6 +21,7 @@ namespace Deck
         public event EventHandler<TerminalOutputEventArgs> TerminalOutput;
         public event Action<SpawnResult> SessionStarted;
         public event Action<int, string> SessionExited;
+        public event Action<string> InputWritten;
 
         public int Sid
         {
@@ -130,6 +131,7 @@ namespace Deck
             }
 
             _bridge.Write(sid, data);
+            InputWritten?.Invoke(data);
         }
 
         // Note: ITerminalConnection.Resize parameter order is (rows, columns)

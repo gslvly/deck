@@ -15,6 +15,10 @@ namespace Deck
     {
         private const int DwmwaExtendedFrameBounds = 9;
         private const uint PwRenderFullContent = 2;
+        private const int SmCxScreen = 0;
+        private const int SmCyScreen = 1;
+        private const uint SrcCopy = 0x00CC0020;
+        private const uint CaptureBlt = 0x40000000;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT
@@ -32,10 +36,21 @@ namespace Deck
         private static extern IntPtr GetWindowDC(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
         [DllImport("user32.dll")]
         private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool BitBlt(
+            IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight,
+            IntPtr hdcSrc, int nXSrc, int nYSrc, uint dwRop);
 
         [DllImport("gdi32.dll")]
         private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
@@ -141,6 +156,36 @@ namespace Deck
             var composed = new RenderTargetBitmap(cropW, cropH, 96, 96, PixelFormats.Pbgra32);
             composed.Render(visual);
             SavePng(composed, path);
+        }
+
+        public static void CaptureDesktopPng(string path, int bottomRightWidth = 0, int bottomRightHeight = 0)
+        {
+            var screenW = Math.Max(1, GetSystemMetrics(SmCxScreen));
+            var screenH = Math.Max(1, GetSystemMetrics(SmCyScreen));
+
+            var w = bottomRightWidth > 0 ? Math.Min(screenW, bottomRightWidth) : screenW;
+            var h = bottomRightHeight > 0 ? Math.Min(screenH, bottomRightHeight) : screenH;
+            var x = screenW - w;
+            var y = screenH - h;
+
+            var screenDc = GetDC(IntPtr.Zero);
+            var memDc = CreateCompatibleDC(screenDc);
+            var hBitmap = CreateCompatibleBitmap(screenDc, w, h);
+            var oldObj = SelectObject(memDc, hBitmap);
+            try
+            {
+                BitBlt(memDc, 0, 0, w, h, screenDc, x, y, SrcCopy | CaptureBlt);
+                var bmp = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                SavePng(bmp, path);
+            }
+            finally
+            {
+                SelectObject(memDc, oldObj);
+                DeleteObject(hBitmap);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
         }
 
         private static BitmapSource CaptureHwndBitmap(IntPtr hwnd, int w, int h, int cropX, int cropY, int cropW, int cropH)
