@@ -1,0 +1,81 @@
+using System;
+using System.Collections.Generic;
+using System.Windows.Media;
+using Microsoft.Terminal.Wpf;
+
+namespace Deck
+{
+    internal static class TerminalThemes
+    {
+        public static readonly Color BackgroundColor = Color.FromRgb(0x0C, 0x0C, 0x0C);
+
+        private static readonly string[] PreferredFonts =
+        {
+            "MesloLGS Nerd Font Mono",
+            "Cascadia Mono",
+            "Consolas"
+        };
+
+        // Win32 COLORREF is 0x00BBGGRR
+        private static uint ColorRef(byte r, byte g, byte b)
+        {
+            return (uint)(r | (g << 8) | (b << 16));
+        }
+
+        public static string PickFontFamily()
+        {
+            var available = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var ff in Fonts.SystemFontFamilies)
+            {
+                available.Add(ff.Source);
+            }
+
+            foreach (var font in PreferredFonts)
+            {
+                if (available.Contains(font))
+                {
+                    return font;
+                }
+            }
+
+            return "Consolas";
+        }
+
+        public static TerminalTheme CreateCampbell()
+        {
+            return new TerminalTheme
+            {
+                DefaultBackground = ColorRef(0x0C, 0x0C, 0x0C),
+                DefaultForeground = ColorRef(0xCC, 0xCC, 0xCC),
+                DefaultSelectionBackground = ColorRef(0x26, 0x4F, 0x78),
+                CursorStyle = CursorStyle.BlinkingBar,
+                ColorTable = new[]
+                {
+                    ColorRef(0x0C, 0x0C, 0x0C), // 0 Black
+                    ColorRef(0xC5, 0x0F, 0x1F), // 1 Red
+                    ColorRef(0x13, 0xA1, 0x0E), // 2 Green
+                    ColorRef(0xC1, 0x9C, 0x00), // 3 Yellow
+                    ColorRef(0x00, 0x37, 0xDA), // 4 Blue
+                    ColorRef(0x88, 0x17, 0x98), // 5 Purple
+                    ColorRef(0x3A, 0x96, 0xDD), // 6 Cyan
+                    ColorRef(0xCC, 0xCC, 0xCC), // 7 White
+                    ColorRef(0x76, 0x76, 0x76), // 8 Bright Black
+                    ColorRef(0xE7, 0x48, 0x56), // 9 Bright Red
+                    ColorRef(0x16, 0xC6, 0x0C), // 10 Bright Green
+                    ColorRef(0xF9, 0xF1, 0xA5), // 11 Bright Yellow
+                    ColorRef(0x3B, 0x78, 0xFF), // 12 Bright Blue
+                    ColorRef(0xB4, 0x00, 0x9E), // 13 Bright Purple
+                    ColorRef(0x61, 0xD6, 0xD6), // 14 Bright Cyan
+                    ColorRef(0xF2, 0xF2, 0xF2)  // 15 Bright White
+                }
+            };
+        }
+
+        public static void ApplyCampbell(TerminalControl terminal, short fontSize = 11)
+        {
+            var font = PickFontFamily();
+            Log.Info(string.Format("Applying Campbell theme with font '{0}' size {1}", font, fontSize));
+            terminal.SetTheme(CreateCampbell(), font, fontSize, BackgroundColor);
+        }
+    }
+}
