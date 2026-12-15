@@ -9,6 +9,10 @@ namespace Deck
 {
     internal static class TerminalThemes
     {
+        public const short DefaultFontSize = 11;
+        public const short MinFontSize = 8;
+        public const short MaxFontSize = 28;
+
         public static readonly Color BackgroundColor = Color.FromRgb(0x0C, 0x0C, 0x0C);
 
         private static readonly string[] PreferredFonts =
@@ -73,11 +77,22 @@ namespace Deck
             };
         }
 
-        public static void ApplyCampbell(TerminalControl terminal, short fontSize = 11)
+        public static void ApplyCampbell(TerminalControl terminal, short fontSize = DefaultFontSize)
         {
             var font = PickFontFamily();
             Log.Info(string.Format("Applying Campbell theme with font '{0}' size {1}", font, fontSize));
             terminal.SetTheme(CreateCampbell(), font, fontSize, BackgroundColor);
+        }
+
+        public static HwndHost GetHwndHost(TerminalControl terminal)
+        {
+            return FindHwndHost(terminal);
+        }
+
+        public static bool IsReady(TerminalControl terminal)
+        {
+            var host = FindHwndHost(terminal);
+            return host != null && host.Handle != IntPtr.Zero;
         }
 
         /// <summary>
@@ -85,7 +100,10 @@ namespace Deck
         /// (TerminalContainer.BuildWindowCore) has created its native terminal handle.
         /// Calling SetTheme before the HWND exists is a silent no-op in Microsoft.Terminal.Wpf.
         /// </summary>
-        public static Action ApplyCampbellWhenReady(TerminalControl terminal, short fontSize = 11, Action onApplied = null)
+        public static Action ApplyCampbellWhenReady(
+            TerminalControl terminal,
+            Func<short> getFontSize,
+            Action<HwndHost, short> onApplied = null)
         {
             if (terminal == null) return () => { };
 
@@ -111,8 +129,9 @@ namespace Deck
 
                 done = true;
                 Detach();
+                var fontSize = getFontSize != null ? getFontSize() : DefaultFontSize;
                 ApplyCampbell(terminal, fontSize);
-                onApplied?.Invoke();
+                onApplied?.Invoke(host, fontSize);
                 return true;
             }
 

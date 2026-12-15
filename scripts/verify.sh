@@ -83,7 +83,7 @@ fi
 
 rm -rf "$VERIFY_DATA_WSL"
 mkdir -p "$VERIFY_DATA_WSL"
-rm -f "$LOG_FILE" "$OUT_DIR"/verify-*.png
+rm -f "$LOG_FILE" "$OUT_DIR"/verify-[0-9]*.png
 
 CUSTOM_DEST_DIR="$APPDATA_WSL/Microsoft/Windows/Recent/CustomDestinations"
 START_T=$(date +%s)
@@ -176,4 +176,4 @@ fi
 echo "=== deck.log ==="
 cat "$LOG_FILE" 2>/dev/null || true
 echo "=== 截图 ==="
-ls -lh "$OUT_DIR"/verify-*.png
+ls -lh "$OUT_DIR"/verify-[0-9]*.png

@@ -152,6 +152,7 @@ namespace Deck
                     link.SetPath(exePath);
                     link.SetWorkingDirectory(Path.GetDirectoryName(exePath) ?? "");
                     link.SetDescription("Deck — WSL AI 编程工作台");
+                    link.SetIconLocation(exePath, 0);
 
                     var propStore = (IPropertyStore)link;
                     var pkey = PKEY_AppUserModel_ID;

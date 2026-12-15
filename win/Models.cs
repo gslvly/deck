@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Microsoft.Terminal.Wpf;
 
 namespace Deck
@@ -88,6 +89,74 @@ namespace Deck
             }
             return @"\\wsl.localhost\" + d + @"\" + winRel;
         }
+
+        private static readonly Regex SafeShellTokenRegex = new Regex(@"^[A-Za-z0-9_@%+=:,./-]+$", RegexOptions.Compiled);
+        private static readonly Regex DrivePathRegex = new Regex(@"^([A-Za-z]):[\\/]?(.*)$", RegexOptions.Compiled);
+        private static readonly Regex WslUncRegex = new Regex(@"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        public static string RelativeTo(string path, string baseDir)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            var p = Normalize(path);
+            if (string.IsNullOrWhiteSpace(baseDir)) return p;
+            var b = Normalize(baseDir);
+            if (string.Equals(p, b, StringComparison.Ordinal)) return ".";
+            if (IsUnder(p, b))
+            {
+                return b == "/" ? p.Substring(1) : p.Substring(b.Length + 1);
+            }
+            return p;
+        }
+
+        public static string InsertForm(string path, string cwd)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            var p = Normalize(path);
+            if (string.IsNullOrWhiteSpace(cwd)) return p;
+            var b = Normalize(cwd);
+            if (IsUnder(p, b) && !string.Equals(p, b, StringComparison.Ordinal))
+            {
+                return RelativeTo(p, b);
+            }
+            return p;
+        }
+
+        public static string ShellQuote(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "''";
+            if (SafeShellTokenRegex.IsMatch(text)) return text;
+            return "'" + text.Replace("'", "'\\''") + "'";
+        }
+
+        public static string FromWindowsPath(string winPath)
+        {
+            if (string.IsNullOrWhiteSpace(winPath)) return null;
+            var w = winPath.Trim();
+
+            var m = DrivePathRegex.Match(w);
+            if (m.Success)
+            {
+                var drive = m.Groups[1].Value.ToLowerInvariant();
+                var rest = m.Groups[2].Value.Replace('\\', '/').TrimStart('/');
+                var combined = string.IsNullOrEmpty(rest) ? "/mnt/" + drive : "/mnt/" + drive + "/" + rest;
+                return Normalize(combined);
+            }
+
+            m = WslUncRegex.Match(w);
+            if (m.Success)
+            {
+                var rest = m.Groups[2].Value;
+                if (string.IsNullOrEmpty(rest)) return "/";
+                return Normalize(rest.Replace('\\', '/'));
+            }
+
+            if (w.StartsWith("/", StringComparison.Ordinal))
+            {
+                return Normalize(w);
+            }
+
+            return null;
+        }
     }
 
     internal sealed class TerminalSession
@@ -125,6 +194,8 @@ namespace Deck
         public BridgeTerminalConnection Connection { get; set; }
         public TerminalControl Control { get; set; }
         public Action ThemeCleanup { get; set; }
+        public Action DropTargetCleanup { get; set; }
+        public short AppliedFontSize { get; set; }
 
         public string EffectiveCwd => !string.IsNullOrWhiteSpace(CurrentCwd) ? CurrentCwd : StartCwd;
 

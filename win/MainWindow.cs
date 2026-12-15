@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,6 +13,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Terminal.Wpf;
@@ -21,17 +23,47 @@ namespace Deck
     internal sealed class MainWindow : Window
     {
         private const int WmKeyDown = 0x0100;
+        private const int WmSysKeyDown = 0x0104;
+        private const int WmMouseWheel = 0x020A;
         private const int VkTab = 0x09;
+        private const int VkReturn = 0x0D;
         private const int VkShift = 0x10;
         private const int VkControl = 0x11;
         private const int VkMenu = 0x12;
+        private const int VkPrior = 0x21;
+        private const int VkNext = 0x22;
+        private const int Vk0 = 0x30;
+        private const int Vk1 = 0x31;
+        private const int Vk9 = 0x39;
+        private const int VkB = 0x42;
+        private const int VkC = 0x43;
         private const int VkO = 0x4F;
         private const int VkT = 0x54;
+        private const int VkV = 0x56;
         private const int VkW = 0x57;
+        private const int VkNumpad0 = 0x60;
+        private const int VkAdd = 0x6B;
+        private const int VkSubtract = 0x6D;
+        private const int VkOemPlus = 0xBB;
+        private const int VkOemMinus = 0xBD;
         private const int SwRestore = 9;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINRECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
 
         [DllImport("user32.dll")]
         private static extern short GetKeyState(int nVirtKey);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out WINRECT lpRect);
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -80,11 +112,24 @@ namespace Deck
         private WorkspaceItem _activeWorkspace;
         private ExplorerNode _selectedNode;
 
-        // Drag-and-drop workspace reorder state
-        private WorkspaceItem _dragSourceWorkspace;
+        // Drag-and-drop state (workspace reorder & path drop into terminal)
+        private ExplorerNode _dragSourceNode;
         private Point _dragStartPoint;
 
+        // Window bounds, sidebar, and terminal font size state
+        private short _terminalFontSize = TerminalThemes.DefaultFontSize;
+        private double _sidebarWidth = 264;
+        private bool _sidebarVisible = true;
+        private bool _restoreMaximized;
+        private bool _wasMaximizedBeforeMinimize;
+        private Rect _lastNormalBounds = Rect.Empty;
+        private DispatcherTimer _fontBadgeTimer;
+
         // UI controls
+        private ColumnDefinition _sidebarColumn;
+        private ColumnDefinition _splitterColumn;
+        private UIElement _sidebarElement;
+        private GridSplitter _splitterElement;
         private StackPanel _sidebarStack;
         private Border _addWorkspaceBar;
         private TextBox _addWorkspaceInput;
@@ -109,6 +154,9 @@ namespace Deck
 
         private ScrollViewer _tabScrollViewer;
         private StackPanel _tabsPanel;
+        private Border _fontSizeBadge;
+        private TextBlock _fontSizeBadgeText;
+        private Border _terminalHostBorder;
         private Grid _terminalHost;
         private Grid _emptyOverlay;
         private TextBlock _emptyTitle;
@@ -122,6 +170,7 @@ namespace Deck
         private TaskCompletionSource<SingleInstanceMessage> _selfTestPipeTcs;
         private TaskCompletionSource<BridgeSignalEvent> _selfTestSignalTcs;
         private bool _lastJumpListOk;
+        private int _lastDropTargetHr = -1;
 
         public MainWindow(DeckConfig config, StateStore stateStore, SingleInstance singleInstance)
         {
@@ -129,15 +178,22 @@ namespace Deck
             _stateStore = stateStore;
             _singleInstance = singleInstance;
             Title = "Deck";
-            Width = 1220;
-            Height = 760;
             MinWidth = 640;
             MinHeight = 400;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = DarkTheme.TermBgBrush;
             Foreground = DarkTheme.TextPrimaryBrush;
             FontFamily = DarkTheme.UiFont;
             FontSize = 13;
+
+            if (_stateStore?.State != null)
+            {
+                _terminalFontSize = _stateStore.State.FontSize;
+                _sidebarWidth = _stateStore.State.SidebarWidth;
+                _sidebarVisible = _stateStore.State.SidebarVisible;
+            }
+
+            TryApplyWindowIcon();
+            RestoreWindowPlacement();
 
             _bridge = new BridgeClient(config);
             _bridge.FsChanged += OnBridgeFsChanged;
@@ -147,10 +203,38 @@ namespace Deck
             _infoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
             _infoTimer.Tick += async (_, __) => await PollSessionInfoAsync();
 
+            _fontBadgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+            _fontBadgeTimer.Tick += (_, __) =>
+            {
+                _fontBadgeTimer.Stop();
+                if (_fontSizeBadge != null) _fontSizeBadge.Visibility = Visibility.Collapsed;
+            };
+
             BuildLayout();
+            ApplySidebarVisibility(persist: false);
             _notifications = new NotificationManager(this, _bannerHost, OnNotificationClicked);
 
-            SourceInitialized += (_, __) => DarkTheme.EnableDarkTitleBar(this);
+            SourceInitialized += (_, __) =>
+            {
+                DarkTheme.EnableDarkTitleBar(this);
+                if (_restoreMaximized)
+                {
+                    _restoreMaximized = false;
+                    WindowState = WindowState.Maximized;
+                }
+            };
+            LocationChanged += (_, __) => TrackNormalWindowBounds();
+            SizeChanged += (_, __) => TrackNormalWindowBounds();
+            StateChanged += (_, __) =>
+            {
+                if (WindowState != WindowState.Minimized)
+                {
+                    _wasMaximizedBeforeMinimize = WindowState == WindowState.Maximized;
+                }
+                TrackNormalWindowBounds();
+            };
+            PreviewMouseLeftButtonUp += (_, __) => _dragSourceNode = null;
+            Closing += (_, __) => PersistWindowState();
             Loaded += OnLoaded;
             Activated += OnWindowActivated;
             Closed += OnClosed;
@@ -171,22 +255,24 @@ namespace Deck
             outer.Children.Add(_bannerHost);
 
             var root = new Grid { Background = DarkTheme.TermBgBrush };
-            root.ColumnDefinitions.Add(new ColumnDefinition
+            _sidebarColumn = new ColumnDefinition
             {
-                Width = new GridLength(264),
+                Width = new GridLength(_sidebarWidth),
                 MinWidth = 180,
                 MaxWidth = 540
-            });
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+            };
+            _splitterColumn = new ColumnDefinition { Width = new GridLength(3) };
+            root.ColumnDefinitions.Add(_sidebarColumn);
+            root.ColumnDefinitions.Add(_splitterColumn);
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var sidebar = BuildSidebar();
-            Grid.SetColumn(sidebar, 0);
-            root.Children.Add(sidebar);
+            _sidebarElement = BuildSidebar();
+            Grid.SetColumn(_sidebarElement, 0);
+            root.Children.Add(_sidebarElement);
 
-            var splitter = BuildSplitter();
-            Grid.SetColumn(splitter, 1);
-            root.Children.Add(splitter);
+            _splitterElement = BuildSplitter();
+            Grid.SetColumn(_splitterElement, 1);
+            root.Children.Add(_splitterElement);
 
             var mainPane = BuildSessionArea();
             Grid.SetColumn(mainPane, 2);
@@ -196,6 +282,192 @@ namespace Deck
             outer.Children.Add(root);
 
             Content = outer;
+        }
+
+        private void TryApplyWindowIcon()
+        {
+            try
+            {
+                var uri = new Uri("pack://application:,,,/assets/icon.ico", UriKind.Absolute);
+                var frame = BitmapFrame.Create(uri);
+                frame.Freeze();
+                Icon = frame;
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Failed to load packed window icon", ex);
+            }
+
+            try
+            {
+                var file = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "icon.ico");
+                if (File.Exists(file))
+                {
+                    var frame = BitmapFrame.Create(new Uri(file, UriKind.Absolute));
+                    frame.Freeze();
+                    Icon = frame;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Failed to load fallback file icon", ex);
+            }
+        }
+
+        private void RestoreWindowPlacement()
+        {
+            const double defaultWidth = 1220;
+            const double defaultHeight = 760;
+
+            Width = defaultWidth;
+            Height = defaultHeight;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            var saved = _stateStore?.State?.Window;
+            if (saved == null || !saved.HasBounds) return;
+
+            var w = Math.Max(MinWidth, saved.Width);
+            var h = Math.Max(MinHeight, saved.Height);
+
+            if (IsBoundsVisibleOnScreen(saved.Left, saved.Top, w, h))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = saved.Left;
+                Top = saved.Top;
+                Width = w;
+                Height = h;
+                _lastNormalBounds = new Rect(Left, Top, Width, Height);
+                _restoreMaximized = saved.Maximized;
+                Log.Info(string.Format("Restored window placement: left={0} top={1} width={2} height={3} maximized={4}",
+                    Left, Top, Width, Height, _restoreMaximized));
+            }
+            else
+            {
+                var work = SystemParameters.WorkArea;
+                Width = Math.Min(w, Math.Max(MinWidth, work.Width));
+                Height = Math.Min(h, Math.Max(MinHeight, work.Height));
+                _restoreMaximized = saved.Maximized;
+                Log.Info(string.Format("Saved window placement off-screen ({0},{1},{2}x{3}), centered with size {4}x{5}",
+                    saved.Left, saved.Top, w, h, Width, Height));
+            }
+        }
+
+        private static bool IsBoundsVisibleOnScreen(double left, double top, double width, double height)
+        {
+            if (double.IsNaN(left) || double.IsInfinity(left) ||
+                double.IsNaN(top) || double.IsInfinity(top) ||
+                double.IsNaN(width) || double.IsInfinity(width) ||
+                double.IsNaN(height) || double.IsInfinity(height))
+            {
+                return false;
+            }
+
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vRight = vLeft + SystemParameters.VirtualScreenWidth;
+            var vBottom = vTop + SystemParameters.VirtualScreenHeight;
+
+            if (vRight <= vLeft || vBottom <= vTop) return false;
+
+            var interW = Math.Min(left + width, vRight) - Math.Max(left, vLeft);
+            var interH = Math.Min(top + height, vBottom) - Math.Max(top, vTop);
+
+            // Title bar must remain reachable and at least a meaningful chunk of the window visible
+            return interW >= 120 && interH >= 60 && top >= vTop - 16 && top <= vBottom - 40;
+        }
+
+        private void TrackNormalWindowBounds()
+        {
+            if (!IsLoaded || WindowState != WindowState.Normal) return;
+            if (double.IsNaN(Left) || double.IsNaN(Top)) return;
+            var w = ActualWidth > 0 ? ActualWidth : Width;
+            var h = ActualHeight > 0 ? ActualHeight : Height;
+            if (w >= MinWidth && h >= MinHeight)
+            {
+                _lastNormalBounds = new Rect(Left, Top, w, h);
+            }
+        }
+
+        private void PersistWindowState()
+        {
+            if (_stateStore == null) return;
+
+            Rect bounds;
+            if (WindowState == WindowState.Normal)
+            {
+                var w = ActualWidth >= MinWidth ? ActualWidth : Width;
+                var h = ActualHeight >= MinHeight ? ActualHeight : Height;
+                bounds = (!double.IsNaN(Left) && !double.IsNaN(Top) && w >= MinWidth && h >= MinHeight)
+                    ? new Rect(Left, Top, w, h)
+                    : _lastNormalBounds;
+            }
+            else if (RestoreBounds != Rect.Empty && RestoreBounds.Width >= MinWidth && RestoreBounds.Height >= MinHeight)
+            {
+                bounds = RestoreBounds;
+            }
+            else
+            {
+                bounds = _lastNormalBounds;
+            }
+
+            var isMaximized = WindowState == WindowState.Maximized ||
+                              (WindowState == WindowState.Minimized && _wasMaximizedBeforeMinimize);
+
+            if (bounds != Rect.Empty && bounds.Width >= MinWidth && bounds.Height >= MinHeight)
+            {
+                _stateStore.SetWindowBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height, isMaximized);
+            }
+
+            if (_sidebarVisible && _sidebarColumn != null && _sidebarColumn.ActualWidth >= 180)
+            {
+                _sidebarWidth = _sidebarColumn.ActualWidth;
+            }
+            _stateStore.SetSidebarState(_sidebarWidth, _sidebarVisible);
+        }
+
+        private void ToggleSidebar(bool? forceVisible = null)
+        {
+            var next = forceVisible.HasValue ? forceVisible.Value : !_sidebarVisible;
+            if (next == _sidebarVisible) return;
+            if (!next && _sidebarColumn != null && _sidebarColumn.ActualWidth >= 180)
+            {
+                _sidebarWidth = _sidebarColumn.ActualWidth;
+            }
+            _sidebarVisible = next;
+            ApplySidebarVisibility(persist: true);
+        }
+
+        private void ApplySidebarVisibility(bool persist)
+        {
+            if (_sidebarColumn == null || _splitterColumn == null || _sidebarElement == null || _splitterElement == null)
+            {
+                return;
+            }
+
+            if (_sidebarVisible)
+            {
+                _sidebarColumn.MinWidth = 180;
+                _sidebarColumn.MaxWidth = 540;
+                _sidebarColumn.Width = new GridLength(Math.Max(180, Math.Min(540, _sidebarWidth)));
+                _splitterColumn.Width = new GridLength(3);
+                _sidebarElement.Visibility = Visibility.Visible;
+                _splitterElement.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _sidebarColumn.MinWidth = 0;
+                _sidebarColumn.MaxWidth = double.PositiveInfinity;
+                _sidebarColumn.Width = new GridLength(0);
+                _splitterColumn.Width = new GridLength(0);
+                _sidebarElement.Visibility = Visibility.Collapsed;
+                _splitterElement.Visibility = Visibility.Collapsed;
+            }
+
+            if (persist)
+            {
+                _stateStore?.SetSidebarState(_sidebarWidth, _sidebarVisible);
+            }
         }
 
         private UIElement BuildSidebar()
@@ -495,6 +767,14 @@ namespace Deck
             };
             splitter.MouseEnter += (_, __) => splitter.Background = DarkTheme.AccentBrush;
             splitter.MouseLeave += (_, __) => splitter.Background = DarkTheme.BorderBrush;
+            splitter.DragCompleted += (_, __) =>
+            {
+                if (_sidebarVisible && _sidebarColumn != null && _sidebarColumn.ActualWidth >= 180)
+                {
+                    _sidebarWidth = _sidebarColumn.ActualWidth;
+                    _stateStore?.SetSidebarState(_sidebarWidth, _sidebarVisible);
+                }
+            };
             return splitter;
         }
 
@@ -514,6 +794,7 @@ namespace Deck
 
             var tabBarGrid = new Grid();
             tabBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tabBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tabBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _tabsPanel = new StackPanel
@@ -542,6 +823,36 @@ namespace Deck
             Grid.SetColumn(_tabScrollViewer, 0);
             tabBarGrid.Children.Add(_tabScrollViewer);
 
+            _fontSizeBadgeText = new TextBlock
+            {
+                Text = "",
+                Foreground = DarkTheme.TextSecondaryBrush,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _fontSizeBadge = new Border
+            {
+                Background = DarkTheme.ElevatedBgBrush,
+                BorderBrush = DarkTheme.BorderStrongBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(4, 0, 2, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "点击恢复默认字号 (Ctrl+0)",
+                Visibility = Visibility.Collapsed,
+                Child = _fontSizeBadgeText
+            };
+            _fontSizeBadge.MouseLeftButtonDown += (_, ev) =>
+            {
+                ev.Handled = true;
+                SetTerminalFontSize(TerminalThemes.DefaultFontSize);
+                FocusActiveTerminal();
+            };
+            Grid.SetColumn(_fontSizeBadge, 1);
+            tabBarGrid.Children.Add(_fontSizeBadge);
+
             var newTabBtn = DarkTheme.CreateIconButton("plus", "在当前工作台新建 bash (Ctrl+Shift+T)", 26, 13);
             newTabBtn.Margin = new Thickness(4, 0, 6, 0);
             newTabBtn.Click += (_, __) =>
@@ -555,20 +866,37 @@ namespace Deck
                     ToggleAddWorkspaceBar(forceShow: true);
                 }
             };
-            Grid.SetColumn(newTabBtn, 1);
+            Grid.SetColumn(newTabBtn, 2);
             tabBarGrid.Children.Add(newTabBtn);
 
             tabBarBorder.Child = tabBarGrid;
             Grid.SetRow(tabBarBorder, 0);
             panel.Children.Add(tabBarBorder);
 
-            // Terminal host + empty state overlay
-            _terminalHost = new Grid { Background = DarkTheme.TermBgBrush };
+            // Terminal host + empty state overlay + drop highlight border
+            _terminalHost = new Grid
+            {
+                Background = DarkTheme.TermBgBrush,
+                AllowDrop = true
+            };
+            _terminalHost.DragEnter += OnTerminalHostDragOver;
+            _terminalHost.DragOver += OnTerminalHostDragOver;
+            _terminalHost.DragLeave += (_, __) => SetTerminalDropHighlight(false);
+            _terminalHost.Drop += OnTerminalHostDrop;
+
             _emptyOverlay = BuildEmptyOverlay();
             _terminalHost.Children.Add(_emptyOverlay);
 
-            Grid.SetRow(_terminalHost, 1);
-            panel.Children.Add(_terminalHost);
+            _terminalHostBorder = new Border
+            {
+                Background = DarkTheme.TermBgBrush,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(2),
+                Child = _terminalHost
+            };
+
+            Grid.SetRow(_terminalHostBorder, 1);
+            panel.Children.Add(_terminalHostBorder);
 
             return panel;
         }
@@ -945,13 +1273,45 @@ namespace Deck
 
         private void OnThreadFilterMessage(ref MSG msg, ref bool handled)
         {
-            if (handled || !IsActive || msg.message != WmKeyDown) return;
+            if (handled || _closing) return;
 
-            var vk = msg.wParam.ToInt32();
             var ctrl = (GetKeyState(VkControl) & 0x8000) != 0;
             var shift = (GetKeyState(VkShift) & 0x8000) != 0;
             var alt = (GetKeyState(VkMenu) & 0x8000) != 0;
 
+            if (msg.message == WmMouseWheel)
+            {
+                if (ctrl && !alt && IsPointOverActiveTerminal(msg.lParam))
+                {
+                    var delta = (short)((msg.wParam.ToInt64() >> 16) & 0xFFFF);
+                    if (delta != 0)
+                    {
+                        handled = true;
+                        SetTerminalFontSize(_terminalFontSize + (delta > 0 ? 1 : -1));
+                    }
+                }
+                return;
+            }
+
+            if (!IsActive || (msg.message != WmKeyDown && msg.message != WmSysKeyDown)) return;
+
+            var vk = msg.wParam.ToInt32();
+
+            // Alt+1..9: switch to session 1..9 in active workspace
+            if (alt && !ctrl && !shift && vk >= Vk1 && vk <= Vk9)
+            {
+                var idx = vk - Vk1;
+                if (_activeWorkspace != null && idx < _activeWorkspace.Sessions.Count)
+                {
+                    handled = true;
+                    ActivateSession(_activeWorkspace.Sessions[idx]);
+                }
+                return;
+            }
+
+            if (msg.message != WmKeyDown) return;
+
+            // Session switching: Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PgUp / Ctrl+PgDn
             if (vk == VkTab && ctrl && !alt)
             {
                 handled = true;
@@ -959,32 +1319,303 @@ namespace Deck
                 return;
             }
 
-            if (vk == VkT && ctrl && shift && !alt)
+            if ((vk == VkNext || vk == VkPrior) && ctrl && !shift && !alt)
             {
                 handled = true;
-                if (_activeWorkspace != null)
+                CycleActiveWorkspaceSession(vk == VkNext ? 1 : -1);
+                return;
+            }
+
+            // Font size shortcuts: Ctrl+= / Ctrl+- / Ctrl+0 (and numpad)
+            if (ctrl && !alt)
+            {
+                if (vk == VkOemPlus || vk == VkAdd)
                 {
-                    var cwd = _activeWorkspace.ActiveSession?.EffectiveCwd ?? _activeWorkspace.RootPath;
-                    CreateSession(_activeWorkspace, cwd, activate: true);
+                    handled = true;
+                    SetTerminalFontSize(_terminalFontSize + 1);
+                    return;
+                }
+                if (vk == VkOemMinus || vk == VkSubtract)
+                {
+                    handled = true;
+                    SetTerminalFontSize(_terminalFontSize - 1);
+                    return;
+                }
+                if (!shift && (vk == Vk0 || vk == VkNumpad0))
+                {
+                    handled = true;
+                    SetTerminalFontSize(TerminalThemes.DefaultFontSize);
+                    return;
+                }
+            }
+
+            // Global Ctrl+Shift shortcuts
+            if (ctrl && shift && !alt)
+            {
+                if (vk == VkT)
+                {
+                    handled = true;
+                    if (_activeWorkspace != null)
+                    {
+                        var cwd = _activeWorkspace.ActiveSession?.EffectiveCwd ?? _activeWorkspace.RootPath;
+                        CreateSession(_activeWorkspace, cwd, activate: true);
+                    }
+                    return;
+                }
+
+                if (vk == VkO)
+                {
+                    handled = true;
+                    ToggleAddWorkspaceBar();
+                    return;
+                }
+
+                if (vk == VkW)
+                {
+                    handled = true;
+                    if (_activeWorkspace?.ActiveSession != null)
+                    {
+                        TryCloseSession(_activeWorkspace.ActiveSession);
+                    }
+                    return;
+                }
+
+                if (vk == VkB)
+                {
+                    handled = true;
+                    ToggleSidebar();
+                    return;
+                }
+            }
+
+            // Terminal-scoped keys (do NOT hijack when typing inside Add-Workspace TextBox)
+            var activeSession = _activeWorkspace?.ActiveSession;
+            if (activeSession == null || activeSession.Exited || !IsActiveTerminalKeyTarget(msg.hwnd, activeSession))
+            {
+                return;
+            }
+
+            // Ctrl+C / Ctrl+Shift+C: copy if text selected, otherwise send interrupt (Ctrl+C only)
+            if (vk == VkC && ctrl && !alt)
+            {
+                if (HandleTerminalCopy(activeSession, forceCopyOnly: shift))
+                {
+                    handled = true;
                 }
                 return;
             }
 
-            if (vk == VkO && ctrl && shift && !alt)
+            // Ctrl+V / Ctrl+Shift+V: paste text; if clipboard only has image, forward Ctrl+V (0x16) to Claude Code
+            if (vk == VkV && ctrl && !alt)
             {
                 handled = true;
-                ToggleAddWorkspaceBar();
+                HandleTerminalPaste(activeSession, allowImageFallback: !shift);
                 return;
             }
 
-            if (vk == VkW && ctrl && shift && !alt)
+            // Shift+Enter: send ESC+CR (newline in Claude Code / readline)
+            if (vk == VkReturn && shift && !ctrl && !alt)
             {
                 handled = true;
-                if (_activeWorkspace?.ActiveSession != null)
+                activeSession.Connection?.WriteInput("\x1b\r");
+            }
+        }
+
+        private bool IsActiveTerminalKeyTarget(IntPtr msgHwnd, TerminalSession session)
+        {
+            if (session == null || session.Control == null) return false;
+            if (_addWorkspaceInput != null && _addWorkspaceInput.IsKeyboardFocusWithin) return false;
+
+            var host = TerminalThemes.GetHwndHost(session.Control);
+            var termHwnd = host != null ? host.Handle : IntPtr.Zero;
+            if (termHwnd != IntPtr.Zero && msgHwnd != IntPtr.Zero)
+            {
+                if (msgHwnd == termHwnd || IsChild(termHwnd, msgHwnd))
                 {
-                    TryCloseSession(_activeWorkspace.ActiveSession);
+                    return true;
                 }
             }
+
+            return session.Control.IsKeyboardFocusWithin;
+        }
+
+        private bool IsPointOverActiveTerminal(IntPtr lParam)
+        {
+            var session = _activeWorkspace?.ActiveSession;
+            if (session == null || session.Control == null || session.Control.Visibility != Visibility.Visible)
+            {
+                return false;
+            }
+
+            var sx = (short)(lParam.ToInt64() & 0xFFFF);
+            var sy = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+
+            var host = TerminalThemes.GetHwndHost(session.Control);
+            if (host != null && host.Handle != IntPtr.Zero && GetWindowRect(host.Handle, out var rect))
+            {
+                return sx >= rect.Left && sx <= rect.Right && sy >= rect.Top && sy <= rect.Bottom;
+            }
+
+            return false;
+        }
+
+        private bool HandleTerminalCopy(TerminalSession session, bool forceCopyOnly)
+        {
+            if (session?.Control == null) return forceCopyOnly;
+
+            string selected = null;
+            try
+            {
+                selected = session.Control.GetSelectedText();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("GetSelectedText failed", ex);
+            }
+
+            if (!string.IsNullOrEmpty(selected))
+            {
+                CopyToClipboard(selected);
+                Log.Info("Terminal copied selection: chars=" + selected.Length);
+                return true;
+            }
+
+            // No selection: Ctrl+Shift+C stays a no-op (handled), plain Ctrl+C passes through as SIGINT
+            return forceCopyOnly;
+        }
+
+        private void HandleTerminalPaste(TerminalSession session, bool allowImageFallback)
+        {
+            if (session == null || session.Exited || session.Connection == null) return;
+
+            TryReadClipboard(out var text, out var hasImage);
+            if (!string.IsNullOrEmpty(text))
+            {
+                var normalized = text.Replace("\r\n", "\r").Replace("\n", "\r");
+                session.Connection.WriteInput(normalized);
+                Log.Info("Terminal pasted text: chars=" + normalized.Length);
+            }
+            else if (hasImage && allowImageFallback)
+            {
+                session.Connection.WriteInput("\x16");
+                Log.Info("Terminal clipboard image-only: forwarded Ctrl+V (0x16) to PTY");
+            }
+        }
+
+        private void SetTerminalFontSize(int targetSize, bool showBadge = true, bool persist = true)
+        {
+            var clamped = (short)Math.Max(TerminalThemes.MinFontSize, Math.Min(TerminalThemes.MaxFontSize, targetSize));
+            var changed = clamped != _terminalFontSize;
+            _terminalFontSize = clamped;
+
+            if (persist)
+            {
+                _stateStore?.SetFontSize(_terminalFontSize);
+            }
+
+            if (changed)
+            {
+                foreach (var ws in _workspaces)
+                {
+                    foreach (var s in ws.Sessions)
+                    {
+                        if (s.Exited || s.Control == null) continue;
+                        if (TerminalThemes.IsReady(s.Control))
+                        {
+                            TerminalThemes.ApplyCampbell(s.Control, _terminalFontSize);
+                            s.AppliedFontSize = _terminalFontSize;
+                            if (s.Control.Columns > 0 && s.Control.Rows > 0)
+                            {
+                                s.Connection?.Resize((uint)s.Control.Rows, (uint)s.Control.Columns);
+                            }
+                        }
+                    }
+                }
+                Log.Info("Terminal font size updated to " + _terminalFontSize + "pt");
+            }
+
+            if (showBadge)
+            {
+                ShowFontSizeBadge();
+            }
+        }
+
+        private void ShowFontSizeBadge()
+        {
+            if (_fontSizeBadge == null || _fontSizeBadgeText == null) return;
+            _fontSizeBadgeText.Text = _terminalFontSize == TerminalThemes.DefaultFontSize
+                ? string.Format("字号 {0}pt · 默认", _terminalFontSize)
+                : string.Format("字号 {0}pt", _terminalFontSize);
+            _fontSizeBadge.Visibility = Visibility.Visible;
+            _fontBadgeTimer.Stop();
+            _fontBadgeTimer.Start();
+        }
+
+        private void SetTerminalDropHighlight(bool hovering)
+        {
+            if (_terminalHostBorder == null) return;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => SetTerminalDropHighlight(hovering)));
+                return;
+            }
+            _terminalHostBorder.BorderBrush = hovering ? DarkTheme.AccentBrush : Brushes.Transparent;
+        }
+
+        private void OnTerminalHostDragOver(object sender, DragEventArgs e)
+        {
+            if (_activeWorkspace?.ActiveSession != null &&
+                !_activeWorkspace.ActiveSession.Exited &&
+                TerminalDropTarget.CanAcceptWpfData(e.Data))
+            {
+                e.Effects = DragDropEffects.Copy;
+                SetTerminalDropHighlight(true);
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+                SetTerminalDropHighlight(false);
+            }
+            e.Handled = true;
+        }
+
+        private void OnTerminalHostDrop(object sender, DragEventArgs e)
+        {
+            SetTerminalDropHighlight(false);
+            var paths = TerminalDropTarget.ExtractPathsFromWpfData(e.Data);
+            if (paths.Count > 0 && _activeWorkspace?.ActiveSession != null)
+            {
+                InsertPathsIntoSession(_activeWorkspace.ActiveSession, paths);
+            }
+            e.Handled = true;
+        }
+
+        private string InsertPathsIntoSession(TerminalSession session, IReadOnlyList<string> wslPaths)
+        {
+            if (session == null || session.Exited || session.Connection == null || wslPaths == null || wslPaths.Count == 0)
+            {
+                return "";
+            }
+
+            var cwd = session.EffectiveCwd;
+            var formatted = new List<string>(wslPaths.Count);
+            foreach (var raw in wslPaths)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var relOrFull = WslPath.InsertForm(raw, cwd);
+                formatted.Add(WslPath.ShellQuote(relOrFull));
+            }
+            if (formatted.Count == 0) return "";
+
+            var payload = string.Join(" ", formatted) + " ";
+            if (_activeWorkspace != session.Workspace || _activeWorkspace.ActiveSession != session)
+            {
+                ActivateSession(session);
+            }
+            session.Connection.WriteInput(payload);
+            FocusActiveTerminal();
+            Log.Info(string.Format("Inserted {0} path(s) into sid={1}: {2}", formatted.Count, session.Sid, payload.TrimEnd()));
+            return payload;
         }
 
         private void ToggleAddWorkspaceBar(bool forceShow = false)
@@ -2019,8 +2650,19 @@ namespace Deck
             ws.Sessions.Add(session);
             _terminalHost.Children.Add(term);
 
-            session.ThemeCleanup = TerminalThemes.ApplyCampbellWhenReady(term, 11, () =>
+            session.ThemeCleanup = TerminalThemes.ApplyCampbellWhenReady(term, () => _terminalFontSize, (host, appliedSize) =>
             {
+                session.AppliedFontSize = appliedSize;
+                if (!session.Exited && host != null && host.Handle != IntPtr.Zero)
+                {
+                    session.DropTargetCleanup?.Invoke();
+                    session.DropTargetCleanup = TerminalDropTarget.Attach(
+                        host.Handle,
+                        SetTerminalDropHighlight,
+                        paths => Dispatcher.BeginInvoke(new Action(() => InsertPathsIntoSession(session, paths))),
+                        out var dropHr);
+                    _lastDropTargetHr = dropHr;
+                }
                 if (!session.Exited && term.Columns > 0 && term.Rows > 0)
                 {
                     conn.Resize((uint)term.Rows, (uint)term.Columns);
@@ -2230,6 +2872,8 @@ namespace Deck
             session.Exited = true;
             try { session.ThemeCleanup?.Invoke(); } catch { }
             session.ThemeCleanup = null;
+            try { session.DropTargetCleanup?.Invoke(); } catch { }
+            session.DropTargetCleanup = null;
             try { session.Connection?.Close(); } catch { }
 
             if (session.Control != null)
@@ -2293,6 +2937,11 @@ namespace Deck
                     if (s.Control.Visibility != target)
                     {
                         s.Control.Visibility = target;
+                    }
+                    if (shouldShow && !s.Exited && s.AppliedFontSize > 0 && s.AppliedFontSize != _terminalFontSize && TerminalThemes.IsReady(s.Control))
+                    {
+                        TerminalThemes.ApplyCampbell(s.Control, _terminalFontSize);
+                        s.AppliedFontSize = _terminalFontSize;
                     }
                 }
             }
@@ -2726,11 +3375,8 @@ namespace Deck
             {
                 if (e.Handled) return;
 
-                if (node.IsRoot)
-                {
-                    _dragSourceWorkspace = node.Workspace;
-                    _dragStartPoint = e.GetPosition(this);
-                }
+                _dragSourceNode = node;
+                _dragStartPoint = e.GetPosition(this);
 
                 _selectedNode = node;
                 if (_activeWorkspace != node.Workspace)
@@ -2772,22 +3418,34 @@ namespace Deck
                 OpenExplorerContextMenu(node, targetRow, PlacementMode.MousePoint);
             };
 
-            // Workspace drag-and-drop reordering
+            // Drag source for ALL explorer rows:
+            // - Any file/folder can be dragged into the terminal to insert its path
+            // - Root workspace rows also carry WorkspaceItem for sidebar reordering
+            row.MouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || _dragSourceNode != node) return;
+                var pos = e.GetPosition(this);
+                if (Math.Abs(pos.X - _dragStartPoint.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                    Math.Abs(pos.Y - _dragStartPoint.Y) > SystemParameters.MinimumVerticalDragDistance)
+                {
+                    _dragSourceNode = null;
+                    var data = new DataObject();
+                    data.SetData(TerminalDropTarget.ExplorerPathFormat, node.Path);
+                    if (node.IsRoot)
+                    {
+                        data.SetData(typeof(WorkspaceItem), node.Workspace);
+                        DragDrop.DoDragDrop(row, data, DragDropEffects.Move | DragDropEffects.Copy);
+                    }
+                    else
+                    {
+                        DragDrop.DoDragDrop(row, data, DragDropEffects.Copy);
+                    }
+                }
+            };
+
+            // Workspace drag-and-drop reordering drop target (root rows only)
             if (node.IsRoot)
             {
-                row.MouseMove += (_, e) =>
-                {
-                    if (e.LeftButton != MouseButtonState.Pressed || _dragSourceWorkspace != node.Workspace) return;
-                    var pos = e.GetPosition(this);
-                    if (Math.Abs(pos.X - _dragStartPoint.X) > SystemParameters.MinimumHorizontalDragDistance ||
-                        Math.Abs(pos.Y - _dragStartPoint.Y) > SystemParameters.MinimumVerticalDragDistance)
-                    {
-                        var ws = _dragSourceWorkspace;
-                        _dragSourceWorkspace = null;
-                        DragDrop.DoDragDrop(row, ws, DragDropEffects.Move);
-                    }
-                };
-
                 row.DragOver += (_, e) =>
                 {
                     if (!e.Data.GetDataPresent(typeof(WorkspaceItem)))
@@ -2927,6 +3585,22 @@ namespace Deck
                 openBash.Click += (_, __) => CreateSession(node.Workspace, node.Path, activate: true);
                 menu.Items.Add(openBash);
             }
+
+            var activeLive = _activeWorkspace?.ActiveSession;
+            var hasLiveTerm = activeLive != null && !activeLive.Exited;
+            var insertPath = new MenuItem
+            {
+                Header = "插入路径到当前终端",
+                IsEnabled = hasLiveTerm
+            };
+            insertPath.Click += (_, __) =>
+            {
+                if (_activeWorkspace?.ActiveSession != null)
+                {
+                    InsertPathsIntoSession(_activeWorkspace.ActiveSession, new[] { node.Path });
+                }
+            };
+            menu.Items.Add(insertPath);
 
             var copyPath = new MenuItem { Header = "复制路径" };
             copyPath.Click += (_, __) => CopyToClipboard(node.Path);
@@ -3202,13 +3876,71 @@ namespace Deck
 
         private static void CopyToClipboard(string text)
         {
-            try
+            for (var attempt = 0; attempt < 4; attempt++)
             {
-                Clipboard.SetText(text ?? "");
+                try
+                {
+                    Clipboard.SetText(text ?? "");
+                    return;
+                }
+                catch (COMException) when (attempt < 3)
+                {
+                    Thread.Sleep(15);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Clipboard copy failed", ex);
+                    return;
+                }
             }
-            catch (Exception ex)
+        }
+
+        private static void TryReadClipboard(out string text, out bool hasImage)
+        {
+            text = "";
+            hasImage = false;
+
+            for (var attempt = 0; attempt < 4; attempt++)
             {
-                Log.Error("Clipboard copy failed", ex);
+                try
+                {
+                    if (Clipboard.ContainsText())
+                    {
+                        text = Clipboard.GetText() ?? "";
+                    }
+                    if (Clipboard.ContainsImage())
+                    {
+                        hasImage = true;
+                    }
+                    else
+                    {
+                        var dataObj = Clipboard.GetDataObject();
+                        if (dataObj != null)
+                        {
+                            foreach (var fmt in dataObj.GetFormats())
+                            {
+                                if (string.Equals(fmt, "PNG", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(fmt, "Bitmap", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(fmt, "DeviceIndependentBitmap", StringComparison.OrdinalIgnoreCase) ||
+                                    fmt.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    hasImage = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                catch (COMException) when (attempt < 3)
+                {
+                    Thread.Sleep(15);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Clipboard read failed", ex);
+                    return;
+                }
             }
         }
 
@@ -3257,6 +3989,14 @@ namespace Deck
                 else if (_config.SelfTestStage == 3)
                 {
                     await RunSelfTestStage3Async(outDir);
+                }
+                else if (_config.SelfTestStage == 4)
+                {
+                    await RunSelfTestStage4Async(outDir);
+                }
+                else if (_config.SelfTestStage == 5)
+                {
+                    await RunSelfTestStage5Async(outDir);
                 }
                 else
                 {
@@ -3698,6 +4438,504 @@ namespace Deck
                 _activeWorkspace.RootPath));
         }
 
+        // =====================================================================
+        // Stage 4 & 5: Polish verification (TODO 6)
+        // Copy/Paste (selection vs interrupt, text vs image-only), Shift+Enter,
+        // Font size (Ctrl+=/Ctrl+-/Ctrl+0/Ctrl+Wheel + persist), Icon,
+        // Drag-and-drop path insertion, Window position/size persistence
+        // =====================================================================
+
+        private const uint InputMouse = 0;
+        private const uint InputKeyboard = 1;
+        private const uint KeyEventFKeyUp = 0x0002;
+        private const uint MouseEventFMove = 0x0001;
+        private const uint MouseEventFLeftDown = 0x0002;
+        private const uint MouseEventFLeftUp = 0x0004;
+        private const uint MouseEventFWheel = 0x0800;
+        private const uint MouseEventFAbsolute = 0x8000;
+        private const uint MouseEventFVirtualDesk = 0x4000;
+        private const int SmXVirtualScreen = 76;
+        private const int SmYVirtualScreen = 77;
+        private const int SmCxVirtualScreen = 78;
+        private const int SmCyVirtualScreen = 79;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public uint type;
+            public INPUTUNION U;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct INPUTUNION
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetCursorPos(int x, int y);
+
+        private static INPUT KeyInput(ushort vk, bool keyUp)
+        {
+            return new INPUT
+            {
+                type = InputKeyboard,
+                U = new INPUTUNION
+                {
+                    ki = new KEYBDINPUT
+                    {
+                        wVk = vk,
+                        wScan = 0,
+                        dwFlags = keyUp ? KeyEventFKeyUp : 0,
+                        time = 0,
+                        dwExtraInfo = IntPtr.Zero
+                    }
+                }
+            };
+        }
+
+        private static void SendKeyChord(ushort vk, bool ctrl = false, bool shift = false, bool alt = false)
+        {
+            var inputs = new List<INPUT>();
+            if (ctrl) inputs.Add(KeyInput((ushort)VkControl, false));
+            if (shift) inputs.Add(KeyInput((ushort)VkShift, false));
+            if (alt) inputs.Add(KeyInput((ushort)VkMenu, false));
+            inputs.Add(KeyInput(vk, false));
+            inputs.Add(KeyInput(vk, true));
+            if (alt) inputs.Add(KeyInput((ushort)VkMenu, true));
+            if (shift) inputs.Add(KeyInput((ushort)VkShift, true));
+            if (ctrl) inputs.Add(KeyInput((ushort)VkControl, true));
+
+            var arr = inputs.ToArray();
+            var sent = SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT)));
+            if (sent != arr.Length)
+            {
+                throw new InvalidOperationException("SendInput sent " + sent + "/" + arr.Length + " err=" + Marshal.GetLastWin32Error());
+            }
+        }
+
+        private static void SendCtrlWheelAt(int screenX, int screenY, int wheelDelta)
+        {
+            SetCursorPos(screenX, screenY);
+            var inputs = new[]
+            {
+                KeyInput((ushort)VkControl, false),
+                new INPUT
+                {
+                    type = InputMouse,
+                    U = new INPUTUNION
+                    {
+                        mi = new MOUSEINPUT
+                        {
+                            dx = 0,
+                            dy = 0,
+                            mouseData = unchecked((uint)wheelDelta),
+                            dwFlags = MouseEventFWheel,
+                            time = 0,
+                            dwExtraInfo = IntPtr.Zero
+                        }
+                    }
+                },
+                KeyInput((ushort)VkControl, true)
+            };
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static void MouseDragScreen(int x1, int y1, int x2, int y2)
+        {
+            var vx = GetSystemMetrics(SmXVirtualScreen);
+            var vy = GetSystemMetrics(SmYVirtualScreen);
+            var vw = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));
+            var vh = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen));
+
+            int NormX(int x) => (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
+            int NormY(int y) => (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
+
+            INPUT MouseAbs(int x, int y, uint flags) => new INPUT
+            {
+                type = InputMouse,
+                U = new INPUTUNION
+                {
+                    mi = new MOUSEINPUT
+                    {
+                        dx = NormX(x),
+                        dy = NormY(y),
+                        mouseData = 0,
+                        dwFlags = MouseEventFAbsolute | MouseEventFVirtualDesk | flags,
+                        time = 0,
+                        dwExtraInfo = IntPtr.Zero
+                    }
+                }
+            };
+
+            var start = new[]
+            {
+                MouseAbs(x1, y1, MouseEventFMove),
+                MouseAbs(x1, y1, MouseEventFLeftDown)
+            };
+            SendInput((uint)start.Length, start, Marshal.SizeOf(typeof(INPUT)));
+            Thread.Sleep(60);
+
+            // Step smoothly so HwndTerminal registers selection drag
+            for (var step = 1; step <= 6; step++)
+            {
+                var mx = x1 + (x2 - x1) * step / 6;
+                var my = y1 + (y2 - y1) * step / 6;
+                var mv = new[] { MouseAbs(mx, my, MouseEventFMove) };
+                SendInput(1, mv, Marshal.SizeOf(typeof(INPUT)));
+                Thread.Sleep(25);
+            }
+
+            var end = new[] { MouseAbs(x2, y2, MouseEventFLeftUp) };
+            SendInput(1, end, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private string GetSessionOutputSnapshot(TerminalSession session)
+        {
+            lock (_selfTestOutputs)
+            {
+                if (_selfTestOutputs.TryGetValue(session.Id, out var sb))
+                {
+                    lock (sb) return sb.ToString();
+                }
+            }
+            return "";
+        }
+
+        private async Task<bool> WaitForSessionOutputAsync(TerminalSession session, string needle, int startOffset, int timeoutMs = 6000)
+        {
+            var deadline = Environment.TickCount + timeoutMs;
+            while (Environment.TickCount < deadline)
+            {
+                var text = GetSessionOutputSnapshot(session);
+                if (text.Length > startOffset && text.IndexOf(needle, startOffset, StringComparison.Ordinal) >= 0)
+                {
+                    return true;
+                }
+                await Task.Delay(80);
+            }
+            return false;
+        }
+
+        private async Task RunSelfTestStage4Async(string outDir)
+        {
+            var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
+            Log.Info("SelfTest Stage 4 (Polish): opening workspace " + ws1Path);
+
+            // 1. Verify Window Icon loaded
+            if (Icon == null)
+            {
+                throw new InvalidOperationException("MainWindow.Icon is null (Deck icon not loaded)");
+            }
+            Log.Info(string.Format("Stage 4 icon check OK: {0}x{1}", Icon.Width, Icon.Height));
+
+            var err = await AddWorkspaceAsync(ws1Path, activate: true, recordRecent: true);
+            if (err != null) throw new InvalidOperationException("Failed to open workspace: " + err);
+            _startupReadyTcs.TrySetResult(true);
+
+            var session = _workspaces[0].ActiveSession;
+            for (var i = 0; i < 60 && session.Sid <= 0; i++) await Task.Delay(100);
+            if (session.Sid <= 0) throw new InvalidOperationException("Session did not start in time");
+
+            await Task.Delay(2000);
+            BringToForeground();
+            FocusActiveTerminal();
+            await Task.Delay(400);
+
+            if (!TaskbarFlasher.IsWindowInForeground(this))
+            {
+                throw new InvalidOperationException("Stage 4 MainWindow is not in foreground");
+            }
+
+            // Verify OLE RegisterDragDrop attached to terminal HwndHost
+            if (_lastDropTargetHr != 0)
+            {
+                throw new InvalidOperationException("OLE RegisterDragDrop failed: hr=0x" + _lastDropTargetHr.ToString("X8"));
+            }
+            Log.Info("Stage 4 OLE RegisterDragDrop check OK (S_OK)");
+
+            // 2. Test Shift+Enter -> ESC+CR (0x1b 0x0d) via REAL SendInput
+            Log.Info("Stage 4 testing Shift+Enter via SendInput...");
+            var off = GetSessionOutputSnapshot(session).Length;
+            session.Connection.WriteInput(
+                "python3 -c 'import sys,tty,termios; fd=sys.stdin.fileno(); old=termios.tcgetattr(fd); tty.setraw(fd); b=sys.stdin.buffer.read(2); termios.tcsetattr(fd,termios.TCSADRAIN,old); print(\"SHIFT_ENTER_HEX=\"+b.hex())'\r");
+            await Task.Delay(450);
+            SendKeyChord((ushort)VkReturn, shift: true);
+            if (!await WaitForSessionOutputAsync(session, "SHIFT_ENTER_HEX=1b0d", off, 5000))
+            {
+                throw new InvalidOperationException("Shift+Enter did not emit 1b0d! Tail: " + Tail(GetSessionOutputSnapshot(session), off));
+            }
+            Log.Info("Stage 4 Shift+Enter check OK (received 1b0d)");
+
+            // 3. Test Ctrl+C with NO selection -> interrupts running process
+            Log.Info("Stage 4 testing Ctrl+C (no selection -> SIGINT)...");
+            off = GetSessionOutputSnapshot(session).Length;
+            session.Connection.WriteInput("sleep 20; echo SHOULD_NOT_FINISH\r");
+            await Task.Delay(500);
+            SendKeyChord((ushort)VkC, ctrl: true);
+            await Task.Delay(350);
+            session.Connection.WriteInput("echo DECK_SIGINT_OK\r");
+            if (!await WaitForSessionOutputAsync(session, "DECK_SIGINT_OK", off, 4000))
+            {
+                throw new InvalidOperationException("Ctrl+C without selection did not interrupt sleep!");
+            }
+            Log.Info("Stage 4 Ctrl+C interrupt (no selection) check OK");
+
+            // 4. Test Ctrl+C WITH selection -> copies to clipboard without sending ^C
+            Log.Info("Stage 4 testing Ctrl+C (with mouse selection -> copy)...");
+            off = GetSessionOutputSnapshot(session).Length;
+            session.Connection.WriteInput("clear && printf 'DECK_COPY_LINE_ALPHA_9988\\nDECK_COPY_LINE_BETA_7766\\nDECK_COPY_LINE_GAMMA_5544\\n'\r");
+            if (!await WaitForSessionOutputAsync(session, "DECK_COPY_LINE_GAMMA_5544", off, 4000))
+            {
+                throw new InvalidOperationException("Failed to print copy marker lines");
+            }
+            await Task.Delay(350);
+
+            var termHost = TerminalThemes.GetHwndHost(session.Control);
+            if (termHost == null || termHost.Handle == IntPtr.Zero || !GetWindowRect(termHost.Handle, out var tr))
+            {
+                throw new InvalidOperationException("Could not get terminal HWND rect for selection test");
+            }
+            CopyToClipboard("CLEARED_BEFORE_COPY_TEST");
+            // Drag across top lines of terminal to select the printed text
+            MouseDragScreen(tr.Left + 16, tr.Top + 14, tr.Left + 460, tr.Top + 90);
+            await Task.Delay(250);
+            SendKeyChord((ushort)VkC, ctrl: true);
+            await Task.Delay(250);
+
+            TryReadClipboard(out var copiedText, out _);
+            if (string.IsNullOrWhiteSpace(copiedText) || copiedText == "CLEARED_BEFORE_COPY_TEST")
+            {
+                throw new InvalidOperationException("Ctrl+C with selection did not copy text to clipboard! got='" + copiedText + "'");
+            }
+            Log.Info("Stage 4 Ctrl+C copy check OK: copied=" + copiedText.Replace("\r", "\\r").Replace("\n", "\\n"));
+
+            // 5. Test Ctrl+V with text on clipboard (Windows CRLF normalized cleanly)
+            Log.Info("Stage 4 testing Ctrl+V (text paste)...");
+            off = GetSessionOutputSnapshot(session).Length;
+            CopyToClipboard("echo DECK_PASTE_TEXT_OK\r\n");
+            await Task.Delay(100);
+            SendKeyChord((ushort)VkV, ctrl: true);
+            if (!await WaitForSessionOutputAsync(session, "DECK_PASTE_TEXT_OK", off, 4000))
+            {
+                throw new InvalidOperationException("Ctrl+V text paste did not reach PTY!");
+            }
+            Log.Info("Stage 4 Ctrl+V text paste check OK");
+
+            // 6. Test Ctrl+V with IMAGE-ONLY clipboard -> forwards 0x16 to Claude Code
+            Log.Info("Stage 4 testing Ctrl+V (image-only -> 0x16 for Claude Code)...");
+            var imgBytes = new byte[16 * 16 * 4];
+            for (var i = 0; i < imgBytes.Length; i += 4)
+            {
+                imgBytes[i] = 0xFF;     // B
+                imgBytes[i + 1] = 0x8D; // G
+                imgBytes[i + 2] = 0x4C; // R
+                imgBytes[i + 3] = 0xFF; // A
+            }
+            var bmp = BitmapSource.Create(16, 16, 96, 96, PixelFormats.Bgra32, null, imgBytes, 16 * 4);
+            Clipboard.Clear();
+            Clipboard.SetImage(bmp);
+            await Task.Delay(120);
+
+            TryReadClipboard(out var imgCheckText, out var imgCheckHasImage);
+            if (!string.IsNullOrEmpty(imgCheckText) || !imgCheckHasImage)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Expected image-only clipboard, got text='{0}' hasImage={1}", imgCheckText, imgCheckHasImage));
+            }
+
+            off = GetSessionOutputSnapshot(session).Length;
+            session.Connection.WriteInput(
+                "python3 -c 'import sys,tty,termios; fd=sys.stdin.fileno(); old=termios.tcgetattr(fd); tty.setraw(fd); b=sys.stdin.buffer.read(1); termios.tcsetattr(fd,termios.TCSADRAIN,old); print(\"IMG_CTRLV_HEX=\"+b.hex())'\r");
+            await Task.Delay(450);
+            SendKeyChord((ushort)VkV, ctrl: true);
+            if (!await WaitForSessionOutputAsync(session, "IMG_CTRLV_HEX=16", off, 5000))
+            {
+                throw new InvalidOperationException("Ctrl+V with image-only clipboard did not send 0x16! Tail: " + Tail(GetSessionOutputSnapshot(session), off));
+            }
+            Clipboard.Clear();
+            Log.Info("Stage 4 Ctrl+V image-only fallback check OK (received 0x16)");
+
+            // 7. Test Drag-and-Drop path insertion (Explorer tree + Windows Explorer FileDrop)
+            Log.Info("Stage 4 testing drag-and-drop path insertion...");
+            off = GetSessionOutputSnapshot(session).Length;
+            session.Connection.WriteInput("echo ");
+            await Task.Delay(120);
+
+            var treeDropData = new DataObject();
+            treeDropData.SetData(TerminalDropTarget.ExplorerPathFormat, "/home/edy/deck/docs/DESIGN.md");
+            var treePaths = TerminalDropTarget.ExtractPathsFromWpfData(treeDropData);
+            var inserted1 = InsertPathsIntoSession(session, treePaths);
+            if (inserted1 != "docs/DESIGN.md ")
+            {
+                throw new InvalidOperationException("Expected relative path 'docs/DESIGN.md ', got '" + inserted1 + "'");
+            }
+
+            var winDropData = new DataObject();
+            winDropData.SetData(DataFormats.FileDrop, new[]
+            {
+                @"C:\Users\EDY\My Docs\shot 1.png",
+                @"\\wsl.localhost\Ubuntu\home\edy\deck\win\MainWindow.cs"
+            });
+            var winPaths = TerminalDropTarget.ExtractPathsFromWpfData(winDropData);
+            var inserted2 = InsertPathsIntoSession(session, winPaths);
+            if (inserted2 != "'/mnt/c/Users/EDY/My Docs/shot 1.png' win/MainWindow.cs ")
+            {
+                throw new InvalidOperationException("Unexpected Windows FileDrop conversion: '" + inserted2 + "'");
+            }
+            session.Connection.WriteInput("\r");
+            if (!await WaitForSessionOutputAsync(session, "/mnt/c/Users/EDY/My Docs/shot 1.png win/MainWindow.cs", off, 4000))
+            {
+                throw new InvalidOperationException("Dropped paths were not echoed by bash!");
+            }
+            Log.Info("Stage 4 drag-and-drop path insertion check OK");
+
+            // Capture screenshot 1: terminal with verified copy/paste/Shift+Enter/drag-drop output + Deck titlebar icon
+            await Task.Delay(300);
+            var png1 = System.IO.Path.Combine(outDir, "verify-polish-1-keys-and-drop.png");
+            WindowCapture.CaptureWindowPng(this, png1);
+            Log.Info("Stage 4 saved " + png1);
+
+            // 8. Test Font Size shortcuts (Ctrl+=, Ctrl+MouseWheel, Ctrl+-, Ctrl+0)
+            Log.Info("Stage 4 testing font size zoom (Ctrl+=, Ctrl+Wheel, Ctrl+-, Ctrl+0)...");
+            SendKeyChord((ushort)VkOemPlus, ctrl: true);
+            await Task.Delay(180);
+            SendKeyChord((ushort)VkOemPlus, ctrl: true);
+            await Task.Delay(180);
+            if (_terminalFontSize != 13)
+            {
+                throw new InvalidOperationException("Expected fontSize=13 after 2x Ctrl+=, got " + _terminalFontSize);
+            }
+
+            // Ctrl+MouseWheel up (+120 -> 14)
+            GetWindowRect(termHost.Handle, out tr);
+            SendCtrlWheelAt((tr.Left + tr.Right) / 2, (tr.Top + tr.Bottom) / 2, 120);
+            await Task.Delay(250);
+            if (_terminalFontSize != 14)
+            {
+                throw new InvalidOperationException("Expected fontSize=14 after Ctrl+Wheel up, got " + _terminalFontSize);
+            }
+
+            // Capture screenshot 2: enlarged 14pt font + visible "字号 14pt" badge in tab bar!
+            var png2 = System.IO.Path.Combine(outDir, "verify-polish-2-font-14pt.png");
+            WindowCapture.CaptureWindowPng(this, png2);
+            Log.Info("Stage 4 saved " + png2);
+
+            // Ctrl+- -> 13, Ctrl+0 -> 11, then set to 14 to test persistence into Stage 5
+            SendKeyChord((ushort)VkOemMinus, ctrl: true);
+            await Task.Delay(180);
+            if (_terminalFontSize != 13)
+            {
+                throw new InvalidOperationException("Expected fontSize=13 after Ctrl+-, got " + _terminalFontSize);
+            }
+            SendKeyChord((ushort)Vk0, ctrl: true);
+            await Task.Delay(180);
+            if (_terminalFontSize != TerminalThemes.DefaultFontSize)
+            {
+                throw new InvalidOperationException("Expected default fontSize=11 after Ctrl+0, got " + _terminalFontSize);
+            }
+            // Zoom to 14pt so Stage 5 verifies font size persistence
+            SetTerminalFontSize(14, showBadge: true, persist: true);
+            await Task.Delay(200);
+            Log.Info("Stage 4 font size checks OK (left at 14pt for restart test)");
+
+            // 9. Move and resize window to specific non-default position/size for Stage 5 restore test
+            Left = 140;
+            Top = 80;
+            Width = 1060;
+            Height = 650;
+            await Task.Delay(350);
+            TrackNormalWindowBounds();
+            PersistWindowState();
+            PersistOpenWorkspaces();
+            Log.Info(string.Format("Stage 4 saved window bounds for restart check: left={0} top={1} width={2} height={3} fontSize={4}",
+                Left, Top, Width, Height, _terminalFontSize));
+        }
+
+        private async Task RunSelfTestStage5Async(string outDir)
+        {
+            Log.Info("SelfTest Stage 5 (Restore window position & font size): state=" + _stateStore.StatePath);
+            await RestoreAndOpenInitialWorkspacesAsync(_bridge.ReadyInfo);
+            _startupReadyTcs.TrySetResult(true);
+
+            await Task.Delay(1800);
+            BringToForeground();
+            await Task.Delay(350);
+
+            Log.Info(string.Format("Stage 5 restored bounds: left={0} top={1} width={2} height={3} fontSize={4}",
+                Left, Top, Width, Height, _terminalFontSize));
+
+            if (Math.Abs(Left - 140) > 6 || Math.Abs(Top - 80) > 6 ||
+                Math.Abs(Width - 1060) > 6 || Math.Abs(Height - 650) > 6)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "Window bounds not restored accurately: expected (140,80,1060x650), got ({0},{1},{2}x{3})",
+                    Left, Top, Width, Height));
+            }
+
+            if (_terminalFontSize != 14)
+            {
+                throw new InvalidOperationException("Font size not restored: expected 14, got " + _terminalFontSize);
+            }
+
+            var session = _activeWorkspace?.ActiveSession;
+            if (session != null)
+            {
+                session.Connection.WriteInput("echo '窗口位置 (140,80,1060x650) 与字号 14pt 恢复验证 OK' && pwd\r");
+                await Task.Delay(800);
+            }
+
+            var png3 = System.IO.Path.Combine(outDir, "verify-polish-3-restored-window.png");
+            WindowCapture.CaptureWindowPng(this, png3);
+            Log.Info("Stage 5 saved " + png3);
+            Log.Info("SelfTest Stage 5 ALL PASSED");
+        }
+
+        private static string Tail(string s, int startOffset)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sub = startOffset >= 0 && startOffset < s.Length ? s.Substring(startOffset) : s;
+            return sub.Length > 240 ? sub.Substring(sub.Length - 240) : sub;
+        }
+
         private async Task RunSelfTestLegacyAsync(string outDir, string outPath)
         {
             var ws1Path = _config.CliWorkspaces.Count > 0 ? _config.CliWorkspaces[0] : "/home/edy/deck";
@@ -3732,10 +4970,12 @@ namespace Deck
         {
             _closing = true;
             _infoTimer.Stop();
+            _fontBadgeTimer?.Stop();
             _notifications?.Dispose();
             ComponentDispatcher.ThreadFilterMessage -= OnThreadFilterMessage;
             _singleInstance?.SetMessageHandler(null);
 
+            PersistWindowState();
             PersistOpenWorkspaces();
 
             foreach (var ws in _workspaces.ToList())
@@ -3744,6 +4984,8 @@ namespace Deck
                 {
                     try { session.ThemeCleanup?.Invoke(); } catch { }
                     session.ThemeCleanup = null;
+                    try { session.DropTargetCleanup?.Invoke(); } catch { }
+                    session.DropTargetCleanup = null;
                     try { session.Connection?.Close(); } catch { }
                     if (session.Control != null)
                     {

@@ -34,6 +34,16 @@ print(f"已提取 Terminal.Wpf DLL 到 {out_dir}")
 PY
 fi
 
+# 1.5 确保 Deck 图标存在（由 scripts/mkicon.js 生成）
+if [ ! -f "$ROOT/win/assets/icon.ico" ]; then
+  if command -v node >/dev/null 2>&1; then
+    node "$ROOT/scripts/mkicon.js" "$ROOT/win/assets"
+  else
+    echo "缺少 $ROOT/win/assets/icon.ico 且未找到 node" >&2
+    exit 1
+  fi
+fi
+
 # 2. 查找 dotnet SDK（优先 ~/.dotnet/dotnet）
 DOTNET=""
 if [ -x "$HOME/.dotnet/dotnet" ]; then

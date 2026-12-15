@@ -14,11 +14,25 @@ namespace Deck
         public long LastOpened { get; set; }
     }
 
+    internal sealed class WindowBoundsState
+    {
+        public bool HasBounds { get; set; }
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public bool Maximized { get; set; }
+    }
+
     internal sealed class DeckState
     {
         public List<string> OpenWorkspaces { get; set; } = new List<string>();
         public string ActiveWorkspace { get; set; } = "";
         public List<RecentWorkspace> Recents { get; set; } = new List<RecentWorkspace>();
+        public short FontSize { get; set; } = TerminalThemes.DefaultFontSize;
+        public double SidebarWidth { get; set; } = 264;
+        public bool SidebarVisible { get; set; } = true;
+        public WindowBoundsState Window { get; set; } = new WindowBoundsState();
     }
 
     internal sealed class StateStore
@@ -118,9 +132,47 @@ namespace Deck
                         State.Recents = State.Recents.Take(MaxRecents).ToList();
                     }
 
+                    if (map.TryGetValue("fontSize", out var fsObj) && TryReadDouble(fsObj, out var fsVal))
+                    {
+                        State.FontSize = ClampFontSize((int)Math.Round(fsVal));
+                    }
+
+                    if (map.TryGetValue("sidebarWidth", out var swObj) && TryReadDouble(swObj, out var swVal))
+                    {
+                        State.SidebarWidth = ClampSidebarWidth(swVal);
+                    }
+
+                    if (map.TryGetValue("sidebarVisible", out var svObj) && svObj is bool svBool)
+                    {
+                        State.SidebarVisible = svBool;
+                    }
+
+                    if (map.TryGetValue("window", out var winObj) && winObj is Dictionary<string, object> wm)
+                    {
+                        double left = 0, top = 0, width = 0, height = 0;
+                        var okL = wm.TryGetValue("left", out var lv) && TryReadDouble(lv, out left);
+                        var okT = wm.TryGetValue("top", out var tv) && TryReadDouble(tv, out top);
+                        var okW = wm.TryGetValue("width", out var wv) && TryReadDouble(wv, out width);
+                        var okH = wm.TryGetValue("height", out var hv) && TryReadDouble(hv, out height);
+                        var maximized = wm.TryGetValue("maximized", out var mv) && mv is bool mb && mb;
+                        if (okL && okT && okW && okH && width >= 300 && height >= 200)
+                        {
+                            State.Window = new WindowBoundsState
+                            {
+                                HasBounds = true,
+                                Left = left,
+                                Top = top,
+                                Width = width,
+                                Height = height,
+                                Maximized = maximized
+                            };
+                        }
+                    }
+
                     HasSavedState = true;
-                    Log.Info(string.Format("Loaded state from {0}: open={1} active={2} recents={3}",
-                        StatePath, State.OpenWorkspaces.Count, State.ActiveWorkspace, State.Recents.Count));
+                    Log.Info(string.Format("Loaded state from {0}: open={1} active={2} recents={3} fontSize={4} hasWindow={5}",
+                        StatePath, State.OpenWorkspaces.Count, State.ActiveWorkspace, State.Recents.Count,
+                        State.FontSize, State.Window.HasBounds));
                 }
                 catch (Exception ex)
                 {
@@ -198,6 +250,87 @@ namespace Deck
             }
         }
 
+        public void SetFontSize(short fontSize)
+        {
+            var clamped = ClampFontSize(fontSize);
+            lock (_lock)
+            {
+                if (State.FontSize == clamped && HasSavedState) return;
+                State.FontSize = clamped;
+                HasSavedState = true;
+                SaveLocked();
+            }
+        }
+
+        public void SetSidebarState(double width, bool visible)
+        {
+            var clampedW = ClampSidebarWidth(width);
+            lock (_lock)
+            {
+                State.SidebarWidth = clampedW;
+                State.SidebarVisible = visible;
+                HasSavedState = true;
+                SaveLocked();
+            }
+        }
+
+        public void SetWindowBounds(double left, double top, double width, double height, bool maximized)
+        {
+            if (double.IsNaN(left) || double.IsInfinity(left) ||
+                double.IsNaN(top) || double.IsInfinity(top) ||
+                double.IsNaN(width) || double.IsInfinity(width) ||
+                double.IsNaN(height) || double.IsInfinity(height) ||
+                width < 300 || height < 200)
+            {
+                return;
+            }
+
+            lock (_lock)
+            {
+                State.Window = new WindowBoundsState
+                {
+                    HasBounds = true,
+                    Left = Math.Round(left),
+                    Top = Math.Round(top),
+                    Width = Math.Round(width),
+                    Height = Math.Round(height),
+                    Maximized = maximized
+                };
+                HasSavedState = true;
+                SaveLocked();
+            }
+        }
+
+        private static short ClampFontSize(int size)
+        {
+            if (size < TerminalThemes.MinFontSize) return TerminalThemes.MinFontSize;
+            if (size > TerminalThemes.MaxFontSize) return TerminalThemes.MaxFontSize;
+            return (short)size;
+        }
+
+        private static double ClampSidebarWidth(double w)
+        {
+            if (double.IsNaN(w) || double.IsInfinity(w)) return 264;
+            if (w < 180) return 180;
+            if (w > 540) return 540;
+            return Math.Round(w);
+        }
+
+        private static bool TryReadDouble(object val, out double result)
+        {
+            result = 0;
+            if (val == null) return false;
+            try
+            {
+                result = Convert.ToDouble(val);
+                return !double.IsNaN(result) && !double.IsInfinity(result);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void SaveLocked()
         {
             try
@@ -211,8 +344,23 @@ namespace Deck
                     {
                         ["path"] = r.Path,
                         ["lastOpened"] = r.LastOpened
-                    }).ToArray()
+                    }).ToArray(),
+                    ["fontSize"] = State.FontSize,
+                    ["sidebarWidth"] = Math.Round(State.SidebarWidth),
+                    ["sidebarVisible"] = State.SidebarVisible
                 };
+
+                if (State.Window != null && State.Window.HasBounds)
+                {
+                    payload["window"] = new Dictionary<string, object>
+                    {
+                        ["left"] = Math.Round(State.Window.Left),
+                        ["top"] = Math.Round(State.Window.Top),
+                        ["width"] = Math.Round(State.Window.Width),
+                        ["height"] = Math.Round(State.Window.Height),
+                        ["maximized"] = State.Window.Maximized
+                    };
+                }
 
                 var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
                 var json = FormatJson(ser.Serialize(payload));
