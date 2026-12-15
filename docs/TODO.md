@@ -7,4 +7,4 @@
 - [x] 5a. WSL 端补充：info 返回每个会话的当前目录；`deck setup` 把 hooks 合并进 ~/.claude/settings.json（幂等、不动已有 hooks、可卸载）。
 - [x] 5b. 信号与提醒（Windows 端）：标签状态点、横幅、右下角提醒、任务栏闪烁。
 - [x] 6. 打磨：复制粘贴、Shift+Enter、字号、图标、记住窗口位置。
-- [ ] 7. 验收；删掉旧 Electron 版 TermHub。
+- [ ] 7. 验收（待用户手测中文输入法、真实审批提醒）；旧 Electron 版 TermHub 已于 12-15 删除。
