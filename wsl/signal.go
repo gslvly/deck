@@ -1,0 +1,312 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	hookMaxStdinBytes  = 1 << 20 // 1 MiB
+	hookSocketTimeout  = 500 * time.Millisecond
+	serverReadTimeout  = 2 * time.Second
+	serverMaxLineBytes = 64 * 1024
+)
+
+type hookPacket struct {
+	Sid     int    `json:"sid"`
+	Kind    string `json:"kind"` // "approval" | "done"
+	Source  string `json:"source,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type claudeHookInput struct {
+	HookEventName        string `json:"hook_event_name"`
+	NotificationType     string `json:"notification_type"`
+	Title                string `json:"title"`
+	Message              string `json:"message"`
+	ToolName             string `json:"tool_name"`
+	LastAssistantMessage string `json:"last_assistant_message"`
+}
+
+// defaultSocketPaths returns the per-PID socket path and the default convenience symlink path.
+func defaultSocketPaths(pid int) (sockPath string, linkPath string) {
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		if st, err := os.Stat(xdg); err == nil && st.IsDir() {
+			return filepath.Join(xdg, fmt.Sprintf("deck-%d.sock", pid)),
+				filepath.Join(xdg, "deck.sock")
+		}
+	}
+	uid := os.Getuid()
+	tmp := os.TempDir()
+	return filepath.Join(tmp, fmt.Sprintf("deck-%d-%d.sock", uid, pid)),
+		filepath.Join(tmp, fmt.Sprintf("deck-%d.sock", uid))
+}
+
+func defaultSocketLink() string {
+	_, link := defaultSocketPaths(os.Getpid())
+	return link
+}
+
+// signalServer listens on a Unix domain socket for signals from `deck hook`.
+type signalServer struct {
+	path     string
+	linkPath string
+	ln       net.Listener
+	onPacket func(hookPacket)
+
+	closeOnce sync.Once
+	done      chan struct{}
+}
+
+func newSignalServer(explicitPath string, onPacket func(hookPacket)) (*signalServer, error) {
+	var sockPath, linkPath string
+	if explicitPath != "" {
+		sockPath = explicitPath
+	} else {
+		sockPath, linkPath = defaultSocketPaths(os.Getpid())
+	}
+
+	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(sockPath)
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(sockPath, 0o600)
+
+	if linkPath != "" {
+		updateSymlink(sockPath, linkPath)
+	}
+
+	s := &signalServer{
+		path:     sockPath,
+		linkPath: linkPath,
+		ln:       ln,
+		onPacket: onPacket,
+		done:     make(chan struct{}),
+	}
+	go s.acceptLoop()
+	return s, nil
+}
+
+func updateSymlink(target, link string) {
+	tmp := fmt.Sprintf("%s.tmp.%d", link, os.Getpid())
+	_ = os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+func (s *signalServer) Path() string {
+	return s.path
+}
+
+func (s *signalServer) acceptLoop() {
+	defer close(s.done)
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			return
+		}
+		go s.handleConn(conn)
+	}
+}
+
+func (s *signalServer) handleConn(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(serverReadTimeout))
+
+	r := bufio.NewReader(io.LimitReader(conn, serverMaxLineBytes))
+	line, err := r.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return
+	}
+
+	var pkt hookPacket
+	if err := json.Unmarshal(line, &pkt); err != nil {
+		return
+	}
+	if pkt.Sid <= 0 || (pkt.Kind != "approval" && pkt.Kind != "done") {
+		return
+	}
+	if pkt.Source == "" {
+		pkt.Source = "hook"
+	}
+	if s.onPacket != nil {
+		s.onPacket(pkt)
+	}
+}
+
+func (s *signalServer) Close() {
+	s.closeOnce.Do(func() {
+		_ = s.ln.Close()
+		<-s.done
+		_ = os.Remove(s.path)
+		if s.linkPath != "" {
+			if target, err := os.Readlink(s.linkPath); err == nil && target == s.path {
+				_ = os.Remove(s.linkPath)
+			}
+		}
+	})
+}
+
+// runHook implements `deck hook [event]`.
+// When DECK_SESSION is unset (i.e. running outside Deck), it exits immediately with nil error.
+func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	sidStr := strings.TrimSpace(getenv("DECK_SESSION"))
+	if sidStr == "" {
+		return nil
+	}
+	sid, err := strconv.Atoi(sidStr)
+	if err != nil || sid <= 0 {
+		return nil
+	}
+
+	var argEvent string
+	if len(args) > 0 {
+		argEvent = strings.TrimSpace(args[0])
+	}
+
+	var raw []byte
+	if stdin != nil {
+		raw, _ = io.ReadAll(io.LimitReader(stdin, hookMaxStdinBytes))
+	}
+
+	kind, title, message, ok := parseClaudeHook(raw, argEvent)
+	if !ok {
+		return nil
+	}
+
+	sockPath := strings.TrimSpace(getenv("DECK_SOCKET"))
+	if sockPath == "" {
+		sockPath = defaultSocketLink()
+	}
+
+	pkt := hookPacket{
+		Sid:     sid,
+		Kind:    kind,
+		Source:  "hook",
+		Title:   title,
+		Message: message,
+	}
+	if err := sendHookPacket(sockPath, pkt); err != nil {
+		// Never fail a Claude Code hook if bridge is unavailable.
+		if getenv("DECK_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "deck hook: %v\n", err)
+		}
+	}
+	return nil
+}
+
+func sendHookPacket(sockPath string, pkt hookPacket) error {
+	conn, err := net.DialTimeout("unix", sockPath, hookSocketTimeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(hookSocketTimeout))
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(pkt); err != nil {
+		return err
+	}
+	_, err = conn.Write(buf.Bytes())
+	return err
+}
+
+func parseClaudeHook(raw []byte, argEvent string) (kind, title, message string, ok bool) {
+	var in claudeHookInput
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 {
+		_ = json.Unmarshal(trimmed, &in)
+	}
+
+	eventName := strings.TrimSpace(in.HookEventName)
+	if eventName == "" {
+		eventName = argEvent
+	}
+
+	title = strings.TrimSpace(in.Title)
+	message = strings.TrimSpace(in.Message)
+
+	switch strings.ToLower(eventName) {
+	case "notification":
+		nt := strings.ToLower(strings.TrimSpace(in.NotificationType))
+		switch nt {
+		case "permission_prompt", "elicitation_dialog":
+			return "approval", title, message, true
+		case "":
+			if classifyNotificationText(title, message) == "approval" {
+				return "approval", title, message, true
+			}
+			return "", "", "", false
+		default:
+			return "", "", "", false
+		}
+
+	case "permissionrequest":
+		if message == "" && strings.TrimSpace(in.ToolName) != "" {
+			message = "Permission requested: " + strings.TrimSpace(in.ToolName)
+		}
+		return "approval", title, message, true
+
+	case "stop":
+		if message == "" {
+			message = summarizeText(in.LastAssistantMessage, 160)
+		}
+		return "done", title, message, true
+
+	case "approval":
+		return "approval", title, message, true
+
+	case "done":
+		return "done", title, message, true
+
+	default:
+		return "", "", "", false
+	}
+}
+
+func summarizeText(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	// Collapse newlines/whitespace into a single line preview.
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
