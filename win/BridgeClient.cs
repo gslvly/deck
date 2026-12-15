@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,12 +11,63 @@ using System.Web.Script.Serialization;
 
 namespace Deck
 {
+    internal sealed class ReadyInfo
+    {
+        public string Home { get; set; } = "/";
+        public string Shell { get; set; } = "bash";
+        public string User { get; set; } = "";
+        public string Distro { get; set; } = "";
+        public int Pid { get; set; }
+        public string GoVersion { get; set; } = "";
+        public string Socket { get; set; } = "";
+    }
+
     internal sealed class SpawnResult
     {
         public int Sid { get; set; }
         public int Pid { get; set; }
         public string Cwd { get; set; }
         public string Shell { get; set; }
+    }
+
+    internal sealed class DirEntry
+    {
+        public string Name { get; set; }
+        public bool IsDir { get; set; }
+        public bool IsLink { get; set; }
+        public bool IsHidden { get; set; }
+    }
+
+    internal sealed class DirListResult
+    {
+        public string Path { get; set; }
+        public List<DirEntry> Entries { get; set; } = new List<DirEntry>();
+    }
+
+    internal sealed class StatResult
+    {
+        public string Path { get; set; }
+        public bool Exists { get; set; }
+        public bool IsDir { get; set; }
+    }
+
+    internal sealed class SessionProcInfo
+    {
+        public int Sid { get; set; }
+        public bool Alive { get; set; }
+        public string Cwd { get; set; }
+        public string Fg { get; set; }
+        public bool Busy { get; set; }
+        public string Shell { get; set; }
+    }
+
+    internal sealed class BridgeSignalEvent
+    {
+        public int Sid { get; set; }
+        public string Kind { get; set; }
+        public string Source { get; set; }
+        public string Title { get; set; }
+        public string Message { get; set; }
     }
 
     internal sealed class BridgeClient : IDisposable
@@ -29,8 +81,8 @@ namespace Deck
         private readonly Dictionary<int, SessionHandler> _sessions = new Dictionary<int, SessionHandler>();
         private readonly Dictionary<int, List<string>> _orphanData = new Dictionary<int, List<string>>();
         private readonly BlockingCollection<string> _sendQueue = new BlockingCollection<string>(new ConcurrentQueue<string>());
-        private readonly TaskCompletionSource<Dictionary<string, object>> _readyTcs =
-            new TaskCompletionSource<Dictionary<string, object>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<ReadyInfo> _readyTcs =
+            new TaskCompletionSource<ReadyInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private Process _process;
         private int _nextId;
@@ -43,26 +95,45 @@ namespace Deck
             public Action<int, string> OnExit;
         }
 
+        public event Action<string> FsChanged;
+        public event Action<BridgeSignalEvent> SignalReceived;
+        public event Action<int> BridgeExited;
+
+        public ReadyInfo ReadyInfo { get; private set; }
+        public string Home => ReadyInfo?.Home ?? "/";
+        public string Distro => !string.IsNullOrWhiteSpace(ReadyInfo?.Distro) ? ReadyInfo.Distro : _config.Distro;
+
         public BridgeClient(DeckConfig config)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
         }
 
-        public Task<Dictionary<string, object>> ReadyTask => _readyTcs.Task;
+        public Task<ReadyInfo> ReadyTask => _readyTcs.Task;
 
         public void Start()
         {
-            if (string.IsNullOrWhiteSpace(_config.Server))
+            var bridgeBin = string.IsNullOrWhiteSpace(_config.Bridge) ? "~/.local/bin/deck" : _config.Bridge.Trim();
+            string args;
+            if (bridgeBin.StartsWith("~/", StringComparison.Ordinal))
             {
-                var err = new InvalidOperationException("config.json 中缺少 server 路径");
+                var rel = bridgeBin.Substring(2);
+                var shCmd = "exec \"$HOME/" + EscapeDoubleQuotes(rel) + "\" bridge";
+                args = string.Format("-d {0} --cd ~ --exec /bin/sh -c {1}",
+                    QuoteArg(_config.Distro),
+                    QuoteArg(shCmd));
+            }
+            else if (bridgeBin == "~")
+            {
+                var err = new InvalidOperationException("bridge 路径无效: " + bridgeBin);
                 _readyTcs.TrySetException(err);
                 throw err;
             }
-
-            var args = string.Format("-d {0} --cd ~ --exec {1} {2}",
-                QuoteArg(_config.Distro),
-                QuoteArg(_config.Node),
-                QuoteArg(_config.Server));
+            else
+            {
+                args = string.Format("-d {0} --cd ~ --exec {1} bridge",
+                    QuoteArg(_config.Distro),
+                    QuoteArg(bridgeBin));
+            }
 
             Log.Info("Starting bridge: wsl.exe " + args);
 
@@ -110,13 +181,12 @@ namespace Deck
             StartThread("BridgeStdout", () => ReadStdoutLoop(proc.StandardOutput));
             StartThread("BridgeStderr", () => ReadStderrLoop(proc.StandardError));
 
-            // Guard timeout for initial ready handshake
             Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ =>
             {
                 if (!_readyTcs.Task.IsCompleted)
                 {
                     Log.Error("Bridge did not become ready within 20 seconds");
-                    _readyTcs.TrySetException(new TimeoutException("WSL 服务 20 秒内没有启动"));
+                    _readyTcs.TrySetException(new TimeoutException("WSL deck bridge 20 秒内没有启动"));
                 }
             });
         }
@@ -139,11 +209,151 @@ namespace Deck
 
             return new SpawnResult
             {
-                Sid = Convert.ToInt32(map["sid"]),
-                Pid = map.ContainsKey("pid") && map["pid"] != null ? Convert.ToInt32(map["pid"]) : 0,
-                Cwd = map.ContainsKey("cwd") && map["cwd"] != null ? map["cwd"].ToString() : cwd,
-                Shell = map.ContainsKey("shell") && map["shell"] != null ? map["shell"].ToString() : "bash"
+                Sid = GetInt(map, "sid", 0),
+                Pid = GetInt(map, "pid", 0),
+                Cwd = GetString(map, "cwd", cwd),
+                Shell = GetString(map, "shell", "bash")
             };
+        }
+
+        public async Task<DirListResult> ListDirAsync(string path, bool hidden)
+        {
+            await _readyTcs.Task.ConfigureAwait(false);
+            var resObj = await CallAsync("list", new Dictionary<string, object>
+            {
+                ["path"] = path ?? "~",
+                ["hidden"] = hidden
+            }).ConfigureAwait(false);
+
+            var map = resObj as Dictionary<string, object>;
+            if (map == null)
+            {
+                throw new InvalidOperationException("list 返回格式无效");
+            }
+
+            var result = new DirListResult
+            {
+                Path = GetString(map, "path", path)
+            };
+
+            if (map.TryGetValue("entries", out var entriesObj) && entriesObj is IEnumerable entriesEnum && !(entriesObj is string))
+            {
+                foreach (var item in entriesEnum)
+                {
+                    if (item is Dictionary<string, object> em)
+                    {
+                        var name = GetString(em, "n", "");
+                        if (string.IsNullOrEmpty(name)) continue;
+                        result.Entries.Add(new DirEntry
+                        {
+                            Name = name,
+                            IsDir = GetBool(em, "d", false),
+                            IsLink = GetBool(em, "l", false),
+                            IsHidden = GetBool(em, "h", false)
+                        });
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        public async Task<StatResult> StatAsync(string path)
+        {
+            await _readyTcs.Task.ConfigureAwait(false);
+            var resObj = await CallAsync("stat", new Dictionary<string, object>
+            {
+                ["path"] = path ?? ""
+            }).ConfigureAwait(false);
+
+            var map = resObj as Dictionary<string, object>;
+            if (map == null)
+            {
+                return new StatResult { Path = path, Exists = false, IsDir = false };
+            }
+
+            return new StatResult
+            {
+                Path = GetString(map, "path", path),
+                Exists = GetBool(map, "exists", false),
+                IsDir = GetBool(map, "dir", false)
+            };
+        }
+
+        public async Task<List<string>> CompleteAsync(string prefix)
+        {
+            await _readyTcs.Task.ConfigureAwait(false);
+            var resObj = await CallAsync("complete", new Dictionary<string, object>
+            {
+                ["prefix"] = prefix ?? ""
+            }).ConfigureAwait(false);
+
+            var list = new List<string>();
+            if (resObj is IEnumerable items && !(resObj is string))
+            {
+                foreach (var item in items)
+                {
+                    var s = item?.ToString();
+                    if (!string.IsNullOrEmpty(s)) list.Add(s);
+                }
+            }
+            return list;
+        }
+
+        public async Task<bool> WatchAsync(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            await _readyTcs.Task.ConfigureAwait(false);
+            var res = await CallAsync("watch", new Dictionary<string, object>
+            {
+                ["path"] = path
+            }).ConfigureAwait(false);
+            return res is bool b && b;
+        }
+
+        public async Task<bool> UnwatchAsync(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            await _readyTcs.Task.ConfigureAwait(false);
+            var res = await CallAsync("unwatch", new Dictionary<string, object>
+            {
+                ["path"] = path
+            }).ConfigureAwait(false);
+            return res is bool b && b;
+        }
+
+        public async Task<List<SessionProcInfo>> InfoAsync(IEnumerable<int> sids)
+        {
+            var sidList = new List<int>(sids);
+            var result = new List<SessionProcInfo>();
+            if (sidList.Count == 0) return result;
+
+            await _readyTcs.Task.ConfigureAwait(false);
+            var resObj = await CallAsync("info", new Dictionary<string, object>
+            {
+                ["sids"] = sidList.ToArray()
+            }).ConfigureAwait(false);
+
+            if (resObj is IEnumerable items && !(resObj is string))
+            {
+                foreach (var item in items)
+                {
+                    if (item is Dictionary<string, object> im)
+                    {
+                        result.Add(new SessionProcInfo
+                        {
+                            Sid = GetInt(im, "sid", 0),
+                            Alive = GetBool(im, "alive", false),
+                            Cwd = GetNullableString(im, "cwd"),
+                            Fg = GetNullableString(im, "fg"),
+                            Busy = GetBool(im, "busy", false),
+                            Shell = GetNullableString(im, "shell")
+                        });
+                    }
+                }
+            }
+
+            return result;
         }
 
         public void Write(int sid, string data)
@@ -348,8 +558,20 @@ namespace Deck
                 var t = typeObj.ToString();
                 if (t == "ready")
                 {
-                    Log.Info("Bridge ready");
-                    _readyTcs.TrySetResult(msg);
+                    var info = new ReadyInfo
+                    {
+                        Home = GetString(msg, "home", "/"),
+                        Shell = GetString(msg, "shell", "bash"),
+                        User = GetString(msg, "user", ""),
+                        Distro = GetString(msg, "distro", _config.Distro),
+                        Pid = GetInt(msg, "pid", 0),
+                        GoVersion = GetString(msg, "go", ""),
+                        Socket = GetString(msg, "socket", "")
+                    };
+                    ReadyInfo = info;
+                    Log.Info(string.Format("Bridge ready: home={0} shell={1} distro={2} pid={3} go={4}",
+                        info.Home, info.Shell, Distro, info.Pid, info.GoVersion));
+                    _readyTcs.TrySetResult(info);
                     return;
                 }
 
@@ -377,7 +599,7 @@ namespace Deck
                 if (t == "exit" && msg.TryGetValue("sid", out var exitSidObj))
                 {
                     var sid = Convert.ToInt32(exitSidObj);
-                    var code = msg.ContainsKey("code") && msg["code"] != null ? Convert.ToInt32(msg["code"]) : 0;
+                    var code = GetInt(msg, "code", 0);
                     var signal = msg.ContainsKey("signal") && msg["signal"] != null ? msg["signal"].ToString() : null;
                     SessionHandler handler = null;
                     lock (_stateLock)
@@ -389,6 +611,33 @@ namespace Deck
                         _orphanData.Remove(sid);
                     }
                     handler?.OnExit?.Invoke(code, signal);
+                    return;
+                }
+
+                if (t == "fs")
+                {
+                    var path = GetString(msg, "path", "");
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        FsChanged?.Invoke(path);
+                    }
+                    return;
+                }
+
+                if (t == "signal")
+                {
+                    var ev = new BridgeSignalEvent
+                    {
+                        Sid = GetInt(msg, "sid", 0),
+                        Kind = GetString(msg, "kind", ""),
+                        Source = GetString(msg, "source", ""),
+                        Title = GetString(msg, "title", ""),
+                        Message = GetString(msg, "message", "")
+                    };
+                    if (ev.Sid > 0 && !string.IsNullOrEmpty(ev.Kind))
+                    {
+                        SignalReceived?.Invoke(ev);
+                    }
                     return;
                 }
             }
@@ -446,6 +695,45 @@ namespace Deck
             {
                 h.OnExit?.Invoke(code, "bridge");
             }
+
+            BridgeExited?.Invoke(code);
+        }
+
+        private static string GetString(Dictionary<string, object> map, string key, string fallback)
+        {
+            if (map.TryGetValue(key, out var val) && val != null)
+            {
+                return val.ToString();
+            }
+            return fallback;
+        }
+
+        private static string GetNullableString(Dictionary<string, object> map, string key)
+        {
+            if (map.TryGetValue(key, out var val) && val != null)
+            {
+                var s = val.ToString();
+                return string.IsNullOrEmpty(s) ? null : s;
+            }
+            return null;
+        }
+
+        private static int GetInt(Dictionary<string, object> map, string key, int fallback)
+        {
+            if (map.TryGetValue(key, out var val) && val != null)
+            {
+                try { return Convert.ToInt32(val); } catch { }
+            }
+            return fallback;
+        }
+
+        private static bool GetBool(Dictionary<string, object> map, string key, bool fallback)
+        {
+            if (map.TryGetValue(key, out var val) && val != null)
+            {
+                try { return Convert.ToBoolean(val); } catch { }
+            }
+            return fallback;
         }
 
         private static void StartThread(string name, ThreadStart start)
@@ -456,6 +744,11 @@ namespace Deck
                 IsBackground = true
             };
             t.Start();
+        }
+
+        private static string EscapeDoubleQuotes(string s)
+        {
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$").Replace("`", "\\`");
         }
 
         private static string QuoteArg(string arg)

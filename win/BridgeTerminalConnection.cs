@@ -22,6 +22,16 @@ namespace Deck
         public event Action<SpawnResult> SessionStarted;
         public event Action<int, string> SessionExited;
 
+        public int Sid
+        {
+            get { lock (_lock) return _sid; }
+        }
+
+        public bool IsClosed
+        {
+            get { lock (_lock) return _closed; }
+        }
+
         public BridgeTerminalConnection(BridgeClient bridge, string initialCwd)
         {
             _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));

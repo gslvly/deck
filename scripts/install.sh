@@ -54,14 +54,10 @@ if [ -z "$DISTRO" ] && command -v wslpath >/dev/null 2>&1; then
 fi
 DISTRO="${DISTRO:-Ubuntu}"
 
-NODE_BIN=$(command -v node || true)
-if [ -z "$NODE_BIN" ]; then
-  echo "WSL 中未找到 node（当前骨架阶段需要连 ~/termhub/server/server.js）" >&2
-  exit 1
-fi
-SERVER_JS="${DECK_SERVER_JS:-$HOME/termhub/server/server.js}"
-if [ ! -f "$SERVER_JS" ]; then
-  echo "未找到 server.js：$SERVER_JS" >&2
+BRIDGE_BIN="${DECK_BRIDGE_BIN:-$HOME/.local/bin/deck}"
+if [ ! -x "$BRIDGE_BIN" ]; then
+  echo "未找到 WSL 端 deck 可执行文件：$BRIDGE_BIN" >&2
+  echo "请先编译并安装 wsl/ 到 ~/.local/bin/deck" >&2
   exit 1
 fi
 
@@ -93,11 +89,10 @@ cat > "$DEST/config.json" <<EOF
 {
   "distro": "$DISTRO",
   "user": "$(id -un)",
-  "node": "$NODE_BIN",
-  "server": "$SERVER_JS",
+  "bridge": "$BRIDGE_BIN",
   "cwd": "$ROOT"
 }
 EOF
 
 echo "安装完成：$DEST_WIN\\Deck.exe"
-echo "配置：$DEST_WIN\\config.json（distro=$DISTRO, server=$SERVER_JS）"
+echo "配置：$DEST_WIN\\config.json（distro=$DISTRO, bridge=$BRIDGE_BIN）"

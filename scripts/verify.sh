@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在 Windows 交互桌面会话中启动已安装的 Deck.exe，执行命令与中文验证并截图到 win/out/verify-terminal.png
+# 在 Windows 交互桌面会话中启动已安装的 Deck.exe，验证多工作台、右键子文件夹开 bash、切换工作台与会话，并截图到 win/out/
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,19 +42,27 @@ LOCALAPPDATA_WIN=$( (cd /mnt/c && WSL_INTEROP="$INTEROP" "$CMD_EXE" /c "echo %LO
 LOCALAPPDATA_WSL=$(wslpath -u "$LOCALAPPDATA_WIN")
 DECK_EXE="$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe"
 LOG_FILE="$LOCALAPPDATA_WSL/Deck/deck.log"
-OUT_PNG_WSL="$OUT_DIR/verify-terminal.png"
-OUT_PNG_WIN=$(wslpath -w "$OUT_PNG_WSL")
+OUT_DIR_WIN=$(wslpath -w "$OUT_DIR")
+
+WS1="${1:-$ROOT}"
+if [ -n "${2:-}" ]; then
+  WS2="$2"
+elif [ -d "$HOME/termhub" ]; then
+  WS2="$HOME/termhub"
+else
+  WS2="$HOME"
+fi
 
 if [ ! -x "$DECK_EXE" ]; then
   echo "未找到 $DECK_EXE，请先运行 scripts/install.sh" >&2
   exit 1
 fi
 
-rm -f "$LOG_FILE" "$OUT_PNG_WSL"
-echo "启动验证（WSL_INTEROP=$INTEROP）..."
-(cd /mnt/c && WSL_INTEROP="$INTEROP" "$DECK_EXE" "--selftest=$OUT_PNG_WIN" </dev/null)
+rm -f "$LOG_FILE" "$OUT_DIR"/verify-*.png
+echo "启动验证（WSL_INTEROP=$INTEROP, ws1=$WS1, ws2=$WS2）..."
+(cd /mnt/c && WSL_INTEROP="$INTEROP" "$DECK_EXE" "--selftest=$OUT_DIR_WIN" "$WS1" "$WS2" </dev/null)
 
 echo "=== deck.log ==="
 cat "$LOG_FILE" 2>/dev/null || true
 echo "=== 截图 ==="
-ls -lh "$OUT_PNG_WSL"
+ls -lh "$OUT_DIR"/verify-*.png

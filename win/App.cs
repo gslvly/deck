@@ -14,11 +14,12 @@ namespace Deck
             };
 
             var app = new App();
+            DarkTheme.ApplyToApplication(app);
+
             app.DispatcherUnhandledException += (_, e) =>
             {
                 Log.Error("Unhandled dispatcher exception", e.Exception);
-                MessageBox.Show("Deck 发生未处理异常：\n" + e.Exception.Message, "Deck",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                DarkTheme.ShowConfirm(null, "Deck 错误", "Deck 发生未处理异常：\n" + e.Exception.Message, "退出", true);
                 e.Handled = true;
                 app.Shutdown(1);
             };
