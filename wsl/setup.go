@@ -2,14 +2,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -190,13 +187,13 @@ func applyClaudeHooksSetup(opts setupOptions) (setupResult, error) {
 		if opts.Status || opts.Uninstall {
 			return res, nil
 		}
-		root := map[string]any{}
-		changed, err := mergeAllDeckHooks(root, opts.DeckBin)
+		doc := newEmptyJSONDoc()
+		changed, err := mergeAllDeckHooks(doc.root, opts.DeckBin)
 		if err != nil {
 			return res, err
 		}
 		if changed {
-			if err := writeSettingsFileAtomic(opts.SettingsPath, root, perm); err != nil {
+			if err := writeSettingsFileAtomic(opts.SettingsPath, doc.encode(), perm); err != nil {
 				return res, err
 			}
 		}
@@ -208,14 +205,14 @@ func applyClaudeHooksSetup(opts setupOptions) (setupResult, error) {
 		return res, nil
 	}
 
-	root, err := decodeJSONObject(data)
+	doc, err := parseJSONObjectDoc(data)
 	if err != nil {
 		return res, fmt.Errorf("解析 %s 失败: %w", opts.SettingsPath, err)
 	}
 
 	switch {
 	case opts.Status:
-		installed, events, err := inspectDeckHooksStatus(root)
+		installed, events, err := inspectDeckHooksStatus(doc.root)
 		if err != nil {
 			return res, err
 		}
@@ -224,12 +221,12 @@ func applyClaudeHooksSetup(opts setupOptions) (setupResult, error) {
 		return res, nil
 
 	case opts.Uninstall:
-		changed, err := uninstallAllDeckHooks(root)
+		changed, err := uninstallAllDeckHooks(doc.root)
 		if err != nil {
 			return res, err
 		}
 		if changed {
-			if err := writeSettingsFileAtomic(opts.SettingsPath, root, perm); err != nil {
+			if err := writeSettingsFileAtomic(opts.SettingsPath, doc.encode(), perm); err != nil {
 				return res, err
 			}
 		}
@@ -238,12 +235,12 @@ func applyClaudeHooksSetup(opts setupOptions) (setupResult, error) {
 		return res, nil
 
 	default:
-		changed, err := mergeAllDeckHooks(root, opts.DeckBin)
+		changed, err := mergeAllDeckHooks(doc.root, opts.DeckBin)
 		if err != nil {
 			return res, err
 		}
 		if changed {
-			if err := writeSettingsFileAtomic(opts.SettingsPath, root, perm); err != nil {
+			if err := writeSettingsFileAtomic(opts.SettingsPath, doc.encode(), perm); err != nil {
 				return res, err
 			}
 		}
@@ -276,40 +273,9 @@ func readSettingsFile(path string) (data []byte, perm os.FileMode, exists bool, 
 	return b, perm, true, nil
 }
 
-func decodeJSONObject(data []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	// Reject trailing non-whitespace tokens after the root object.
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("JSON 末尾存在多余内容")
-		}
-		return nil, err
-	}
-	obj, ok := v.(map[string]any)
-	if !ok {
-		return nil, errors.New("根节点必须是 JSON 对象")
-	}
-	return obj, nil
-}
-
-func writeSettingsFileAtomic(path string, root map[string]any, perm os.FileMode) error {
+func writeSettingsFileAtomic(path string, content []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
 		return err
 	}
 
@@ -325,7 +291,7 @@ func writeSettingsFileAtomic(path string, root map[string]any, perm os.FileMode)
 		}
 	}()
 
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(content); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -347,48 +313,47 @@ func writeSettingsFileAtomic(path string, root map[string]any, perm os.FileMode)
 	return nil
 }
 
-func getHooksMap(root map[string]any, create bool) (map[string]any, bool, error) {
-	raw, exists := root["hooks"]
-	if !exists || raw == nil {
+func getHooksObject(root *jsonValue, create bool) (*jsonValue, bool, error) {
+	raw, exists := root.getMember("hooks")
+	if !exists || raw == nil || raw.kind == jsonNull {
 		if !create {
 			return nil, false, nil
 		}
-		m := map[string]any{}
-		root["hooks"] = m
+		m := newJSONObject()
+		root.setMember("hooks", m)
 		return m, true, nil
 	}
-	m, ok := raw.(map[string]any)
-	if !ok {
+	if raw.kind != jsonObject {
 		return nil, false, errors.New("settings.json 中 hooks 字段不是 JSON 对象")
 	}
-	return m, false, nil
+	return raw, false, nil
 }
 
-func inspectDeckHooksStatus(root map[string]any) (bool, map[string]bool, error) {
+func inspectDeckHooksStatus(root *jsonValue) (bool, map[string]bool, error) {
 	events := make(map[string]bool, len(deckHookSpecs))
-	hooksMap, _, err := getHooksMap(root, false)
+	hooksObj, _, err := getHooksObject(root, false)
 	if err != nil {
 		return false, events, err
 	}
-	if hooksMap == nil {
+	if hooksObj == nil {
 		return false, events, nil
 	}
 	allInstalled := true
 	for _, sp := range deckHookSpecs {
 		found := false
-		if groups, ok := hooksMap[sp.Event].([]any); ok {
-			for _, g := range groups {
-				gm, ok := g.(map[string]any)
+		if groupsVal, ok := hooksObj.getArray(sp.Event); ok {
+			for _, g := range groupsVal.arr.elems {
+				gm := g.val
+				if gm == nil || gm.kind != jsonObject {
+					continue
+				}
+				handlersVal, ok := gm.getArray("hooks")
 				if !ok {
 					continue
 				}
-				handlers, ok := gm["hooks"].([]any)
-				if !ok {
-					continue
-				}
-				for _, h := range handlers {
-					hm, ok := h.(map[string]any)
-					if ok && isDeckHookHandler(hm) {
+				for _, h := range handlersVal.arr.elems {
+					hm := h.val
+					if hm != nil && hm.kind == jsonObject && isDeckHookHandler(hm) {
 						found = true
 						break
 					}
@@ -406,15 +371,15 @@ func inspectDeckHooksStatus(root map[string]any) (bool, map[string]bool, error) 
 	return allInstalled, events, nil
 }
 
-func mergeAllDeckHooks(root map[string]any, deckBin string) (bool, error) {
-	hooksMap, createdHooks, err := getHooksMap(root, true)
+func mergeAllDeckHooks(root *jsonValue, deckBin string) (bool, error) {
+	hooksObj, createdHooks, err := getHooksObject(root, true)
 	if err != nil {
 		return false, err
 	}
 	changed := createdHooks
 
 	for _, sp := range deckHookSpecs {
-		evChanged, err := mergeEventHook(hooksMap, sp, deckBin)
+		evChanged, err := mergeEventHook(hooksObj, sp, deckBin)
 		if err != nil {
 			return false, err
 		}
@@ -425,14 +390,17 @@ func mergeAllDeckHooks(root map[string]any, deckBin string) (bool, error) {
 	return changed, nil
 }
 
-func mergeEventHook(hooksMap map[string]any, sp hookSpec, deckBin string) (bool, error) {
-	var groups []any
-	if raw, exists := hooksMap[sp.Event]; exists && raw != nil {
-		arr, ok := raw.([]any)
-		if !ok {
+func mergeEventHook(hooksObj *jsonValue, sp hookSpec, deckBin string) (bool, error) {
+	var (
+		groupsVal *jsonValue
+		groups    []orderedElement
+	)
+	if raw, exists := hooksObj.getMember(sp.Event); exists && raw != nil && raw.kind != jsonNull {
+		if raw.kind != jsonArray {
 			return false, fmt.Errorf("settings.json 中 hooks.%s 字段不是数组", sp.Event)
 		}
-		groups = arr
+		groupsVal = raw
+		groups = raw.arr.elems
 	}
 
 	desiredCmd := formatDeckHookCommand(deckBin, sp.Event)
@@ -441,24 +409,24 @@ func mergeEventHook(hooksMap map[string]any, sp hookSpec, deckBin string) (bool,
 
 	changed := false
 	placed := false
-	outGroups := make([]any, 0, len(groups)+1)
+	outGroups := make([]orderedElement, 0, len(groups)+1)
 
-	for _, g := range groups {
-		gm, ok := g.(map[string]any)
-		if !ok {
-			outGroups = append(outGroups, g)
+	for _, el := range groups {
+		gm := el.val
+		if gm == nil || gm.kind != jsonObject {
+			outGroups = append(outGroups, el)
 			continue
 		}
-		handlers, ok := gm["hooks"].([]any)
+		handlersVal, ok := gm.getArray("hooks")
 		if !ok {
-			outGroups = append(outGroups, g)
+			outGroups = append(outGroups, el)
 			continue
 		}
 
 		deckCount := 0
 		otherCount := 0
-		for _, h := range handlers {
-			if hm, ok := h.(map[string]any); ok && isDeckHookHandler(hm) {
+		for _, hel := range handlersVal.arr.elems {
+			if hel.val != nil && hel.val.kind == jsonObject && isDeckHookHandler(hel.val) {
 				deckCount++
 			} else {
 				otherCount++
@@ -466,7 +434,7 @@ func mergeEventHook(hooksMap map[string]any, sp hookSpec, deckBin string) (bool,
 		}
 
 		if deckCount == 0 {
-			outGroups = append(outGroups, g)
+			outGroups = append(outGroups, el)
 			continue
 		}
 
@@ -475,9 +443,10 @@ func mergeEventHook(hooksMap map[string]any, sp hookSpec, deckBin string) (bool,
 			if !placed {
 				placed = true
 				if isExactDeckGroup(gm, sp, desiredCmd) {
-					outGroups = append(outGroups, g)
+					outGroups = append(outGroups, el)
 				} else {
-					outGroups = append(outGroups, desiredGroup)
+					el.val = desiredGroup
+					outGroups = append(outGroups, el)
 					changed = true
 				}
 			} else {
@@ -488,192 +457,185 @@ func mergeEventHook(hooksMap map[string]any, sp hookSpec, deckBin string) (bool,
 		}
 
 		// Mixed group (contains both user hooks and Deck hook(s)): never alter user hooks.
-		matcherStr, _ := gm["matcher"].(string)
+		matcherStr, _ := gm.getString("matcher")
 		canReuseInPlace := !placed && matcherStr == sp.Matcher
-		newHandlers := make([]any, 0, len(handlers))
+		newHandlers := make([]orderedElement, 0, len(handlersVal.arr.elems))
 		keptOneInGroup := false
-		for _, h := range handlers {
-			hm, ok := h.(map[string]any)
-			if !ok || !isDeckHookHandler(hm) {
-				newHandlers = append(newHandlers, h)
+		groupChanged := false
+		for _, hel := range handlersVal.arr.elems {
+			hm := hel.val
+			if hm == nil || hm.kind != jsonObject || !isDeckHookHandler(hm) {
+				newHandlers = append(newHandlers, hel)
 				continue
 			}
 			if canReuseInPlace && !keptOneInGroup {
 				keptOneInGroup = true
 				placed = true
 				if isExactDeckHandler(hm, desiredCmd, sp.Timeout) {
-					newHandlers = append(newHandlers, h)
+					newHandlers = append(newHandlers, hel)
 				} else {
-					newHandlers = append(newHandlers, desiredHandler)
+					hel.val = desiredHandler
+					newHandlers = append(newHandlers, hel)
+					groupChanged = true
 					changed = true
 				}
 			} else {
+				groupChanged = true
 				changed = true
 			}
 		}
-		gm["hooks"] = newHandlers
-		outGroups = append(outGroups, gm)
+		if groupChanged {
+			handlersVal.arr.elems = newHandlers
+			handlersVal.dirty = true
+		}
+		outGroups = append(outGroups, el)
 	}
 
 	if !placed {
-		outGroups = append(outGroups, desiredGroup)
+		outGroups = append(outGroups, orderedElement{val: desiredGroup})
 		changed = true
 	}
 
 	if changed {
-		hooksMap[sp.Event] = outGroups
+		if groupsVal != nil {
+			groupsVal.arr.elems = outGroups
+			groupsVal.dirty = true
+		} else {
+			hooksObj.setMember(sp.Event, newJSONArray(outGroups))
+		}
 	}
 	return changed, nil
 }
 
-func uninstallAllDeckHooks(root map[string]any) (bool, error) {
-	hooksMap, _, err := getHooksMap(root, false)
+func uninstallAllDeckHooks(root *jsonValue) (bool, error) {
+	hooksObj, _, err := getHooksObject(root, false)
 	if err != nil {
 		return false, err
 	}
-	if hooksMap == nil {
+	if hooksObj == nil {
 		return false, nil
 	}
 
-	// Deterministic iteration over event keys.
-	eventKeys := make([]string, 0, len(hooksMap))
-	for k := range hooksMap {
-		eventKeys = append(eventKeys, k)
-	}
-	sort.Strings(eventKeys)
-
 	changed := false
-	for _, ev := range eventKeys {
-		groups, ok := hooksMap[ev].([]any)
-		if !ok {
+	var emptyEvents []string
+	for _, m := range hooksObj.obj.members {
+		ev := m.key
+		evVal := m.val
+		if evVal == nil || evVal.kind != jsonArray {
 			continue
 		}
 		evChanged := false
-		outGroups := make([]any, 0, len(groups))
-		for _, g := range groups {
-			gm, ok := g.(map[string]any)
-			if !ok {
-				outGroups = append(outGroups, g)
+		outGroups := make([]orderedElement, 0, len(evVal.arr.elems))
+		for _, el := range evVal.arr.elems {
+			gm := el.val
+			if gm == nil || gm.kind != jsonObject {
+				outGroups = append(outGroups, el)
 				continue
 			}
-			handlers, ok := gm["hooks"].([]any)
+			handlersVal, ok := gm.getArray("hooks")
 			if !ok {
-				outGroups = append(outGroups, g)
+				outGroups = append(outGroups, el)
 				continue
 			}
-			kept := make([]any, 0, len(handlers))
+			kept := make([]orderedElement, 0, len(handlersVal.arr.elems))
 			removedHere := false
-			for _, h := range handlers {
-				if hm, ok := h.(map[string]any); ok && isDeckHookHandler(hm) {
+			for _, hel := range handlersVal.arr.elems {
+				if hel.val != nil && hel.val.kind == jsonObject && isDeckHookHandler(hel.val) {
 					removedHere = true
 					continue
 				}
-				kept = append(kept, h)
+				kept = append(kept, hel)
 			}
 			if !removedHere {
-				outGroups = append(outGroups, g)
+				outGroups = append(outGroups, el)
 				continue
 			}
 			evChanged = true
 			if len(kept) > 0 {
-				gm["hooks"] = kept
-				outGroups = append(outGroups, gm)
+				handlersVal.arr.elems = kept
+				handlersVal.dirty = true
+				outGroups = append(outGroups, el)
 			}
 			// If len(kept) == 0, drop the now-empty Deck group.
 		}
 		if evChanged {
 			changed = true
 			if len(outGroups) == 0 {
-				delete(hooksMap, ev)
+				emptyEvents = append(emptyEvents, ev)
 			} else {
-				hooksMap[ev] = outGroups
+				evVal.arr.elems = outGroups
+				evVal.dirty = true
 			}
 		}
 	}
 
-	if changed && len(hooksMap) == 0 {
-		delete(root, "hooks")
+	for _, ev := range emptyEvents {
+		hooksObj.deleteMember(ev)
+	}
+	if changed && hooksObj.objLen() == 0 {
+		root.deleteMember("hooks")
 	}
 	return changed, nil
 }
 
-func newDeckHandler(cmd string, timeout int) map[string]any {
-	return map[string]any{
-		"type":    "command",
-		"command": cmd,
-		"timeout": timeout,
-	}
+func newDeckHandler(cmd string, timeout int) *jsonValue {
+	h := newJSONObject()
+	h.setMember("type", newJSONString("command"))
+	h.setMember("command", newJSONString(cmd))
+	h.setMember("timeout", newJSONInt(timeout))
+	return h
 }
 
-func newDeckGroup(sp hookSpec, handler map[string]any) map[string]any {
-	g := map[string]any{
-		"hooks": []any{handler},
-	}
+func newDeckGroup(sp hookSpec, handler *jsonValue) *jsonValue {
+	g := newJSONObject()
 	if sp.Matcher != "" {
-		g["matcher"] = sp.Matcher
+		g.setMember("matcher", newJSONString(sp.Matcher))
 	}
+	g.setMember("hooks", newJSONArray([]orderedElement{{val: handler}}))
 	return g
 }
 
-func isExactDeckGroup(gm map[string]any, sp hookSpec, desiredCmd string) bool {
+func isExactDeckGroup(gm *jsonValue, sp hookSpec, desiredCmd string) bool {
 	expectedKeys := 1
 	if sp.Matcher != "" {
 		expectedKeys = 2
-		m, ok := gm["matcher"].(string)
+		m, ok := gm.getString("matcher")
 		if !ok || m != sp.Matcher {
 			return false
 		}
-	} else if _, hasMatcher := gm["matcher"]; hasMatcher {
+	} else if _, hasMatcher := gm.getMember("matcher"); hasMatcher {
 		return false
 	}
-	if len(gm) != expectedKeys {
+	if gm.objLen() != expectedKeys {
 		return false
 	}
-	handlers, ok := gm["hooks"].([]any)
-	if !ok || len(handlers) != 1 {
+	handlersVal, ok := gm.getArray("hooks")
+	if !ok || len(handlersVal.arr.elems) != 1 {
 		return false
 	}
-	hm, ok := handlers[0].(map[string]any)
-	if !ok {
+	hm := handlersVal.arr.elems[0].val
+	if hm == nil || hm.kind != jsonObject {
 		return false
 	}
 	return isExactDeckHandler(hm, desiredCmd, sp.Timeout)
 }
 
-func isExactDeckHandler(hm map[string]any, desiredCmd string, desiredTimeout int) bool {
-	if len(hm) != 3 {
+func isExactDeckHandler(hm *jsonValue, desiredCmd string, desiredTimeout int) bool {
+	if hm.objLen() != 3 {
 		return false
 	}
-	if t, _ := hm["type"].(string); t != "command" {
+	if t, ok := hm.getString("type"); !ok || t != "command" {
 		return false
 	}
-	if c, _ := hm["command"].(string); c != desiredCmd {
+	if c, ok := hm.getString("command"); !ok || c != desiredCmd {
 		return false
 	}
-	to, ok := jsonInt(hm["timeout"])
+	toVal, ok := hm.getMember("timeout")
+	if !ok {
+		return false
+	}
+	to, ok := toVal.intValue()
 	return ok && to == desiredTimeout
-}
-
-func jsonInt(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		if float64(int(n)) == n {
-			return int(n), true
-		}
-		return 0, false
-	case json.Number:
-		i, err := strconv.Atoi(n.String())
-		if err != nil {
-			return 0, false
-		}
-		return i, true
-	default:
-		return 0, false
-	}
 }
 
 func formatDeckHookCommand(deckBin, event string) string {
@@ -701,11 +663,11 @@ func quoteShellArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func isDeckHookHandler(hm map[string]any) bool {
-	if t, ok := hm["type"].(string); ok && t != "" && t != "command" {
+func isDeckHookHandler(hm *jsonValue) bool {
+	if t, ok := hm.getString("type"); ok && t != "" && t != "command" {
 		return false
 	}
-	cmd, ok := hm["command"].(string)
+	cmd, ok := hm.getString("command")
 	if !ok {
 		return false
 	}
