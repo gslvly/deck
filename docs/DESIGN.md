@@ -1,0 +1,63 @@
+# Deck：WSL 里做 AI 编程用的工作台
+
+只管三件事：打开一个文件夹当工作台、在里面任意子文件夹开 bash、AI 要审批或做完时提醒我。代码和 AI 工具都在 WSL 里，Windows 端只是壳。
+
+## 名词
+
+| 名词 | 意思 |
+|---|---|
+| 工作台 Workspace | 一个根文件夹（WSL 路径），一个工作台一个窗口 |
+| 资源树 Explorer | 窗口左侧，工作台下的文件夹和文件 |
+| 会话 Session | 一个终端（用户的登录 shell），开在某个文件夹下，右侧一个标签 |
+| 智能体 Agent | 会话里跑的 claude / codex 等 |
+| 信号 Signal | 智能体的状态变化：待审批 Approval、已完成 Done |
+| 提醒 Toast | 右下角弹窗 |
+| 桥 Bridge | WSL 端常驻进程，管终端、读目录、收信号 |
+
+## 架构
+
+```
+Deck.exe（Windows，WPF + .NET Framework 4.8.1，系统自带，不装运行时）
+   终端渲染：Windows Terminal 的原生控件 Microsoft.Terminal.Wpf（~/termhub-dl/nuget/terminal.wpf.1.25.nupkg）
+   │ wsl.exe -d <发行版> --exec ~/.local/bin/deck bridge
+   │ stdin/stdout，每行一个 JSON；协议沿用 ~/termhub/server/server.js，在它基础上加信号事件
+deck（WSL，Go 单文件）
+   deck bridge   pty 会话、目录列表与变化监听、前台进程名、信号
+   deck hook     给 Claude Code hooks 调用，读 stdin 的事件 JSON，经 unix socket 交给 bridge
+   deck open     在 Deck 里打开某个目录（命令行入口）
+```
+
+- 一个 Deck.exe 进程管所有窗口，只拉一个 bridge。再次启动（任务栏跳转列表、`deck open`）用命名管道转给已在运行的进程。
+- 每个会话的环境变量带 `DECK_SESSION=<id>`，hook 靠它知道信号属于哪个会话；不在 Deck 里跑的 claude 调 hook 时直接退出，不影响别处。
+- 信号来源：Claude Code 的 `Notification`（permission_prompt = 待审批）和 `Stop`（= 已完成）hooks；兜底解析终端输出里的 OSC 9 / OSC 777 通知（codex 等）。
+- 安装 hooks 时合并进 `~/.claude/settings.json`，不覆盖用户已有的 hooks。
+
+## 交互
+
+- 起始页：最近工作台列表（可搜索），输入框支持 `~/`、`/` 路径补全，回车打开。
+- 工作台窗口：左资源树（懒加载、文件变化自动刷新），右会话标签。打开工作台时在根目录开一个会话。
+- 右键文件夹：在此打开 bash / 复制路径 / 在资源管理器中打开。
+- 标签：目录名 + 正在运行的程序 + 状态点（琥珀 = 待审批，绿 = 已完成，未读才显示）。有程序在跑时关闭要确认。
+- 提醒规则：
+  - 窗口在前台且正在看这个会话：只更新状态点，不打扰。
+  - 窗口在前台但在看别的会话：窗口顶部横幅。
+  - 窗口最小化或不在前台：右下角提醒 + 任务栏图标闪烁。
+  - 点提醒跳到对应窗口和会话。待审批的提醒不自动消失；已完成的 8 秒后消失。
+- 任务栏右键：最近工作台（Jump List）。
+
+## 视觉
+
+深色、克制，接近 Windows Terminal。界面字体 Segoe UI / 微软雅黑，终端字体 MesloLGS Nerd Font Mono（没有就 Cascadia Mono），配色 Campbell。只用两个状态色：琥珀 #E5A50A（待审批）、绿 #3FB950（已完成），强调色 #4C8DFF。
+
+## 目录
+
+```
+win/      Windows 端（C#）
+wsl/      WSL 端（Go）
+scripts/  构建、安装
+docs/     本文件和 TODO
+```
+
+## 参考
+
+旧 Electron 版在 `~/termhub`（只看不改）：`server/server.js` 的协议和前台进程检测，`app/` 里的交互细节，`scripts/mkicon.js` 生成图标。
