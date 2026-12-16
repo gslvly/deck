@@ -111,7 +111,13 @@ namespace Deck
                     }
                     else if (!arg.StartsWith("--", StringComparison.Ordinal))
                     {
-                        cfg.CliWorkspaces.Add(arg.Trim());
+                        // 资源管理器右键传 "%V"；盘符根目录 "C:\" 里的 \" 会被当成转义引号，收到的是 C:"
+                        var v = arg.Trim();
+                        if (v.EndsWith("\"", StringComparison.Ordinal))
+                        {
+                            v = v.Substring(0, v.Length - 1) + "\\";
+                        }
+                        cfg.CliWorkspaces.Add(v);
                     }
                 }
             }

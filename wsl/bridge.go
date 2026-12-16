@@ -281,6 +281,18 @@ func (b *Bridge) dispatch(req Request) {
 			b.sender.SendResult(r.ID, statPath(b.cfg.Home, r.Path))
 		}(req)
 
+	case "read":
+		b.wg.Add(1)
+		go func(r Request) {
+			defer b.wg.Done()
+			res, err := readFile(b.cfg.Home, r.Path, r.Max, r.Raw)
+			if err != nil {
+				b.sender.SendError(r.ID, err.Error())
+				return
+			}
+			b.sender.SendResult(r.ID, res)
+		}(req)
+
 	case "complete":
 		b.wg.Add(1)
 		go func(r Request) {
@@ -313,6 +325,9 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 		Source:  pkt.Source,
 		Title:   pkt.Title,
 		Message: pkt.Message,
+		Subtype: pkt.Subtype,
+		Tool:    pkt.Tool,
+		Detail:  pkt.Detail,
 	})
 }
 

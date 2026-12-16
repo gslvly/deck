@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -108,6 +109,7 @@ namespace Deck
                     using (var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.None))
                     {
                         client.Connect(Math.Min(remaining, 1000));
+                        AllowPrimaryToTakeForeground(client);
                         var utf8 = new UTF8Encoding(false);
                         using (var writer = new StreamWriter(client, utf8, 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" })
                         using (var reader = new StreamReader(client, utf8, false, 1024, leaveOpen: true))
@@ -128,6 +130,31 @@ namespace Deck
 
             Log.Error("SingleInstance failed to forward to primary via pipe " + _pipeName, lastError);
             return false;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool AllowSetForegroundWindow(uint processId);
+
+        /// <summary>
+        /// 资源管理器右键、任务栏跳转列表启动的这个进程有前台权限，主实例没有；
+        /// 转发前把权限让给主实例，它的窗口才能可靠地跳到最前面。
+        /// </summary>
+        private static void AllowPrimaryToTakeForeground(NamedPipeClientStream client)
+        {
+            try
+            {
+                if (GetNamedPipeServerProcessId(client.SafePipeHandle, out var pid) && pid != 0)
+                {
+                    AllowSetForegroundWindow(pid);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("AllowSetForegroundWindow for primary failed", ex);
+            }
         }
 
         private async Task AcceptLoopAsync(CancellationToken ct)

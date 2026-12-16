@@ -90,6 +90,22 @@ namespace Deck
             return @"\\wsl.localhost\" + d + @"\" + winRel;
         }
 
+        private static readonly Regex MntDriveRegex = new Regex(@"^/mnt/([A-Za-z])(?:/(.*))?$", RegexOptions.Compiled);
+
+        /// <summary>给 Windows 程序用的路径：/mnt/c/... 转成 C:\...（兼容性最好），其余走 \\wsl.localhost\发行版\...。</summary>
+        public static string ToWindowsPath(string wslPath, string distro)
+        {
+            var p = Normalize(wslPath);
+            var m = MntDriveRegex.Match(p);
+            if (m.Success)
+            {
+                var drive = m.Groups[1].Value.ToUpperInvariant();
+                var rest = m.Groups[2].Value.Replace('/', '\\');
+                return drive + @":\" + rest;
+            }
+            return ToUncPath(p, distro);
+        }
+
         private static readonly Regex SafeShellTokenRegex = new Regex(@"^[A-Za-z0-9_@%+=:,./-]+$", RegexOptions.Compiled);
         private static readonly Regex DrivePathRegex = new Regex(@"^([A-Za-z]):[\\/]?(.*)$", RegexOptions.Compiled);
         private static readonly Regex WslUncRegex = new Regex(@"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -157,6 +173,48 @@ namespace Deck
 
             return null;
         }
+
+        /// <summary>
+        /// 把外面传进来的目录（资源管理器右键、命令行、添加工作台输入框）转成 WSL 路径：
+        /// \\wsl.localhost\发行版\...、\\wsl$\发行版\... 去掉前缀，C:\... 转成 /mnt/c/...，
+        /// WSL 路径和 ~ 原样返回。别的发行版或普通网络共享转不了，返回 null，error 里写原因。
+        /// </summary>
+        public static string FromExternalPath(string raw, string distro, out string error)
+        {
+            error = null;
+            var s = (raw ?? "").Trim();
+            if (s.Length == 0)
+            {
+                error = "请输入路径";
+                return null;
+            }
+
+            var m = WslUncRegex.Match(s);
+            if (m.Success)
+            {
+                var pathDistro = m.Groups[1].Value;
+                if (!string.IsNullOrWhiteSpace(distro) &&
+                    !string.Equals(pathDistro, distro.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    error = string.Format("{0} 在 WSL 发行版 {1} 里，Deck 连的是 {2}", s, pathDistro, distro.Trim());
+                    return null;
+                }
+                return FromWindowsPath(s);
+            }
+
+            if (DrivePathRegex.IsMatch(s))
+            {
+                return FromWindowsPath(s);
+            }
+
+            if (s.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                error = "只能打开 WSL 里或本机磁盘上的文件夹：" + s;
+                return null;
+            }
+
+            return s;
+        }
     }
 
     internal sealed class TerminalSession
@@ -189,6 +247,9 @@ namespace Deck
         public string LastSignalTitle { get; set; }
         public string LastSignalMessage { get; set; }
         public string LastSignalSource { get; set; }
+        public string LastSignalSubtype { get; set; }
+        public string LastSignalTool { get; set; }
+        public string LastSignalDetail { get; set; }
         public DateTime? LastSignalAt { get; set; }
 
         public BridgeTerminalConnection Connection { get; set; }

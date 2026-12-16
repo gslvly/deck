@@ -9,26 +9,31 @@ import (
 
 func TestParseClaudeHook(t *testing.T) {
 	cases := []struct {
-		name     string
-		stdin    string
-		arg      string
-		wantOK   bool
-		wantKind string
-		wantMsg  string
+		name        string
+		stdin       string
+		arg         string
+		wantOK      bool
+		wantKind    string
+		wantMsg     string
+		wantSubtype string
+		wantTool    string
+		wantDetail  string
 	}{
 		{
-			name:     "Notification permission_prompt",
-			stdin:    `{"hook_event_name":"Notification","notification_type":"permission_prompt","title":"Claude Code","message":"Allow Bash?"}`,
-			wantOK:   true,
-			wantKind: "approval",
-			wantMsg:  "Allow Bash?",
+			name:        "Notification permission_prompt",
+			stdin:       `{"hook_event_name":"Notification","notification_type":"permission_prompt","title":"Claude Code","message":"Allow Bash?"}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantMsg:     "Allow Bash?",
+			wantSubtype: "permission",
 		},
 		{
-			name:     "Notification elicitation_dialog",
-			stdin:    `{"hook_event_name":"Notification","notification_type":"elicitation_dialog","message":"Choose option"}`,
-			wantOK:   true,
-			wantKind: "approval",
-			wantMsg:  "Choose option",
+			name:        "Notification elicitation_dialog",
+			stdin:       `{"hook_event_name":"Notification","notification_type":"elicitation_dialog","message":"Choose option"}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantMsg:     "Choose option",
+			wantSubtype: "elicitation",
 		},
 		{
 			name:   "Notification idle_prompt ignored",
@@ -48,11 +53,42 @@ func TestParseClaudeHook(t *testing.T) {
 			wantMsg:  "All tests passed!",
 		},
 		{
-			name:     "PermissionRequest with tool_name",
-			stdin:    `{"hook_event_name":"PermissionRequest","tool_name":"Bash"}`,
-			wantOK:   true,
-			wantKind: "approval",
-			wantMsg:  "Permission requested: Bash",
+			name:        "PermissionRequest with tool_name",
+			stdin:       `{"hook_event_name":"PermissionRequest","tool_name":"Bash"}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantMsg:     "Permission requested: Bash",
+			wantSubtype: "permission",
+			wantTool:    "Bash",
+		},
+		{
+			name:        "PermissionRequest Bash with command and description",
+			stdin:       `{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"cd /home/edy/deck && git clean -n","description":"预演清理未跟踪文件"}}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantMsg:     "预演清理未跟踪文件",
+			wantSubtype: "permission",
+			wantTool:    "Bash",
+			wantDetail:  "cd /home/edy/deck && git clean -n",
+		},
+		{
+			name:        "PermissionRequest Edit shows file path",
+			stdin:       `{"hook_event_name":"PermissionRequest","tool_name":"Edit","tool_input":{"file_path":"/home/edy/deck/README.md","old_string":"a","new_string":"b"}}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantMsg:     "Permission requested: Edit",
+			wantTool:    "Edit",
+			wantDetail:  "/home/edy/deck/README.md",
+			wantSubtype: "permission",
+		},
+		{
+			name:        "PermissionRequest MCP tool falls back to JSON",
+			stdin:       `{"hook_event_name":"PermissionRequest","tool_name":"mcp__db__run","tool_input":{"sql":"select 1"}}`,
+			wantOK:      true,
+			wantKind:    "approval",
+			wantTool:    "mcp__db__run",
+			wantDetail:  `{"sql":"select 1"}`,
+			wantSubtype: "permission",
 		},
 		{
 			name:     "CLI arg fallback",
@@ -70,18 +106,27 @@ func TestParseClaudeHook(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			kind, _, msg, ok := parseClaudeHook([]byte(tc.stdin), tc.arg)
+			pkt, ok := parseClaudeHook([]byte(tc.stdin), tc.arg)
 			if ok != tc.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
 			}
 			if !ok {
 				return
 			}
-			if kind != tc.wantKind {
-				t.Errorf("kind = %q, want %q", kind, tc.wantKind)
+			if pkt.Kind != tc.wantKind {
+				t.Errorf("kind = %q, want %q", pkt.Kind, tc.wantKind)
 			}
-			if tc.wantMsg != "" && msg != tc.wantMsg {
-				t.Errorf("msg = %q, want %q", msg, tc.wantMsg)
+			if tc.wantMsg != "" && pkt.Message != tc.wantMsg {
+				t.Errorf("msg = %q, want %q", pkt.Message, tc.wantMsg)
+			}
+			if pkt.Subtype != tc.wantSubtype {
+				t.Errorf("subtype = %q, want %q", pkt.Subtype, tc.wantSubtype)
+			}
+			if pkt.Tool != tc.wantTool {
+				t.Errorf("tool = %q, want %q", pkt.Tool, tc.wantTool)
+			}
+			if pkt.Detail != tc.wantDetail {
+				t.Errorf("detail = %q, want %q", pkt.Detail, tc.wantDetail)
 			}
 		})
 	}

@@ -3,7 +3,7 @@
 # 1. Deck 专属图标（exe 嵌入 + 窗口标题栏）
 # 2. Shift+Enter 发送 ESC+CR (1b 0d)
 # 3. Ctrl+C：无选中时中断进程，有选中时复制到剪贴板
-# 4. Ctrl+V：剪贴板有文本时粘贴（CRLF 归一），只有图片时发送 0x16 给 Claude Code
+# 4. Ctrl+V：剪贴板有文本时粘贴（CRLF 归一），只有图片或图片带 "[图片]" 占位文字时发送 0x16 给 Claude Code
 # 5. 字号：Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+滚轮 + 持久化
 # 6. 拖放插入路径：OLE RegisterDragDrop + 资源树路径 & Windows 资源管理器路径转换/引号转义
 # 7. 记住窗口位置/大小与字号：退出后重启自动恢复
@@ -51,7 +51,7 @@ TEMP_WIN=$( (cd /mnt/c && WSL_INTEROP="$INTEROP" "$CMD_EXE" /c "echo %TEMP%" </d
 LOCALAPPDATA_WSL=$(wslpath -u "$LOCALAPPDATA_WIN")
 TEMP_WSL=$(wslpath -u "$TEMP_WIN")
 
-DECK_EXE="$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe"
+DECK_EXE="${DECK_EXE:-$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe}"  # 可用环境变量指向未安装的构建
 LOG_FILE="$LOCALAPPDATA_WSL/Deck/deck.log"
 OUT_DIR_WIN=$(wslpath -w "$OUT_DIR")
 

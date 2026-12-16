@@ -17,13 +17,18 @@ deck setup --uninstall                             # 去掉这些 hooks，文件
 
 开始菜单里有 Deck，固定到任务栏后右键能看到最近工作台。WSL 里 `deck open [目录]` 把目录加到 Deck 侧栏。
 
+资源管理器里文件夹上（或文件夹空白处）右键「使用 Deck 打开」：已经是工作台就切过去，不是就新建一个，Deck 没开会先启动。支持 `\\wsl.localhost\<发行版>\...` 和 `C:\...`（转成 `/mnt/c/...`）。菜单项由 Deck 启动时写进 `HKCU\Software\Classes\Directory\shell\Deck` 和 `Directory\Background\shell\Deck`；Windows 11 新版右键菜单里在「显示更多选项」下面。
+
 ## 测试
 
 ```bash
 cd ~/deck/wsl && go test ./...      # WSL 端
 ~/deck/scripts/verify.sh            # 工作台、补全、单实例、启动恢复、Jump List
 ~/deck/scripts/verify-signals.sh    # 三种场景下的提醒
-~/deck/scripts/verify-polish.sh     # 按键、拖放、字号、窗口位置
+~/deck/scripts/verify-polish.sh     # 按键、拖放、字号、窗口位置（会模拟真实鼠标键盘）
+~/deck/scripts/verify-preview.sh    # 文件预览抽屉、资源树 Ctrl+C（不用安装，不关正在用的 Deck）
 ```
+
+`verify.sh` / `verify-signals.sh` / `verify-polish.sh` 默认测已安装的 Deck；设 `DECK_EXE=<路径>/Deck.exe` 可以测还没安装的构建。
 
 Windows 端测试会在桌面上真实开窗口，截图在 `win/out/`。用独立的数据目录，不影响正在用的 Deck；但 install.sh --kill 会关掉它。

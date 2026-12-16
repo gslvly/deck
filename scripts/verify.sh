@@ -52,7 +52,7 @@ LOCALAPPDATA_WSL=$(wslpath -u "$LOCALAPPDATA_WIN")
 APPDATA_WSL=$(wslpath -u "$APPDATA_WIN")
 TEMP_WSL=$(wslpath -u "$TEMP_WIN")
 
-DECK_EXE="$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe"
+DECK_EXE="${DECK_EXE:-$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe}"  # 可用环境变量指向未安装的构建
 LOG_FILE="$LOCALAPPDATA_WSL/Deck/deck.log"
 OUT_DIR_WIN=$(wslpath -w "$OUT_DIR")
 

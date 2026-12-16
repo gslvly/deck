@@ -19,6 +19,8 @@ type Request struct {
 	Path   string `json:"path"`
 	Hidden bool   `json:"hidden"`
 	Prefix string `json:"prefix"`
+	Max    int    `json:"max"` // read：最多读多少字节
+	Raw    bool   `json:"raw"` // read：返回 base64 原始字节
 
 	// PTY params
 	Cwd  string `json:"cwd"`
@@ -85,6 +87,9 @@ type signalEvent struct {
 	Source  string `json:"source"` // "hook" | "osc"
 	Title   string `json:"title,omitempty"`
 	Message string `json:"message,omitempty"`
+	Subtype string `json:"subtype,omitempty"`
+	Tool    string `json:"tool,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // Sender writes framed JSON lines ("\x02" + JSON + "\n") safely from multiple goroutines.

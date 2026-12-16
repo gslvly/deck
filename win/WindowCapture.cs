@@ -158,6 +158,39 @@ namespace Deck
             SavePng(composed, path);
         }
 
+        /// <summary>按屏幕上实际看到的样子截取窗口区域（包含盖在窗口上的提醒卡片等其他顶层窗口）。</summary>
+        public static void CaptureWindowAreaFromScreenPng(Window window, string path)
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) throw new InvalidOperationException("Window handle is zero");
+            if (DwmGetWindowAttribute(hwnd, DwmwaExtendedFrameBounds, out var r, Marshal.SizeOf(typeof(RECT))) != 0 ||
+                r.Right <= r.Left || r.Bottom <= r.Top)
+            {
+                GetWindowRect(hwnd, out r);
+            }
+            var w = Math.Max(1, r.Right - r.Left);
+            var h = Math.Max(1, r.Bottom - r.Top);
+
+            var screenDc = GetDC(IntPtr.Zero);
+            var memDc = CreateCompatibleDC(screenDc);
+            var hBitmap = CreateCompatibleBitmap(screenDc, w, h);
+            var oldObj = SelectObject(memDc, hBitmap);
+            try
+            {
+                BitBlt(memDc, 0, 0, w, h, screenDc, r.Left, r.Top, SrcCopy | CaptureBlt);
+                var bmp = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                SavePng(bmp, path);
+            }
+            finally
+            {
+                SelectObject(memDc, oldObj);
+                DeleteObject(hBitmap);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
         public static void CaptureDesktopPng(string path, int bottomRightWidth = 0, int bottomRightHeight = 0)
         {
             var screenW = Math.Max(1, GetSystemMetrics(SmCxScreen));

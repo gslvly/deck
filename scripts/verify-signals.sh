@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 在 Windows 交互桌面会话中实测 Deck 信号与提醒（TODO 5b）：
-# 1. 正在看该会话：deck hook Notification / Stop -> 只更新标签状态点与徽标，不弹横幅/提醒、不闪任务栏
-# 2. 看别的工作台：deck hook Notification & OSC 9 -> 窗口顶部横幅 + 侧栏徽标变色，点击横幅跳转
-# 3. 窗口最小化：deck hook Notification & Stop -> 右下角提醒弹窗 + 任务栏闪烁；已完成 8s 消失、待审批常驻；点击恢复并跳转
+# 在 Windows 交互桌面会话中实测 Deck 信号与提醒（运行期间约 40 秒别碰鼠标键盘，测试窗口要一直在前台）：
+# 1. 正在看该会话：PermissionRequest -> 终端区右上角卡片（带命令），随后的 Notification 合并；卡片「允许」写 1；Stop 只亮状态点
+# 2. 看别的工作台：右上角卡片 + 侧栏徽标 + 标签栏待处理计数；点卡片跳转（待审批保留到按键）；OSC 9 已完成卡片「回复」写进会话
+# 3. 窗口最小化：右下角卡片 + 任务栏闪烁；已完成 8s 消失、待审批常驻；不恢复窗口直接「允许」；点卡片恢复并跳转
+# 4. 卡片随窗口最小化 / 恢复在屏幕右下角和窗口右上角之间移动；「拒绝」写 Esc
 # 截图输出到 win/out/verify-signal-*.png
 set -euo pipefail
 
@@ -47,7 +48,7 @@ TEMP_WIN=$( (cd /mnt/c && WSL_INTEROP="$INTEROP" "$CMD_EXE" /c "echo %TEMP%" </d
 LOCALAPPDATA_WSL=$(wslpath -u "$LOCALAPPDATA_WIN")
 TEMP_WSL=$(wslpath -u "$TEMP_WIN")
 
-DECK_EXE="$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe"
+DECK_EXE="${DECK_EXE:-$LOCALAPPDATA_WSL/Programs/Deck/Deck.exe}"  # 可用环境变量指向未安装的构建
 LOG_FILE="$LOCALAPPDATA_WSL/Deck/deck.log"
 OUT_DIR_WIN=$(wslpath -w "$OUT_DIR")
 

@@ -32,6 +32,7 @@ namespace Deck
         public short FontSize { get; set; } = TerminalThemes.DefaultFontSize;
         public double SidebarWidth { get; set; } = 264;
         public bool SidebarVisible { get; set; } = true;
+        public double PreviewWidth { get; set; } // 0 = 还没拖过，按窗口宽度算
         public WindowBoundsState Window { get; set; } = new WindowBoundsState();
     }
 
@@ -140,6 +141,11 @@ namespace Deck
                     if (map.TryGetValue("sidebarWidth", out var swObj) && TryReadDouble(swObj, out var swVal))
                     {
                         State.SidebarWidth = ClampSidebarWidth(swVal);
+                    }
+
+                    if (map.TryGetValue("previewWidth", out var pwObj) && TryReadDouble(pwObj, out var pwVal))
+                    {
+                        State.PreviewWidth = ClampPreviewWidth(pwVal);
                     }
 
                     if (map.TryGetValue("sidebarVisible", out var svObj) && svObj is bool svBool)
@@ -274,6 +280,18 @@ namespace Deck
             }
         }
 
+        public void SetPreviewWidth(double width)
+        {
+            var clamped = ClampPreviewWidth(width);
+            lock (_lock)
+            {
+                if (State.PreviewWidth == clamped) return;
+                State.PreviewWidth = clamped;
+                HasSavedState = true;
+                SaveLocked();
+            }
+        }
+
         public void SetWindowBounds(double left, double top, double width, double height, bool maximized)
         {
             if (double.IsNaN(left) || double.IsInfinity(left) ||
@@ -316,6 +334,12 @@ namespace Deck
             return Math.Round(w);
         }
 
+        private static double ClampPreviewWidth(double w)
+        {
+            if (double.IsNaN(w) || double.IsInfinity(w) || w <= 0) return 0;
+            return Math.Round(Math.Max(240, Math.Min(1600, w)));
+        }
+
         private static bool TryReadDouble(object val, out double result)
         {
             result = 0;
@@ -349,6 +373,10 @@ namespace Deck
                     ["sidebarWidth"] = Math.Round(State.SidebarWidth),
                     ["sidebarVisible"] = State.SidebarVisible
                 };
+                if (State.PreviewWidth > 0)
+                {
+                    payload["previewWidth"] = Math.Round(State.PreviewWidth);
+                }
 
                 if (State.Window != null && State.Window.HasBounds)
                 {
