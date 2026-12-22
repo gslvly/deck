@@ -1,12 +1,14 @@
 // 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起。只报告用户点了什么
 import type { SessionState } from './bridge'
 import { el, label } from './label'
+import { glyph } from './matrix'
 
 export type Action = 'open' | 'dismiss' | 'approve' | 'deny' | 'reply'
 
 const DONE_MS = 8000
+const LEAVE_MS = 200 // 和 dock.css 里 .card.leave 的时长一致
 
-interface Card { key: string; el: HTMLElement; timer?: number }
+interface Card { key: string; el: HTMLElement; timer?: number; stop?: () => void }
 
 export class Cards {
   onAction = (_sid: number, _a: Action, _text?: string) => {}
@@ -18,12 +20,13 @@ export class Cards {
 
   constructor(private host: HTMLElement) {}
 
-  get size() { return this.cards.size }
+  /** 正在滑出去的也算，窗口要等它走完再缩 */
+  get size() { return this.host.childElementCount }
 
   /** 对齐到最新状态；没变的卡片不动，免得打断正在写的回复 */
   sync(list: SessionState[]) {
     const wanted = new Map(list.filter((s) => s.card && s.alert).map((s) => [s.sid, s]))
-    for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.remove(sid)
+    for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.leave(sid)
     for (const [sid, s] of wanted) {
       const key = JSON.stringify(s.alert)
       if (this.cards.get(sid)?.key === key) continue
@@ -35,6 +38,16 @@ export class Cards {
     }
   }
 
+  /** 滑出去再移除。用计时器而不是等动画结束：窗口被挡住时动画会停 */
+  private leave(sid: number) {
+    const c = this.cards.get(sid)!
+    clearTimeout(c.timer)
+    this.cards.delete(sid)
+    c.el.inert = true
+    c.el.classList.add('leave')
+    setTimeout(() => { c.el.remove(); this.onLayout() }, LEAVE_MS)
+  }
+
   private remove(sid: number) {
     const c = this.cards.get(sid)
     clearTimeout(c?.timer)
@@ -44,8 +57,11 @@ export class Cards {
 
   /** 鼠标放在上面或正在回复时不收 */
   private expire(sid: number, card: Card) {
-    const start = () => { card.timer = setTimeout(() => this.onAction(sid, 'dismiss'), DONE_MS) }
-    const stop = () => clearTimeout(card.timer)
+    const life = el('div', 'life')
+    life.style.animationDuration = `${DONE_MS}ms`
+    const start = () => { card.timer = setTimeout(() => this.onAction(sid, 'dismiss'), DONE_MS); card.el.append(life) }
+    const stop = () => { clearTimeout(card.timer); life.remove() }
+    card.stop = stop
     card.el.onmouseenter = stop
     card.el.onmouseleave = () => { stop(); if (!card.el.querySelector('input')) start() }
     start()
@@ -71,7 +87,7 @@ export class Cards {
     }
     if (permission || !approval) button('回复', () => this.reply(s.sid, card, row))
     button('查看', () => this.onAction(s.sid, 'open'))
-    card.append(x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`),
+    card.append(glyph(a.kind), x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`),
       el('p', '', [a.tool, a.detail || a.message].filter(Boolean).join('：')), row)
     return card
   }
@@ -85,7 +101,7 @@ export class Cards {
       if (e.key === 'Enter' && input.value.trim()) this.onAction(sid, 'reply', input.value.trim())
       if (e.key === 'Escape') { input.remove(); row.hidden = false; this.onLayout() }
     }
-    clearTimeout(this.cards.get(sid)?.timer)
+    this.cards.get(sid)?.stop?.()
     row.hidden = true
     card.append(input)
     this.onLayout()

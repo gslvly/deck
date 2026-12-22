@@ -51,7 +51,10 @@ export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, o
   term.input('\x03')
   await until('卡片收起', () => card === 0)
 
-  await sleep(300)
+  // 卡片滑出去以后，窗口要缩回小条
+  await sleep(500)
+  const small = await where()
+  if (small.w > 200 || small.h > 50) throw new Error(`卡片收起后窗口没缩回去：${small.w}×${small.h}`)
   term.input(`clear; ${approval}; command cat -v\r`)
   await until('第二张卡片', () => card === 1)
   click('回复')
