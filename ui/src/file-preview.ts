@@ -1,0 +1,249 @@
+// 右侧的文件预览：打开、编辑、保存，离开前确认。一次只开一个文件，切换工作台时留着
+import { base, el } from './label'
+import { MarkdownView } from './markdown'
+import { Notice } from './notice'
+import type { RemoteFiles } from './remote-files'
+import { editable, TextDoc, toEditor, type FileRead, type Stamp } from './text-doc'
+import { TextEditor } from './text-editor'
+import type { DirWatch } from './watch'
+import { WidthHandle } from './width-handle'
+
+const IMAGES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', svg: 'image/svg+xml',
+}
+const extension = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? ''
+const parent = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/'
+const size = (n: number) => (n < 1024 ? `${n} 字节` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
+
+export class FilePreview {
+  readonly el = el('aside', 'preview')
+  onClose = () => {}
+  /** 有没保存的修改时给出路径，没有了给空的 */
+  onUnsaved = (_path: string) => {}
+  onWidth = (_w: number) => {}
+
+  private name = el('span', 'name')
+  private hint = el('span', 'hint')
+  private mark = el('span', 'unsaved', '● 未保存')
+  private toggle = el('button')
+  private saveButton = Object.assign(el('button', '', '保存'), { title: 'Ctrl+S' })
+  private notice = new Notice()
+  private body = el('div', 'content')
+  private handle: WidthHandle
+
+  private path = ''
+  private seq = 0
+  private doc?: TextDoc
+  private view?: TextEditor | MarkdownView
+  /** 不能编辑的文件，靠它看变了没有 */
+  private stamp?: Stamp
+  /** 不能编辑的文本，和不能编辑的原因 */
+  private content = ''
+  private info = ''
+  private error = ''
+  /** 等用户决定要不要保存，之后做什么 */
+  private leaving?: () => void
+  private saving: Promise<void> = Promise.resolve()
+  private unsaved = false
+  private changed = () => void this.refresh()
+
+  constructor(private files: RemoteFiles, private watch: DirWatch, private openUrl: (url: string) => void) {
+    this.el.hidden = true
+    this.handle = new WidthHandle(this.el, (w) => this.onWidth(w))
+    const close = Object.assign(el('button', 'close', '×'), { title: '关闭（Esc）' })
+    const header = el('header')
+    header.append(this.name, this.hint, this.mark, this.toggle, this.saveButton, close)
+    this.el.append(this.handle.el, header, this.notice.el, this.body)
+    // 点按钮不抢编辑框的焦点
+    for (const x of [header, this.notice.el]) x.onmousedown = (e) => e.preventDefault()
+    close.onclick = () => void this.close()
+    this.saveButton.onclick = () => void this.save()
+    this.toggle.onclick = () => this.show(this.view instanceof MarkdownView ? 'text' : 'markdown')
+    this.el.onkeydown = (e) => this.key(e)
+  }
+
+  get focused() { return this.el.contains(document.activeElement) }
+
+  /** 上次拖成的宽度，0 是没拖过 */
+  resize(width: number) { this.handle.set(width) }
+
+  /** focus：打开后直接能打字，刚新建的用 */
+  async open(path: string, anchor = '', focus = false) {
+    if (path !== this.path) return this.leave(() => void this.load(path, anchor, focus || this.focused))
+    this.leaving = undefined
+    if (anchor && this.view instanceof MarkdownView) this.view.jump(anchor)
+    await this.refresh()
+  }
+
+  close() {
+    return this.leave(() => {
+      this.reset('')
+      this.el.hidden = true
+      this.onClose()
+    })
+  }
+
+  /** 看看磁盘上变了没有 */
+  sync() { if (this.path) void this.refresh() }
+
+  private async leave(then: () => void) {
+    const seq = ++this.seq
+    // 刚按了 Ctrl+S 还没存完，等它
+    await this.saving
+    if (seq !== this.seq) return
+    if (!this.doc?.dirty) return then()
+    this.leaving = then
+    this.render()
+  }
+
+  private reset(path: string) {
+    this.seq++
+    if (this.path) this.watch.remove(parent(this.path), this.changed)
+    this.path = path
+    this.doc = this.view = this.stamp = this.leaving = undefined
+    this.info = this.error = ''
+    this.body.replaceChildren()
+    this.render()
+  }
+
+  private async load(path: string, anchor = '', focus = this.focused) {
+    const before = path === this.path ? { markdown: this.view instanceof MarkdownView, scroll: this.view?.scroll ?? 0 } : undefined
+    this.reset(path)
+    this.el.hidden = false
+    this.name.textContent = base(path)
+    this.hint.textContent = parent(path)
+    this.name.title = this.hint.title = path
+    this.watch.add(parent(path), this.changed) // 先盯着再读，中间的变化不会漏
+    const { seq } = this
+    const mime = IMAGES[extension(path)]
+    try {
+      const file = await (mime ? this.files.readRaw(path) : this.files.read(path))
+      if (seq !== this.seq) return
+      this.stamp = file
+      if (mime) this.showImage(file, mime)
+      else if (file.binary) this.message(`二进制文件，${size(file.size)}，不能预览`)
+      else this.showText(file, before?.markdown ?? (!!file.text && /^(md|markdown)$/.test(extension(path)))) // 空的渲染出来什么都没有，直接编辑
+    } catch (e) {
+      if (seq !== this.seq) return
+      this.message(`打不开：${(e as Error).message}`)
+    }
+    if (before && this.view) this.view.scroll = before.scroll
+    if (anchor && this.view instanceof MarkdownView) this.view.jump(anchor)
+    if (focus) this.view?.focus()
+    this.render()
+  }
+
+  private message(text: string) { this.body.replaceChildren(el('p', 'message', text)) }
+
+  private showImage(file: FileRead, mime: string) {
+    if (file.truncated) return this.message(`图片太大（${size(file.size)}），不能预览`)
+    const img = Object.assign(el('img'), { src: `data:${mime};base64,${file.data ?? ''}` })
+    img.onerror = () => this.message('图片显示不出来，文件可能坏了')
+    const box = el('div', 'image')
+    box.append(img)
+    this.body.replaceChildren(box)
+  }
+
+  private showText(file: FileRead, markdown: boolean) {
+    if (editable(file)) {
+      const doc = this.doc = new TextDoc(this.files, { ...file, path: this.path })
+      doc.onState = () => { if (doc === this.doc) this.render() }
+      doc.onReload = () => { if (doc === this.doc) this.view?.set(doc.text) }
+      doc.onUneditable = () => { if (doc === this.doc) void this.load(this.path) }
+    } else {
+      this.info = file.truncated ? `文件有 ${size(file.size)}，只显示开头，不能编辑` : '不是 UTF-8 编码，不能编辑'
+    }
+    this.content = toEditor(file.text ?? '')
+    this.show(markdown ? 'markdown' : 'text')
+  }
+
+  /** 源码和渲染来回切，没保存的修改都在 */
+  private show(as: 'text' | 'markdown') {
+    const { doc, focused } = this
+    const text = doc?.text ?? this.content
+    if (as === 'markdown') {
+      const view = this.view = new MarkdownView(parent(this.path), {
+        image: async (path) => {
+          const mime = IMAGES[extension(path)]
+          return mime ? `data:${mime};base64,${(await this.files.readRaw(path)).data ?? ''}` : ''
+        },
+        openFile: (path, anchor) => void this.open(path, anchor),
+        openUrl: this.openUrl,
+      })
+      view.set(text)
+    } else {
+      const view = this.view = new TextEditor(text, !doc)
+      view.onInput = (value) => {
+        if (!doc) return
+        doc.text = value
+        this.leaving = undefined // 接着改，就是不走了
+        this.error = ''
+        this.render()
+      }
+    }
+    this.body.replaceChildren(this.view.el)
+    if (focused) this.view.focus()
+    this.render()
+  }
+
+  private save(force = false) {
+    const { doc } = this
+    if (!doc) return Promise.resolve()
+    return this.saving = doc.save(force).then(() => '', (e: Error) => `没有保存：${e.message}`).then((error) => {
+      if (doc !== this.doc) return
+      this.error = error
+      this.render()
+    })
+  }
+
+  private async refresh() {
+    const { doc, seq, path } = this
+    try {
+      if (doc) return await doc.sync()
+      const now = await this.files.stamp(path)
+      if (seq === this.seq && (now?.mtime !== this.stamp?.mtime || now?.size !== this.stamp?.size)) await this.load(path)
+    } catch (e) {
+      console.warn('看不了文件变没变', e) // 断线了，重新连上后会再来
+    }
+  }
+
+  private render() {
+    const { doc } = this, dirty = !!doc?.dirty
+    this.mark.hidden = !dirty
+    this.saveButton.hidden = !doc
+    this.saveButton.disabled = !dirty
+    this.toggle.hidden = !this.view || !/^(md|markdown)$/.test(extension(this.path))
+    this.toggle.textContent = this.view instanceof MarkdownView ? (doc ? '编辑' : '源码') : '渲染'
+    this.renderNotice()
+    if (dirty !== this.unsaved) this.onUnsaved((this.unsaved = dirty) ? this.path : '')
+  }
+
+  private renderNotice() {
+    const { doc, leaving } = this
+    const reload = () => void doc!.revert().catch((e: Error) => { this.error = `载入失败：${e.message}`; this.render() })
+    if (leaving && doc?.dirty) {
+      this.notice.show(`${base(this.path)} 改了还没保存`, [
+        ['保存', () => void this.save().then(() => { if (this.leaving === leaving && !doc.dirty) leaving(); else this.stay() })],
+        ['不保存', leaving],
+        ['取消', () => this.stay()],
+      ])
+    } else if (this.error) this.notice.show(this.error, [['知道了', () => { this.error = ''; this.render() }]])
+    else if (doc?.disk === 'changed') this.notice.show('这个文件在别处被改过，和你的修改冲突', [['载入磁盘上的', reload], ['用我的覆盖', () => void this.save(true)]])
+    else if (doc?.disk === 'gone') this.notice.show('这个文件已经被删除或移走', [['重新创建', () => void this.save(true)]])
+    else this.notice.show(this.info)
+  }
+
+  private stay() {
+    this.leaving = undefined
+    this.render()
+  }
+
+  private key(e: KeyboardEvent) {
+    if (e.isComposing) return
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyS') void this.save()
+    else if (e.key === 'Escape') { if (this.leaving) this.stay(); else void this.close() }
+    else return
+    e.preventDefault()
+  }
+}

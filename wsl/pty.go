@@ -1,0 +1,462 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+const (
+	ptyFlushInterval = 4 * time.Millisecond
+	ptyFlushMaxBytes = 65536
+)
+
+type spawnResult struct {
+	Sid   int    `json:"sid"`
+	PID   int    `json:"pid"`
+	Cwd   string `json:"cwd"`
+	Shell string `json:"shell"`
+}
+
+type deadInfoItem struct {
+	Sid   int  `json:"sid"`
+	Alive bool `json:"alive"`
+}
+
+type aliveInfoItem struct {
+	Sid   int     `json:"sid"`
+	Alive bool    `json:"alive"`
+	Cwd   *string `json:"cwd"`
+	Fg    *string `json:"fg"`
+	Busy  bool    `json:"busy"`
+	Shell string  `json:"shell"`
+	Title string  `json:"title"` // terminal title set by the current foreground program, "" if none
+}
+
+type ptySession struct {
+	sid        int
+	pid        int
+	initialCwd string
+	cmd        *exec.Cmd
+	ptmx       *os.File
+	shellName  string
+
+	// Per-session ordered write queue so large pastes never block the bridge loop.
+	writeMu     sync.Mutex
+	writeCond   *sync.Cond
+	writeQueue  [][]byte
+	writeClosed bool
+
+	// Last hook signal timestamp for OSC fallback deduplication.
+	signalMu   sync.Mutex
+	lastHookAt time.Time
+
+	// Last OSC title and the foreground process group that set it.
+	titleMu   sync.Mutex
+	title     string
+	titlePgid int
+
+	done chan struct{}
+}
+
+func newPTYSession(sid int, initialCwd string, cmd *exec.Cmd, ptmx *os.File, shellName string) *ptySession {
+	s := &ptySession{
+		sid:        sid,
+		pid:        cmd.Process.Pid,
+		initialCwd: initialCwd,
+		cmd:        cmd,
+		ptmx:       ptmx,
+		shellName:  shellName,
+		done:       make(chan struct{}),
+	}
+	s.writeCond = sync.NewCond(&s.writeMu)
+	go s.writeLoop()
+	return s
+}
+
+func (s *ptySession) EnqueueWrite(data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	cp := make([]byte, len(data))
+	copy(cp, data)
+
+	s.writeMu.Lock()
+	if s.writeClosed {
+		s.writeMu.Unlock()
+		return false
+	}
+	s.writeQueue = append(s.writeQueue, cp)
+	s.writeCond.Signal()
+	s.writeMu.Unlock()
+	return true
+}
+
+func (s *ptySession) closeWrites() {
+	s.writeMu.Lock()
+	if !s.writeClosed {
+		s.writeClosed = true
+		s.writeQueue = nil
+		s.writeCond.Broadcast()
+	}
+	s.writeMu.Unlock()
+}
+
+func (s *ptySession) writeLoop() {
+	for {
+		s.writeMu.Lock()
+		for len(s.writeQueue) == 0 && !s.writeClosed {
+			s.writeCond.Wait()
+		}
+		if s.writeClosed {
+			s.writeMu.Unlock()
+			return
+		}
+		chunk := s.writeQueue[0]
+		s.writeQueue = s.writeQueue[1:]
+		s.writeMu.Unlock()
+
+		for len(chunk) > 0 {
+			n, err := s.ptmx.Write(chunk)
+			if err != nil {
+				return
+			}
+			chunk = chunk[n:]
+		}
+	}
+}
+
+func (s *ptySession) Resize(cols, rows int) {
+	if cols < 2 {
+		cols = 2
+	}
+	if rows < 2 {
+		rows = 2
+	}
+	_ = pty.Setsize(s.ptmx, &pty.Winsize{
+		Cols: uint16(cols),
+		Rows: uint16(rows),
+	})
+}
+
+func (s *ptySession) Kill() {
+	// Send SIGHUP to the entire PTY process group first, then direct PID as fallback.
+	if err := syscall.Kill(-s.pid, syscall.SIGHUP); err != nil {
+		_ = syscall.Kill(s.pid, syscall.SIGHUP)
+	}
+}
+
+func (s *ptySession) MarkHookSignal(now time.Time) {
+	s.signalMu.Lock()
+	s.lastHookAt = now
+	s.signalMu.Unlock()
+}
+
+func (s *ptySession) RecentlyHooked(now time.Time, window time.Duration) bool {
+	s.signalMu.Lock()
+	t := s.lastHookAt
+	s.signalMu.Unlock()
+	return !t.IsZero() && now.Sub(t) < window
+}
+
+// SetTitle remembers a terminal title together with the program that set it.
+func (s *ptySession) SetTitle(title string) {
+	pgid := s.foregroundPgid()
+	s.titleMu.Lock()
+	s.title, s.titlePgid = title, pgid
+	s.titleMu.Unlock()
+}
+
+// TitleFor returns the title only if process group pgid set it, so titles left behind by
+// the shell prompt or a program that already exited are never attributed to another one.
+func (s *ptySession) TitleFor(pgid int) string {
+	s.titleMu.Lock()
+	defer s.titleMu.Unlock()
+	if s.titlePgid != pgid {
+		return ""
+	}
+	return s.title
+}
+
+type ptyManager struct {
+	home       string
+	shell      string
+	socketPath func() string
+	onData     func(sid int, data string)
+	onExit     func(sid int, code int, signal int)
+	onOSC      func(sid int, n oscNotification)
+
+	mu       sync.Mutex
+	nextSid  int
+	sessions map[int]*ptySession
+}
+
+func newPTYManager(
+	home, shell string,
+	socketPath func() string,
+	onData func(sid int, data string),
+	onExit func(sid int, code int, signal int),
+	onOSC func(sid int, n oscNotification),
+) *ptyManager {
+	return &ptyManager{
+		home:       home,
+		shell:      shell,
+		socketPath: socketPath,
+		onData:     onData,
+		onExit:     onExit,
+		onOSC:      onOSC,
+		nextSid:    1,
+		sessions:   make(map[int]*ptySession),
+	}
+}
+
+func (m *ptyManager) Spawn(cwd string, cols, rows int) (spawnResult, error) {
+	dir := expandPath(m.home, cwd)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		dir = m.home
+	}
+	if cols <= 0 {
+		cols = 80
+	} else if cols < 2 {
+		cols = 2
+	}
+	if rows <= 0 {
+		rows = 24
+	} else if rows < 2 {
+		rows = 2
+	}
+
+	m.mu.Lock()
+	sid := m.nextSid
+	m.nextSid++
+	m.mu.Unlock()
+
+	env := buildSessionEnv(os.Environ(), dir, sid, m.getSocketPath())
+	cmd := exec.Command(m.shell, "-l")
+	cmd.Dir = dir
+	cmd.Env = env
+
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
+		Cols: uint16(cols),
+		Rows: uint16(rows),
+	})
+	if err != nil {
+		return spawnResult{}, err
+	}
+
+	shellName := filepath.Base(m.shell)
+	s := newPTYSession(sid, dir, cmd, ptmx, shellName)
+
+	m.mu.Lock()
+	m.sessions[sid] = s
+	m.mu.Unlock()
+
+	go m.readLoop(s)
+
+	return spawnResult{
+		Sid:   sid,
+		PID:   s.pid,
+		Cwd:   dir,
+		Shell: shellName,
+	}, nil
+}
+
+func (m *ptyManager) getSocketPath() string {
+	if m.socketPath == nil {
+		return ""
+	}
+	return m.socketPath()
+}
+
+func (m *ptyManager) readLoop(s *ptySession) {
+	defer close(s.done)
+
+	var (
+		bufMu    sync.Mutex
+		outBuf   bytes.Buffer
+		flushTmr *time.Timer
+		utf8Tail []byte
+		rawBuf   = make([]byte, 16384)
+		osc      = newOSCScanner(func(n oscNotification) {
+			if m.onOSC != nil {
+				m.onOSC(s.sid, n)
+			}
+		})
+	)
+	osc.onTitle = s.SetTitle
+
+	flush := func() {
+		bufMu.Lock()
+		if flushTmr != nil {
+			flushTmr.Stop()
+			flushTmr = nil
+		}
+		if outBuf.Len() == 0 {
+			bufMu.Unlock()
+			return
+		}
+		chunk := outBuf.String()
+		outBuf.Reset()
+		bufMu.Unlock()
+
+		if m.onData != nil {
+			m.onData(s.sid, chunk)
+		}
+	}
+
+	push := func(data []byte) {
+		if len(data) == 0 {
+			return
+		}
+		bufMu.Lock()
+		outBuf.Write(data)
+		needImmediate := outBuf.Len() > ptyFlushMaxBytes
+		if needImmediate {
+			if flushTmr != nil {
+				flushTmr.Stop()
+				flushTmr = nil
+			}
+			chunk := outBuf.String()
+			outBuf.Reset()
+			bufMu.Unlock()
+			if m.onData != nil {
+				m.onData(s.sid, chunk)
+			}
+			return
+		}
+		if flushTmr == nil {
+			flushTmr = time.AfterFunc(ptyFlushInterval, flush)
+		}
+		bufMu.Unlock()
+	}
+
+	for {
+		n, err := s.ptmx.Read(rawBuf)
+		if n > 0 {
+			chunk := rawBuf[:n]
+			osc.Feed(chunk)
+
+			if len(utf8Tail) > 0 {
+				combined := make([]byte, len(utf8Tail)+len(chunk))
+				copy(combined, utf8Tail)
+				copy(combined[len(utf8Tail):], chunk)
+				chunk = combined
+			}
+			complete, rem := splitUTF8Complete(chunk)
+			if len(rem) > 0 {
+				utf8Tail = append(utf8Tail[:0], rem...)
+			} else {
+				utf8Tail = utf8Tail[:0]
+			}
+			push(complete)
+		}
+		if err != nil {
+			if len(utf8Tail) > 0 {
+				push(utf8Tail)
+				utf8Tail = nil
+			}
+			break
+		}
+	}
+
+	// Wait for child process exit status and flush buffered output before sending exit event.
+	waitErr := s.cmd.Wait()
+	s.closeWrites()
+	_ = s.ptmx.Close()
+	flush()
+
+	code, sig := extractExitStatus(s.cmd.ProcessState, waitErr)
+
+	m.mu.Lock()
+	delete(m.sessions, s.sid)
+	m.mu.Unlock()
+
+	if m.onExit != nil {
+		m.onExit(s.sid, code, sig)
+	}
+}
+
+func (m *ptyManager) Write(sid int, data string) bool {
+	m.mu.Lock()
+	s := m.sessions[sid]
+	m.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	return s.EnqueueWrite([]byte(data))
+}
+
+func (m *ptyManager) Resize(sid, cols, rows int) bool {
+	m.mu.Lock()
+	s := m.sessions[sid]
+	m.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	s.Resize(cols, rows)
+	return true
+}
+
+func (m *ptyManager) Kill(sid int) bool {
+	m.mu.Lock()
+	s := m.sessions[sid]
+	m.mu.Unlock()
+	if s == nil {
+		return false
+	}
+	s.Kill()
+	return true
+}
+
+func (m *ptyManager) Get(sid int) *ptySession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[sid]
+}
+
+func (m *ptyManager) Info(sids []int) []any {
+	res := make([]any, 0, len(sids))
+	for _, sid := range sids {
+		s := m.Get(sid)
+		if s == nil {
+			res = append(res, deadInfoItem{Sid: sid, Alive: false})
+			continue
+		}
+		res = append(res, inspectSessionProc(s))
+	}
+	return res
+}
+
+func (m *ptyManager) KillAllAndWait(timeout time.Duration) {
+	m.mu.Lock()
+	list := make([]*ptySession, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		list = append(list, s)
+	}
+	m.mu.Unlock()
+
+	for _, s := range list {
+		s.Kill()
+	}
+
+	if len(list) == 0 {
+		return
+	}
+	allDone := make(chan struct{})
+	go func() {
+		for _, s := range list {
+			<-s.done
+		}
+		close(allDone)
+	}()
+	select {
+	case <-allDone:
+	case <-time.After(timeout):
+	}
+}

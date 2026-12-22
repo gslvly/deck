@@ -1,0 +1,10 @@
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; }
+body { color: #ccc; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; user-select: none; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+[hidden] { display: none !important; }
+
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #555; }
+.dot.busy { background: #4a9eff; }
+.dot.approval { background: #f0a93b; }
+.dot.done { background: #3fb950; }

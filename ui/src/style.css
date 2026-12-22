@@ -1,0 +1,84 @@
+body { display: flex; flex-direction: column; background: #0c0c0c; }
+
+#body { display: flex; flex: 1; min-height: 0; }
+#body > section { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
+#sidebar { display: flex; flex-direction: column; flex: none; width: 250px; background: #161617; border-right: 1px solid #2a2a2b; }
+#trees, #agents { flex: 1; min-height: 0; padding: 6px 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
+.workspace + .workspace, .group + .group { margin-top: 4px; padding-top: 4px; border-top: 1px solid #262627; }
+.row { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 calc(6px + var(--depth) * 13px); color: #bbb; cursor: default; }
+.row:hover { background: #232324; }
+.row.target { background: #2d3a4d; color: #fff; }
+.row.dim { color: #7c7c7c; }
+.row .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .hint { flex: 0 1 auto; margin-right: auto; overflow: hidden; color: #777; font-size: 12px; white-space: nowrap; }
+.row .name + .act { margin-left: auto; }
+.workspace > .row { height: 28px; font-weight: 600; }
+.workspace > .row.current { background: #25303f; color: #fff; box-shadow: inset 2px 0 #4c8dff; }
+.arrow { flex: none; width: 14px; text-align: center; color: #888; }
+.arrow:not(.none)::before { content: '›'; display: inline-block; font-size: 15px; line-height: 1; }
+.row.open > .arrow::before { transform: rotate(90deg); }
+.act { display: none; flex: none; min-width: 22px; height: 20px; border-radius: 4px; color: #aaa; font: 12px Consolas, monospace; }
+.row:hover .act { display: block; }
+.act:hover { background: #3a3a3b; color: #fff; }
+.note { padding: 3px 8px 3px calc(24px + var(--depth) * 13px); color: #777; font-size: 12px; overflow-wrap: anywhere; }
+
+.naming input { flex: 1; min-width: 0; height: 20px; padding: 0 5px; border: 1px solid #4c8dff; border-radius: 3px; outline: none; background: #0c0c0c; color: #eee; font: inherit; }
+.naming .error { padding: 3px 8px 4px calc(24px + var(--depth) * 13px); color: #f0817a; font-size: 12px; overflow-wrap: anywhere; }
+.naming .error:empty { display: none; }
+
+.menu { position: fixed; z-index: 10; min-width: 150px; padding: 4px; border: 1px solid #3a3a3b; border-radius: 7px; background: #202021; box-shadow: 0 6px 20px #000a; }
+.menu button { display: block; width: 100%; padding: 6px 12px; border-radius: 4px; color: #ddd; text-align: left; }
+.menu button:hover { background: #2d3a4d; color: #fff; }
+
+.modes { display: flex; flex: none; gap: 2px; margin: 7px 8px 3px; padding: 2px; border: 1px solid #2a2a2b; border-radius: 6px; background: #0f0f10; }
+.modes button { flex: 1; height: 23px; border-radius: 4px; color: #999; }
+.modes button:hover { background: #232324; }
+.modes button.on { background: #2d3a4d; color: #fff; }
+.count { margin-left: 6px; color: #4a9eff; font-size: 12px; font-weight: 600; }
+.count:empty { display: none; }
+.count.approval, .state.approval { color: #f0a93b; }
+.count.done, .state.done { color: #3fb950; }
+
+.group-name { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; color: #999; font-weight: 600; cursor: default; }
+.group-name.current { color: #fff; }
+.group-name .hint { overflow: hidden; color: #777; font-size: 12px; white-space: nowrap; }
+.agent { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; column-gap: 9px; padding: 4px 10px 5px 14px; cursor: default; }
+.agent .where { grid-column: 2; color: #888; font-size: 12px; }
+.agent .state { font-size: 12px; }
+.agent .name { grid-column: 2 / 4; }
+.agent .name, .agent .where, .group-name .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent:hover, .group-name:hover { background: #232324; }
+.agent.current { background: #25303f; color: #fff; box-shadow: inset 2px 0 #4c8dff; }
+#agents p { padding: 12px 12px 0; color: #777; font-size: 12px; line-height: 1.6; }
+
+.add { flex: none; padding: 6px; border-top: 1px solid #2a2a2b; }
+.add .toggle { width: 100%; padding: 6px; border-radius: 5px; color: #aaa; text-align: left; }
+.add .toggle:hover { background: #262627; color: #fff; }
+.add input { width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid #3a3a3b; border-radius: 5px; outline: none; background: #0c0c0c; color: #eee; font: inherit; }
+.add input:focus { border-color: #4c8dff; }
+.add .error { margin: 5px 2px 0; color: #f0817a; overflow-wrap: anywhere; }
+.add .error:empty { display: none; }
+.matches { max-height: 240px; margin-top: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
+.matches button { display: block; width: 100%; padding: 4px 8px; border-radius: 4px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.matches button:hover, .matches .picked { background: #2d3a4d; }
+
+#empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: #888; }
+#empty button { padding: 7px 16px; border-radius: 6px; background: #2b2b2c; color: #ddd; }
+#empty button:hover { background: #3a3a3b; }
+
+#tabs { display: flex; gap: 2px; height: 38px; padding: 5px 8px 0; background: #1b1b1c; overflow-x: auto; scrollbar-width: none; }
+.tab { display: flex; align-items: center; gap: 8px; max-width: 260px; padding: 0 6px 0 12px; border-radius: 7px 7px 0 0; color: #9a9a9a; white-space: nowrap; }
+.tab:hover { background: #262627; }
+.tab.active { background: #0c0c0c; color: #eee; }
+.tab .name { overflow: hidden; text-overflow: ellipsis; }
+.tab .close, .new { flex: none; width: 24px; height: 24px; border-radius: 5px; color: #888; }
+.tab .close:hover, .new:hover { background: #3a3a3b; color: #fff; }
+.new { align-self: center; font-size: 17px; }
+
+#terms { position: relative; flex: 1; min-height: 0; }
+.term { position: absolute; inset: 6px 4px 4px 10px; visibility: hidden; }
+.term.active { visibility: visible; }
+
+#offline { padding: 9px 14px; background: #4a3410; color: #f3d9a8; }
+#offline button { margin-left: 10px; padding: 4px 12px; border-radius: 6px; background: #7a5618; color: #fff; }

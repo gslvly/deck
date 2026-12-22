@@ -1,0 +1,218 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"os/exec"
+	"strconv"
+	"sync"
+	"time"
+)
+
+const frameMark = 0x02
+
+var errBridgeDown = errors.New("WSL 连接已断开")
+
+// Bridge 是 WSL 里 `deck bridge` 的一头：起进程、按行收发，断了可以再起一次。
+type Bridge struct {
+	command func() *exec.Cmd
+	onLine  func([]byte) // 事件，以及页面自己发的请求的回应
+	onExit  func()
+
+	mu      sync.Mutex
+	run     *bridgeRun
+	ready   []byte // 这次运行的 ready 事件，页面后连上时补发
+	waiting map[string]func(json.RawMessage, error)
+	nextID  int
+}
+
+// bridgeRun 是一次运行，进程退出时 done 关闭。
+type bridgeRun struct {
+	input chan []byte
+	done  chan struct{}
+}
+
+func NewBridge(command func() *exec.Cmd, onLine func([]byte), onExit func()) *Bridge {
+	return &Bridge{command: command, onLine: onLine, onExit: onExit, waiting: map[string]func(json.RawMessage, error){}}
+}
+
+// Start 起进程；已经在运行时什么也不做。
+func (b *Bridge) Start() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.run != nil {
+		return nil
+	}
+	cmd := b.command()
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	run := &bridgeRun{input: make(chan []byte, 1024), done: make(chan struct{})}
+	b.run = run
+	go run.write(stdin)
+	go func() {
+		readFrames(stdout, b.handle)
+		_ = cmd.Wait()
+		b.ended(run)
+	}()
+	return nil
+}
+
+// Send 发一行 JSON；没连上时丢掉。
+func (b *Bridge) Send(line []byte) bool {
+	b.mu.Lock()
+	run := b.run
+	b.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	select {
+	case run.input <- line:
+		return true
+	case <-run.done:
+		return false
+	}
+}
+
+// Request 发请求。done 在读取协程里调用，所以和之后的事件保持先后，里面不能等别的回应。
+func (b *Bridge) Request(method string, args map[string]any, done func(json.RawMessage, error)) {
+	b.mu.Lock()
+	b.nextID++
+	id := "s" + strconv.Itoa(b.nextID) // 页面用数字 id，不会撞
+	b.waiting[id] = done
+	b.mu.Unlock()
+
+	req := map[string]any{"id": id, "m": method}
+	for k, v := range args {
+		req[k] = v
+	}
+	if !b.Send(mustJSON(req)) {
+		b.finish(id, nil, errBridgeDown)
+	}
+}
+
+// Call 发请求并等回应。
+func (b *Bridge) Call(method string, args map[string]any, out any) error {
+	type reply struct {
+		result json.RawMessage
+		err    error
+	}
+	got := make(chan reply, 1)
+	b.Request(method, args, func(r json.RawMessage, err error) { got <- reply{r, err} })
+	select {
+	case r := <-got:
+		if r.err != nil {
+			return r.err
+		}
+		return json.Unmarshal(r.result, out)
+	case <-time.After(10 * time.Second):
+		return errors.New(method + "：等不到回应")
+	}
+}
+
+func (b *Bridge) Ready() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ready
+}
+
+func (b *Bridge) handle(line []byte) {
+	if bytes.HasPrefix(line, []byte(`{"id":"s`)) {
+		var r struct {
+			ID     string          `json:"id"`
+			Result json.RawMessage `json:"r"`
+			Error  string          `json:"e"`
+		}
+		if err := json.Unmarshal(line, &r); err != nil {
+			log.Printf("bridge 回应解析失败：%v", err)
+			return
+		}
+		var err error
+		if r.Error != "" {
+			err = errors.New(r.Error)
+		}
+		b.finish(r.ID, r.Result, err)
+		return
+	}
+	if isEvent(line, "ready") {
+		b.mu.Lock()
+		b.ready = line
+		b.mu.Unlock()
+	}
+	b.onLine(line)
+}
+
+func (b *Bridge) finish(id string, result json.RawMessage, err error) {
+	b.mu.Lock()
+	done := b.waiting[id]
+	delete(b.waiting, id)
+	b.mu.Unlock()
+	if done != nil {
+		done(result, err)
+	}
+}
+
+func (b *Bridge) ended(run *bridgeRun) {
+	close(run.done)
+	b.mu.Lock()
+	waiting := b.waiting
+	b.waiting = map[string]func(json.RawMessage, error){}
+	b.run, b.ready = nil, nil
+	b.mu.Unlock()
+	for _, done := range waiting {
+		done(nil, errBridgeDown)
+	}
+	b.onExit()
+}
+
+func (r *bridgeRun) write(w io.Writer) {
+	for {
+		select {
+		case line := <-r.input:
+			if _, err := w.Write(append(line, '\n')); err != nil {
+				log.Printf("写 bridge 失败：%v", err)
+				return // 进程正在退出，done 随后关闭
+			}
+		case <-r.done:
+			return
+		}
+	}
+}
+
+func isEvent(line []byte, name string) bool {
+	return bytes.HasPrefix(line, []byte(`{"t":"`+name+`"`))
+}
+
+// readFrames 逐行读，只交出带帧标记的 JSON；登录脚本之类打印的杂音丢掉。
+func readFrames(r io.Reader, fn func([]byte)) {
+	br := bufio.NewReaderSize(r, 256<<10)
+	for {
+		line, err := br.ReadBytes('\n')
+		if i := bytes.LastIndexByte(line, frameMark); i >= 0 {
+			fn(bytes.TrimSpace(line[i+1:]))
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

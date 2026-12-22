@@ -1,0 +1,148 @@
+package main
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+//go:embed all:ui/dist
+var dist embed.FS
+
+func main() {
+	started := time.Now()
+	o, err := parseOptions(os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	// 从右键启动时当前目录就是那个文件夹，不离开的话它会一直删不掉、改不了名
+	if err := os.Chdir(filepath.Dir(exe)); err != nil {
+		log.Print(err)
+	}
+
+	given := o // 写进注册表的命令只带命令行给过的，其余的以后仍从 config.json 读
+	if o, err = o.withConfig(filepath.Join(filepath.Dir(exe), "config.json")); err != nil {
+		errorBox("Deck", err.Error())
+		os.Exit(1)
+	}
+
+	assets, err := fs.Sub(dist, "ui/dist")
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts := application.Options{
+		Name:   "Deck",
+		Icon:   iconPNG,
+		Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+	}
+	// 主窗口藏起来后终端还要照常处理输出，不能让浏览器内核降速
+	opts.Windows.AdditionalBrowserArgs = []string{"--disable-background-timer-throttling", "--disable-renderer-backgrounding"}
+	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", "settings.json")
+
+	var hub *Hub
+	var windows *Windows
+	opts.SingleInstance = &application.SingleInstanceOptions{
+		UniqueID: "deck",
+		OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
+			if len(d.Args) > 1 {
+				if again, err := parseOptions(d.Args[1:]); err == nil {
+					if again.Hidden {
+						return // 自启碰上已经开着的，不用弹窗口
+					}
+					hub.Open(folderToOpen(again.Folder, o.Distro))
+				}
+			}
+			windows.ShowMain()
+		},
+	}
+	menuRoot, startRoot := explorerRoot, autoStartRoot
+	if o.Selftest == "" {
+		letFirstFocus()
+		setAppID("Deck.Desktop") // 任务栏上固定的图标也是这个，不然会多出一个按钮
+	} else {
+		opts.SingleInstance.UniqueID = "deck-web-selftest-" + o.Part // 不能转给用户正在用的
+		menuRoot, startRoot = explorerTestRoot, autoStartTestRoot
+		o.Background = true
+		time.AfterFunc(80*time.Second, func() { os.Exit(3) }) // 脚本没来得及收尾时自己退出
+		// 窗口被盖住也照常渲染，否则测不准
+		opts.Windows.DisabledFeatures = []string{"CalculateNativeWinOcclusion"}
+		opts.Windows.WebviewUserDataPath = os.TempDir() + `\deck-web-selftest-` + o.Part
+		settingsPath = o.Selftest + ".settings"
+	}
+
+	settings := LoadSettings(settingsPath)
+	keepFocus()
+	app := application.New(opts)
+	windows = NewWindows(app, settings, o.Background, o.Hidden)
+	hub = NewHub(func() *exec.Cmd {
+		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
+		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
+			args = append(args, "--socket", fmt.Sprintf("/tmp/deck-web-%d.sock", os.Getpid()), "--trash=/tmp/deck-web-trash")
+		}
+		cmd := exec.Command("wsl.exe", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+		return cmd
+	}, windows, settings)
+	hub.files.distro, hub.files.clip = o.Distro, winClipboard{}
+	if o.Selftest != "" {
+		hub.files.clip = &memClipboard{}
+	}
+	explorer := &ExplorerMenu{root: menuRoot, command: given.openCommand(exe), icon: exe}
+	auto := &AutoStart{root: startRoot, command: given.startCommand(exe)}
+	if err := explorer.Refresh(); err != nil {
+		log.Printf("更新右键菜单失败：%v", err)
+	}
+	if err := auto.Refresh(); err != nil {
+		log.Printf("更新开机自启失败：%v", err)
+	}
+	windows.Connect(hub, explorer, auto)
+
+	fromMain := hub.FromMain
+	if o.Selftest != "" {
+		fromMain = (&SelfTest{path: o.Selftest, windows: windows, hub: hub, explorer: explorerTest{explorer, filepath.Dir(settingsPath)}, auto: autoStartTest{auto}, next: hub.FromMain}).FromMain
+	}
+	app.HandleStream("main", func(c *application.StreamConn) {
+		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": o.Part, "started": started.UnixMilli()})
+		defer hub.main.Detach(c)
+		receive(c, fromMain)
+	})
+	app.HandleStream("dock", func(c *application.StreamConn) {
+		hub.AttachDock(c)
+		defer hub.dock.Detach(c)
+		receive(c, hub.FromDock)
+	})
+
+	hub.Open(folderToOpen(o.Folder, o.Distro))
+	if err := hub.bridge.Start(); err != nil {
+		log.Fatal(err)
+	}
+	go hub.Run()
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// receive 逐条交出页面发来的消息，页面刷新或窗口关闭时返回。
+func receive(c *application.StreamConn, fn func([]byte)) {
+	defer c.Close()
+	for {
+		msg, err := c.Receive()
+		if err != nil {
+			return
+		}
+		fn(msg)
+	}
+}

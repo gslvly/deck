@@ -1,0 +1,28 @@
+/* 内容贴着窗口右下角；窗口跟着内容改大小 */
+body { background: #202022; }
+#dock { position: fixed; right: 0; bottom: 0; width: max-content; }
+#dock.wide { width: 360px; }
+
+#bar { display: flex; align-items: center; gap: 9px; width: 100%; height: 40px; padding: 0 16px; color: #ddd; white-space: nowrap; }
+#bar:hover, .item:hover { background: #2e2e31; }
+
+#list { max-height: var(--max); padding: 6px; border-bottom: 1px solid #333336; overflow-y: auto; }
+.item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border-radius: 6px; text-align: left; }
+.item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #eee; }
+.item .dir { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #888; font-size: 12px; }
+.item.action { color: #9a9a9a; }
+
+#cards { max-height: var(--max); overflow-y: auto; }
+.card { position: relative; padding: 14px 14px 14px 17px; border-bottom: 1px solid #333336; box-shadow: inset 3px 0 #3fb950; animation: in .16s ease-out; }
+.card.approval { box-shadow: inset 3px 0 #f0a93b; }
+.card h3 { padding-right: 24px; font-size: 13px; color: #eee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card p { margin-top: 6px; max-height: 90px; overflow: auto; font: 12px Consolas, "Microsoft YaHei UI", monospace; color: #b5b5b5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .close { position: absolute; top: 9px; right: 9px; width: 24px; height: 24px; border-radius: 5px; color: #888; }
+.card .close:hover { background: #3a3a3b; color: #fff; }
+.card .row { display: flex; gap: 8px; margin-top: 12px; }
+.card .row button { padding: 5px 14px; border-radius: 6px; background: #363638; }
+.card .row button:hover { background: #454547; }
+.card .row .ok { background: #2f6fd6; color: #fff; }
+.card input { width: 100%; margin-top: 10px; padding: 7px 9px; border: 1px solid #444; border-radius: 6px; outline: 0; background: #161617; color: #eee; font: inherit; }
+.card input:focus { border-color: #4a9eff; }
+@keyframes in { from { opacity: 0; } }

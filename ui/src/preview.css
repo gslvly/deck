@@ -1,0 +1,49 @@
+.preview { position: relative; display: flex; flex-direction: column; flex: none; width: clamp(300px, var(--width, 520px), 100% - 250px - 280px); border-left: 1px solid #2a2a2b; background: #121213; }
+.preview .handle { position: absolute; z-index: 1; inset: 0 auto 0 -3px; width: 6px; cursor: ew-resize; }
+.preview .handle:hover, .preview .handle:active { background: #4c8dff80; }
+.preview header { display: flex; flex: none; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; background: #1b1b1c; white-space: nowrap; }
+.preview header .name { flex: 0 1 auto; overflow: hidden; color: #eee; font-weight: 600; text-overflow: ellipsis; }
+.preview header .hint { flex: 0 100 auto; min-width: 0; margin-right: auto; overflow: hidden; color: #777; font-size: 12px; text-overflow: ellipsis; }
+.preview header .unsaved { flex: none; color: #f0a93b; font-size: 12px; }
+.preview header button { flex: none; height: 24px; padding: 0 9px; border-radius: 5px; color: #bbb; }
+.preview header button:hover:not(:disabled) { background: #3a3a3b; color: #fff; }
+.preview header button:disabled { color: #666; cursor: default; }
+.preview header .close { width: 24px; padding: 0; }
+.notice { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; background: #3a2d12; color: #f3d9a8; }
+.notice span { flex: 1 1 auto; margin-right: 6px; overflow-wrap: anywhere; }
+.notice button { padding: 3px 10px; border-radius: 5px; background: #6b4d18; color: #fff; }
+.notice button:hover { background: #856020; }
+
+.content { flex: 1; min-height: 0; }
+.content .message { padding: 40px 20px; color: #888; text-align: center; overflow-wrap: anywhere; user-select: text; }
+.content .image { display: grid; height: 100%; padding: 16px; place-items: center; }
+.content .image img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+
+.editor { display: flex; height: 100%; overflow: hidden; font: 13px/20px "MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace; }
+.gutter { flex: none; padding: 8px 1ch 0 0; color: #5c5c5e; font: inherit; text-align: right; }
+.editor textarea { flex: 1; min-width: 0; padding: 8px 12px 8px 4px; border: 0; outline: none; resize: none; background: none; color: #d4d4d4; font: inherit; tab-size: 4; white-space: pre; }
+.editor textarea, .markdown { scrollbar-width: thin; scrollbar-color: #444 transparent; }
+
+.markdown { height: 100%; padding: 14px 22px 30px; overflow-y: auto; outline: none; color: #d0d0d0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; user-select: text; }
+.markdown > :first-child { margin-top: 0; }
+.markdown :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 12px; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 22px 0 10px; color: #f0f0f0; font-size: 14px; line-height: 1.35; }
+.markdown h1 { padding-bottom: 7px; border-bottom: 1px solid #2f2f30; font-size: 22px; }
+.markdown h2 { padding-bottom: 5px; border-bottom: 1px solid #2f2f30; font-size: 18px; }
+.markdown h3 { font-size: 16px; }
+.markdown :is(ul, ol) { padding-left: 24px; }
+.markdown li > :is(ul, ol, p) { margin-bottom: 4px; }
+.markdown .task { list-style: none; }
+.markdown .task input { margin: 0 7px 0 -20px; vertical-align: -1px; }
+.markdown a { color: #6aa5ff; text-decoration: none; }
+.markdown a:hover { text-decoration: underline; }
+.markdown :is(code, pre) { border-radius: 5px; background: #1e1e20; font: 12.5px/1.55 "MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace; }
+.markdown code { padding: 2px 5px; }
+.markdown pre { padding: 10px 12px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
+.markdown pre code { padding: 0; background: none; }
+.markdown blockquote { padding-left: 12px; border-left: 3px solid #3a3a3c; color: #a0a0a0; }
+.markdown table { display: block; border-collapse: collapse; overflow-x: auto; }
+.markdown :is(th, td) { padding: 5px 11px; border: 1px solid #333335; }
+.markdown th { background: #1b1b1c; }
+.markdown img { max-width: 100%; }
+.markdown hr { margin: 18px 0; border: 0; border-top: 1px solid #2f2f30; }
