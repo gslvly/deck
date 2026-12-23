@@ -1,0 +1,117 @@
+# Deck
+
+在 WSL 里跑 AI 编程智能体用的 Windows 工作台：几个项目同时开着，谁在忙、谁在等你、谁做完了，一眼看得到；要审批时，在屏幕右下角就能处理。
+
+![智能体列表：一个待审批，一个已完成](docs/images/agents.png)
+
+## 能做什么
+
+**同时管几个项目**
+
+- 每个项目文件夹是一个工作台，有自己的目录树和终端标签，下次打开还在。
+- 侧栏可以切到「智能体」，按工作台列出正在开着的智能体和它们的状态。
+- 认得 Claude Code、Codex、Aider、Goose、OpenCode、Gemini、Amp、Copilot 和 Cursor Agent。
+
+**不用守着终端等**
+
+<img src="docs/images/dock.png" alt="右下角的审批卡片" width="360" align="right">
+
+- 主窗口关掉只是收起，终端照常跑，右下角留一个小入口。
+- 智能体要审批时弹出卡片，写清楚要执行什么，可以直接允许、拒绝或回复。
+- 看不清在批什么的，比如提问和计划，卡片上只给「查看」，不给「允许」。
+- 做完了也会提醒，可以接着回复下一句。
+
+<br clear="right">
+
+**顺手看文件、改文件**
+
+![文件在别处被改过时的提示](docs/images/preview.png)
+
+- 点文件在右侧打开，最大 10 MB；常见语言有语法高亮，Markdown 可以渲染，图片直接显示。
+- 智能体同时改了这个文件会提示冲突，由你选用哪一份。
+- 格式化优先用项目自己的 Prettier 或 gofmt。
+- 目录树里可以新建、复制、粘贴、删除，能撤销。文件可以和资源管理器互相复制，也可以从资源管理器拖进来。
+- 把目录树里的文件拖进终端，会填上它的路径。
+
+## 安装
+
+需要 64 位 Windows、WebView2，以及 x86-64 的 WSL。
+
+### 下载安装
+
+从 [Releases](https://github.com/gslvly/deck/releases/latest) 下载 `Deck.exe` 和 `deck`。
+
+1. 把 `deck` 放到 WSL 的 `~/.local/bin/deck`，加上执行权限：
+
+   ```sh
+   chmod +x ~/.local/bin/deck
+   ```
+
+2. 把 `Deck.exe` 放到 `%LOCALAPPDATA%\Programs\Deck\`，旁边新建 `config.json`，换成你的发行版名和用户名：
+
+   ```json
+   { "distro": "Ubuntu", "bridge": "/home/你的用户名/.local/bin/deck" }
+   ```
+
+3. 双击 `Deck.exe`。它没有代码签名，第一次打开时 Windows 可能会拦一下。
+
+### 从源码安装
+
+在 WSL 里运行，需要 Go 1.27.1 和 Node.js（开发时用的是 26）：
+
+```sh
+git clone https://github.com/gslvly/deck.git
+cd deck
+(cd ui && npm ci)
+scripts/install.sh --check   # 只看会做什么，不动任何东西
+scripts/install.sh
+```
+
+装好后打开 `%LOCALAPPDATA%\Programs\Deck\Deck.exe`。更新时拉取代码再运行一次，正在用的 Deck 不会被关掉，从托盘退出再打开就是新版。
+
+### 接上 Claude Code 的提醒
+
+```sh
+~/.local/bin/deck setup              # 把 hooks 合并进 ~/.claude/settings.json
+~/.local/bin/deck setup --uninstall  # 去掉这些 hooks
+```
+
+不运行也能用，只是审批卡片上没有具体内容，提醒也可能不全。别的智能体不用设置，状态准不准看它自己报不报。
+
+## 用法
+
+点侧栏的 `+` 添加工作台，输入路径时按 Tab 补全。在 WSL 里也可以运行 `deck open [目录]`。
+
+右键托盘图标，可以打开「资源管理器右键菜单」和「开机自启」，默认都关着。
+
+| 按键 | 作用 |
+| --- | --- |
+| Ctrl+Shift+T / Ctrl+Shift+W | 新开 / 关闭终端 |
+| Ctrl+Tab / Ctrl+Shift+Tab | 切换终端 |
+| Ctrl+C / Ctrl+V | 终端里有选中时复制，没有就中断 / 粘贴 |
+| Shift+Enter | 在智能体的输入框里换行 |
+| Ctrl+S | 保存文件 |
+| Shift+Alt+F | 格式化 |
+| Esc | 关闭文件 |
+| Ctrl+C / Ctrl+V / Ctrl+Z | 刚点过目录树时：复制、粘贴文件，撤销上一次操作 |
+
+编辑器里的其他按键和 VS Code 基本一样。
+
+删除的文件会移到 WSL 的 `~/.cache/deck/trash`，保留 30 天。
+
+## 开发
+
+Windows 外壳用 Go 和 [Wails v3](https://v3.wails.io/)，界面用 TypeScript 和 [xterm.js](https://xtermjs.org/)、[CodeMirror](https://codemirror.net/)，WSL 端是 `wsl/` 里单独的 Go 程序。结构和规范见 [AGENTS.md](AGENTS.md)。
+
+```sh
+go vet ./... && go test -race ./...
+(cd wsl && go vet ./... && go test -race ./...)
+(cd ui && npx tsc --noEmit && npm test)
+scripts/build.sh && scripts/verify.sh   # 开真窗口自测，带截图
+```
+
+旧的 WPF 版在 [`master` 分支](https://github.com/gslvly/deck/tree/master)。
+
+## 许可证
+
+[MIT](LICENSE)。语法高亮用到的第三方语言包，来源和许可证见 [ui/src/highlight/packs](ui/src/highlight/packs/README.md)。
