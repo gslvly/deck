@@ -31,7 +31,7 @@ done`
 	log := filepath.Join(t.TempDir(), "log")
 	main, clip := &fakeConn{}, &memClipboard{}
 	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", log) }, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
-	h.files.clip, h.files.distro = clip, "Ubuntu"
+	h.files.clip, h.files.site = clip, wslSite{"Ubuntu"}
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	if err := h.bridge.Start(); err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ done`
 	// WSL 断开时撤不了，但不能丢
 	h.FromMain([]byte(`{"m":"x"}`))
 	eventually(t, "断开", func() bool { return main.has("bridge-exit") })
-	reply(`{"id":7,"m":"shell:undo"}`, `{"e":"WSL 连接已断开","id":7}`)
+	reply(`{"id":7,"m":"shell:undo"}`, `{"e":"连接已断开","id":7}`)
 	if err := h.bridge.Start(); err != nil {
 		t.Fatal(err)
 	}

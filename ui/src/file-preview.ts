@@ -11,6 +11,7 @@ import { editable, TextDoc, toEditor, type FileRead, type Stamp } from './text-d
 import { TextEditor } from './text-editor'
 import type { DirWatch } from './watch'
 import { WidthHandle } from './width-handle'
+import { command, keyName } from './platform'
 
 const IMAGES: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
@@ -33,7 +34,7 @@ export class FilePreview {
   private toggle = iconButton('edit', '编辑', { say: true })
   private formatButton = iconButton('format', '格式化', { say: true, keys: 'Shift+Alt+F' })
   /** 有没保存的修改时才出来：平时是一颗暖色的点，鼠标放上去变成对勾 */
-  private saveButton = iconButton('check', '保存', { say: true, keys: 'Ctrl+S', className: 'save' })
+  private saveButton = iconButton('check', '保存', { say: true, keys: keyName('S'), className: 'save' })
   private notice = new Notice()
   private body = el('div', 'content')
   private handle: WidthHandle
@@ -289,7 +290,7 @@ export class FilePreview {
 
   private key(e: KeyboardEvent) {
     if (e.isComposing || e.defaultPrevented) return // 编辑框用掉的键，比如 Esc 关查找
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyS') void this.save()
+    if (command(e) && e.code === 'KeyS') void this.save()
     else if (e.shiftKey && e.altKey && !e.ctrlKey && e.code === 'KeyF') void this.format()
     else if (e.key === 'Escape') { if (this.leaving) this.stay(); else void this.close() }
     else return

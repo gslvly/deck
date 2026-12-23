@@ -296,7 +296,7 @@ export async function previewTest(bridge: Bridge, sessions: Sessions, out: Recor
   sessions.active!.view.term.input(` kill -9 ${pid}\r`)
   await until('断开', () => !offline.hidden)
   pane.save()
-  await until('没存上的提示', () => /没有保存：WSL 连接已断开/.test(pane.notice))
+  await until('没存上的提示', () => /没有保存：连接已断开/.test(pane.notice))
   check('断线后修改没了', pane.dirty)
   offline.querySelector('button')!.click()
   await until('重新连上', () => offline.hidden && !!sessions.active)

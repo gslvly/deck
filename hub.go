@@ -30,7 +30,7 @@ type Hub struct {
 	settings   *Settings
 	desktop    Desktop
 	files      *Transfer
-	reveal     func(path string, folder bool) error // 在资源管理器中打开，路径是 Windows 的
+	reveal     func(path string, folder bool) error // 在文件管理器中打开，路径是这台电脑上的
 	main, dock Page
 	changed    chan struct{}
 	stale      chan struct{} // 程序报的状态变了，该马上问一次
@@ -270,7 +270,13 @@ func (h *Hub) FromMain(line []byte) {
 	case "shell:delete":
 		go func() { h.reply(r.ID, nil, h.files.Delete(r.Path)) }()
 	case "shell:reveal": // 第一次访问 \\wsl.localhost 可能要等一会儿
-		go func() { h.reply(r.ID, nil, h.reveal(toWindowsPath(r.Path, h.files.distro), r.Folder)) }()
+		go func() {
+			path, err := h.files.site.ToDesktop(r.Path)
+			if err == nil {
+				err = h.reveal(path, r.Folder)
+			}
+			h.reply(r.ID, nil, err)
+		}()
 	case "shell:undo":
 		go func() { h.reply(r.ID, nil, h.files.Undo()) }()
 	case "shell:view":

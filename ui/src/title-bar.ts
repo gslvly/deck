@@ -7,6 +7,7 @@ import { ease, Spring } from './light/spring'
 import { Stage } from './light/stage'
 import { type Thread, threadsOf, tints, Weave } from './light/weave'
 import { turn } from './lamp'
+import { MAC } from './platform'
 import { Sign } from './sign'
 import type { Summary } from './summary'
 import type { TabInfo, TabStrip } from './tab-strip'
@@ -14,8 +15,8 @@ import { WindowButtons } from './window-buttons'
 
 /** 光比标题栏多出来一截，盖住下面那块屏的上沿 */
 const SPILL = 20
-/** 圈的位置和大小 */
-const MARK = { x: 26, r: 11.5 }
+/** 圈的位置和大小。Mac 上左边让给系统的三个按钮，和 top.css 里的 .mac 对着 */
+const MARK = { x: MAC ? 104 : 26, r: 11.5 }
 /** 一笔画过去每秒多少像素 */
 const PACE = 1500
 /** 只是慢慢流着，或者没在用这个窗口时，一秒三十帧就够顺了；有东西在滑、正拨着它，才跟满屏幕 */

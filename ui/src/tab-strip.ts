@@ -6,6 +6,7 @@ import { lamp, light } from './lamp'
 import { scatter } from './light/dust'
 import type { Box } from './light/picture'
 import { Spring } from './light/spring'
+import { keyName } from './platform'
 
 export type TabInfo = Pick<SessionState, 'sid' | 'cwd' | 'fg' | 'title' | 'run' | 'quiet' | 'alert'>
 interface Item { el: HTMLElement; x: number; w: number; slide: Spring; moved?: boolean }
@@ -20,7 +21,7 @@ export class TabStrip {
   /** 位置变了，要重画 */
   onChange = () => {}
   private strip = el('div', 'strip')
-  private add: Item = { el: iconButton('add', '新终端', { keys: 'Ctrl+Shift+T', className: 'new' }), x: 0, w: 0, slide: new Spring(0, 26) }
+  private add: Item = { el: iconButton('add', '新终端', { keys: keyName('T', true), className: 'new' }), x: 0, w: 0, slide: new Spring(0, 26) }
   private tabs: Tab[] = []
   private active?: Tab
   /** 透镜的左右两边各追各的，朝着走的那边快一点，所以会拉长 */
@@ -90,7 +91,7 @@ export class TabStrip {
   }
 
   private create(s: TabInfo): Tab {
-    const tab = el('div', 'tab'), dot = lamp(s), name = el('span', 'name'), x = iconButton('close', '关闭', { keys: 'Ctrl+Shift+W', className: 'close' })
+    const tab = el('div', 'tab'), dot = lamp(s), name = el('span', 'name'), x = iconButton('close', '关闭', { keys: keyName('W', true), className: 'close' })
     x.onclick = (e) => { e.stopPropagation(); this.onClose(s.sid) }
     tab.onmousedown = (e) => {
       if (e.button || (e.target as Element).closest('button')) return

@@ -52,7 +52,7 @@ func TestHubWorkspaces(t *testing.T) {
 	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", fakeBridge) }, &fakeDesktop{}, settings)
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	h.FromMain([]byte(`{"id":1,"m":"list","path":"/x"}`))
-	if !main.has(`{"e":"WSL 连接已断开","id":1}`) {
+	if !main.has(`{"e":"连接已断开","id":1}`) {
 		t.Fatal("没连上时请求应该马上报错，不能一直等")
 	}
 	if err := h.bridge.Start(); err != nil {

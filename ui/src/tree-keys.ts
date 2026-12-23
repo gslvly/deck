@@ -1,5 +1,6 @@
 // 目录树里的 Ctrl+C / Ctrl+V / Ctrl+Z。键盘焦点一直在终端，所以按最后点的是哪里来分：
 // 点中的那行亮着，这几个键就归它；点了别处或按了别的键就不亮了，按键还给终端、编辑框
+import { command } from './platform.ts'
 import type { TreeNode } from './tree'
 
 const MODIFIERS = ['Control', 'Shift', 'Alt', 'Meta']
@@ -54,7 +55,7 @@ export class TreeKeys {
     const typing = e.target instanceof HTMLInputElement
     // 目录树里正在填名字：按键归输入框，但不算点了别处
     if (typing && this.trees.contains(e.target as Node)) return this.arm()
-    const code = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey ? e.code : ''
+    const code = command(e) ? e.code : ''
     const node = this.node?.row.isConnected ? this.node : undefined // 可能已经删了
     const run = (fn: () => void) => {
       e.preventDefault()

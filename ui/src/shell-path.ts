@@ -9,12 +9,15 @@ export function relative(cwd: string, path: string): string {
   return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/') || '.'
 }
 
+/** 按 UTF-8 的字节写。不用 \\u：macOS 自带的 bash 3.2 不认 */
+const escapeBytes = (c: string) => [...new TextEncoder().encode(c)].map((b) => `\\x${b.toString(16).padStart(2, '0')}`).join('')
+
 export function quote(path: string): string {
   const p = path.startsWith('-') ? `./${path}` : path // 不然会被当成选项
   if (/^[\p{L}\p{N}_@+:,./-]+$/u.test(p)) return p
   // 文件名里的换行、ESC 不能原样进终端，会被当成按键
   if (/[\x00-\x1f\x7f-\x9f]/.test(p)) {
-    return `$'${p.replace(/['\\]/g, '\\$&').replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}'`
+    return `$'${p.replace(/['\\]/g, '\\$&').replace(/[\x00-\x1f\x7f-\x9f]/g, escapeBytes)}'`
   }
   return `'${p.replaceAll("'", `'\\''`)}'`
 }

@@ -11,7 +11,7 @@ import (
 	"syscall"
 )
 
-// runOpen implements `deck open [dir]`: resolves the target directory and launches Deck.exe
+// runOpen implements `deck open [dir]`: resolves the target directory and launches Deck
 // with `--open=<percent-encoded-path>`, detached in a new session.
 func runOpen(args []string, getenv func(string) string) error {
 	if getenv == nil {
@@ -43,7 +43,7 @@ func runOpen(args []string, getenv func(string) string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动 Deck.exe 失败: %w", err)
+		return fmt.Errorf("启动 Deck 失败: %w", err)
 	}
 	_ = cmd.Process.Release()
 	return nil
@@ -82,6 +82,11 @@ func findDeckExe(getenv func(string) string) (string, error) {
 		return override, nil
 	}
 
+	return installedDeck()
+}
+
+// installedWindowsDeck 是装在 Windows 里的 Deck.exe。
+func installedWindowsDeck() (string, error) {
 	localAppDataWin, err := queryWindowsLocalAppData()
 	if err != nil {
 		return "", err

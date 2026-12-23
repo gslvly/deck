@@ -18,6 +18,7 @@ import { NameInput } from './name-input'
 import { ModeSwitch } from './mode-switch'
 import { runSelfTest } from './selftest'
 import { FilePreview } from './file-preview'
+import { FILE_MANAGER, keyName, MAC, tabCommand } from './platform'
 import { PathDrag } from './path-drag'
 import { Sessions } from './sessions'
 import { quote, relative } from './shell-path'
@@ -32,6 +33,7 @@ import { TreeLight } from './tree-light'
 import { DirWatch } from './watch'
 
 const $ = (id: string) => document.getElementById(id)!
+document.documentElement.classList.toggle('mac', MAC)
 const bridge = new Bridge('main')
 const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, $('terms'))
 const sessions = new Sessions(bridge, tabs, $('terms'))
@@ -166,7 +168,7 @@ function create(dir: TreeNode, folder: boolean) {
   naming.focus()
 }
 async function remove({ path, dir }: TreeNode) {
-  const detail = '会先移到临时目录放 30 天，在左侧按 Ctrl+Z 可以恢复。'
+  const detail = '会先移到临时目录放 30 天，在左侧按 ' + keyName('Z') + ' 可以恢复。'
   if (!await ask({ title: `要删除「${base(path)}」${dir ? '和里面的所有内容' : ''}吗？`, detail, yes: '删除', danger: true })) return
   await bridge.call('shell:delete', { path })
   treeKeys.arm()
@@ -178,7 +180,7 @@ sidebar.onMenu = (node, root, e) => {
     [['copy', '复制', () => attempt(copy(path))], ['path', '复制路径', () => attempt(Clipboard.SetText(path))], ...(dir ? [['paste', '粘贴', () => attempt(paste(node))] as MenuItem] : [])],
     [
       ...(dir && !root ? [['workspace', '新开为工作台', () => attempt(addWorkspace(path))] as MenuItem] : []),
-      ['reveal', '在资源管理器中打开', () => attempt(bridge.call('shell:reveal', { path, folder: dir }))],
+      ['reveal', `在${FILE_MANAGER}中打开`, () => attempt(bridge.call('shell:reveal', { path, folder: dir }))],
     ],
     root ? [] : [['trash', '删除', () => attempt(remove(node)), true]],
   ], e, node.row)
@@ -200,11 +202,10 @@ addEventListener('blur', view)
 sessions.onInput = (s, d) => { if (s.alert && !/^\x1b[[\]P]/.test(d)) { s.alert = undefined; bridge.send('shell:seen', { sid: s.sid }) } }
 
 addEventListener('keydown', (e) => {
-  if (!e.ctrlKey) return
   const run = (fn: () => void) => { e.preventDefault(); fn() }
-  if (e.key === 'Tab') run(() => sessions.cycle(e.shiftKey ? -1 : 1))
-  else if (e.shiftKey && e.code === 'KeyT') run(newTerminal)
-  else if (e.shiftKey && e.code === 'KeyW') run(() => sessions.active && void sessions.close(sessions.active))
+  if (e.ctrlKey && e.key === 'Tab') run(() => sessions.cycle(e.shiftKey ? -1 : 1))
+  else if (tabCommand(e) && e.code === 'KeyT') run(newTerminal)
+  else if (tabCommand(e) && e.code === 'KeyW') run(() => sessions.active && void sessions.close(sessions.active))
 })
 
 let shell = { selftest: '', started: 0, workspace: '', agents: false, previewWidth: 0, open: undefined as string[] | null | undefined }

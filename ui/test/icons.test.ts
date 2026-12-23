@@ -1,7 +1,8 @@
 // 文件用什么图标；图标的路径写得对不对
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { lookOf } from '../src/file-icons.ts'
+import { FOLDER, lookOf } from '../src/file-icons.ts'
 import { ICONS } from '../src/icons.ts'
 
 test('先看整个名字，再看后缀，都不认识的是一张纸', () => {
@@ -28,4 +29,9 @@ test('图标都是 16×16 里的线条', () => {
     const start = /^M([\d.]+)[ ,]([\d.]+)/.exec(d)!
     assert.ok([start[1], start[2]].every((v) => Number(v) >= 0 && Number(v) <= 16), name)
   }
+})
+
+test('文件夹的两种样子，Windows 用的 CSS 和 macOS 用的属性一样', () => {
+  const css = readFileSync(new URL('../src/sidebar.css', import.meta.url), 'utf8')
+  assert.deepEqual([...css.matchAll(/\.front \{ d: path\("([^"]+)"\)/g)].map((m) => m[1]), [FOLDER.shut, FOLDER.open])
 })

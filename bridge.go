@@ -15,9 +15,9 @@ import (
 
 const frameMark = 0x02
 
-var errBridgeDown = errors.New("WSL 连接已断开")
+var errBridgeDown = errors.New("连接已断开")
 
-// Bridge 是 WSL 里 `deck bridge` 的一头：起进程、按行收发，断了可以再起一次。
+// Bridge 是 `deck bridge` 的这一头。那头在哪都行（WSL、本机），只要能用 stdin/stdout 说话：起进程、按行收发，断了可以再起一次。
 type Bridge struct {
 	command func() *exec.Cmd
 	onLine  func([]byte) // 事件，以及页面自己发的请求的回应

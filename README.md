@@ -69,6 +69,18 @@ scripts/install.sh
 
 装好后打开 `%LOCALAPPDATA%\Programs\Deck\Deck.exe`。更新时拉取代码再运行一次，正在用的 Deck 不会被关掉，从托盘退出再打开就是新版。
 
+### macOS
+
+终端直接跑在本机，不需要 WSL。要 macOS 27 以上、Go 1.27.1、Node.js 和 Xcode 命令行工具：
+
+```sh
+(cd ui && npm ci)
+scripts/build-mac.sh             # 只构建 bin/Deck.app
+scripts/build-mac.sh --install   # 再装到 ~/Applications，deck 命令放到 ~/.local/bin
+```
+
+快捷键里的 Ctrl 换成 ⌘，管终端标签的不用按 Shift：⌘T、⌘W。切换终端仍是 Ctrl+Tab，Ctrl 的其他组合都归终端。没有「资源管理器右键菜单」，用 `deck open`。
+
 ### 接上 Claude Code 的提醒
 
 ```sh

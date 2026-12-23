@@ -8,7 +8,10 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - `bridge.go` 连 WSL 端；WSL 端是 `wsl/`，单独的 Go 模块，请求和事件的定义在里面的 `bridge.go`、`protocol.go`。
 - `hub.go` 是中枢：会话、提醒、两个页面（主窗口 `ui/index.html`、右下角入口 `ui/dock.html`）都归它管。
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
-- 只能在 Windows 上跑的代码放 `*_windows.go`，其余的要能在 Linux 上单测。
+- 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
+- bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL 和本机两种。别处不要假设 bridge 和窗口在同一台机器上：以后要经 SSH 连远程 WSL，那时 `ToDesktop` 会报够不着。
+- 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
+- macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。
 - 设置存在 `%APPDATA%\DeckWeb\settings.json`（`settings.go`）。
@@ -21,7 +24,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 审批卡片上的话由 `wsl/ask.go` 写，页面照着显示。规矩：能在卡片上点「允许」的，必须看得清在批什么；看不清的（没有内容、提问、计划、几件事一起来）只给「查看」。
 - 主窗口从藏着到打开由 `entrance_windows.go` 淡入：先透明地显示，等页面（`ui/src/entrance.ts`）画好新的一帧。直接显示会先露出收起时的最后一帧，叉还是红的。
 - 入口窗口是一块不变大小的透明画布（`dock_windows.go`），面板展开收起由 `ui/src/unfold.ts` 在页面里做，Go 只把面板以外裁掉（`clip_windows.go`）。不能改窗口大小来展开：页面慢一帧才跟上，小条会跳一下。
-- 主窗口没有系统标题栏，拖动、双击、三个按钮都由 `title-bar.ts`、`window-buttons.ts` 自己做；窗口底色在 `desktop_windows.go`，要和 `base.css` 里的机身一致。
+- 主窗口没有系统标题栏，拖动、双击、三个按钮都由 `title-bar.ts`、`window-buttons.ts` 自己做；窗口底色在 `pages.go`，要和 `base.css` 里的机身一致。
 
 ## 代码规范
 
@@ -32,7 +35,8 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 ## 检查
 
 ```
-go vet ./... && GOOS=windows go vet ./... && gofmt -l . && go test -race ./...
+go vet ./... && GOOS=windows go vet ./... && \
+ gofmt -l . && go test -race ./...
 (cd wsl && go vet ./... && go test -race ./...)
 (cd ui && npx tsc --noEmit && npm test)
 scripts/build.sh && scripts/verify.sh     # 真窗口自测，约 20 秒，带截图

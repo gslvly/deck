@@ -72,7 +72,7 @@ export class AddWorkspace {
   }
 
   private key(e: KeyboardEvent) {
-    if (e.isComposing || e.ctrlKey) return
+    if (e.isComposing || e.ctrlKey || e.metaKey) return
     const n = this.matches.length
     if (e.key === 'Enter') void this.submit(this.matches[this.picked] ?? this.input.value.trim())
     else if (e.key === 'Escape') this.close()

@@ -37,3 +37,9 @@
 .flat #sign { padding-left: 18px; }
 .flat #tabs { background: #ffffff09; }
 .flat .tab.active { background: #ffffff1c; box-shadow: inset 0 1px #ffffff1f; }
+
+/* Mac 上用系统自己的三个按钮，在左边，整排往右让 */
+.mac #top { height: 52px; }
+.mac .caption { display: none; }
+.mac #sign { width: 328px; padding-left: 128px; }
+.mac .flat #sign { padding-left: 96px; }

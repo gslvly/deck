@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
+import { command, MAC, tabCommand } from './platform'
 
 /** 底色就是 base.css 的 --screen；十六种颜色和代码配色同一套 */
 const THEME = {
@@ -16,7 +17,7 @@ const THEME = {
 export class TerminalView {
   readonly el = document.createElement('div')
   readonly term = new Terminal({
-    fontFamily: '"MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace',
+    fontFamily: '"MesloLGS Nerd Font Mono", Consolas, Menlo, "Microsoft YaHei", "PingFang SC", monospace',
     fontSize: 14, cursorBlink: true, cursorStyle: 'bar', scrollback: 10000, allowProposedApi: true, theme: THEME,
   })
   renderer = 'dom'
@@ -71,13 +72,14 @@ export class TerminalView {
       if (e.type === 'keydown') fn()
       return false
     }
-    // 有选中时 Ctrl+C 是复制，否则照常发中断
-    if (plain && e.ctrlKey && e.code === 'KeyC' && (e.shiftKey || this.term.hasSelection())) return run(() => this.copy())
-    if (plain && e.ctrlKey && e.code === 'KeyV') return run(() => void this.paste())
+    // 有选中时 Ctrl+C 是复制，否则照常发中断。Mac 上是 ⌘C，Ctrl 的都归终端
+    const copyKeys = MAC ? command(e) : plain && e.ctrlKey
+    if (copyKeys && e.code === 'KeyC' && (e.shiftKey || this.term.hasSelection())) return run(() => this.copy())
+    if (copyKeys && e.code === 'KeyV') return run(() => void this.paste())
     // Claude Code 里换行
     if (plain && e.shiftKey && !e.ctrlKey && e.key === 'Enter') return run(() => this.onInput('\x1b\r'))
     // 标签快捷键由外层处理
-    if (e.ctrlKey && (e.key === 'Tab' || (e.shiftKey && ['KeyT', 'KeyW'].includes(e.code)))) return false
+    if ((e.ctrlKey && e.key === 'Tab') || (tabCommand(e) && ['KeyT', 'KeyW'].includes(e.code))) return false
     return true
   }
 

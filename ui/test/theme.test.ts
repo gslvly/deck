@@ -72,7 +72,7 @@ test('用不了 CSS 变量的地方，颜色和 base.css 一样', () => {
   const terminal = read('terminal.ts')
   assert.equal(/ background: '(#\w+)'/.exec(terminal)?.[1], variable('--screen'))
   assert.equal(/ cursor: '(#\w+)'/.exec(terminal)?.[1], variable('--cool'))
-  assert.deepEqual(/bodyColour = application\.NewRGB\((.+)\)/.exec(read('../../desktop_windows.go'))?.[1]?.split(', ').map(Number), parse(variable('--body')!).map((c) => Math.round(c * 255)))
+  assert.deepEqual(/bodyColour = application\.NewRGB\((.+)\)/.exec(read('../../pages.go'))?.[1]?.split(', ').map(Number), parse(variable('--body')!).map((c) => Math.round(c * 255)))
 })
 
 test('界面上的字：正文 7 以上，说明和有颜色的 4.5 以上，用不了的 3 以上；亮底上的深字也看得清', (t) => {

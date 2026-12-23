@@ -1,17 +1,9 @@
 package main
 
 import (
-	_ "embed"
-
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
-
-//go:embed assets/icon.png
-var iconPNG []byte
-
-// bodyColour 和 ui/src/base.css 的 --body 一样，页面还没画出来时不闪。
-var bodyColour = application.NewRGB(15, 18, 24)
 
 // Windows 管主窗口、右下角入口和托盘图标。关主窗口只是藏起来，从托盘退出才真的退出。
 type Windows struct {

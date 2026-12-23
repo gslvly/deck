@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -44,7 +43,7 @@ func buildSessionEnv(base []string, cwd string, sid int, socketPath string) []st
 		out = append(out, kv)
 	}
 	if !hasLang {
-		out = append(out, "LANG=C.UTF-8")
+		out = append(out, "LANG="+fallbackLang)
 	}
 	for k, v := range overrides {
 		out = append(out, k+"="+v)
@@ -99,19 +98,9 @@ func extractExitStatus(ps *os.ProcessState, waitErr error) (code int, signal int
 }
 
 // foregroundPgid returns the terminal's foreground process group (the shell's own pid when idle), 0 if unknown.
-func (s *ptySession) foregroundPgid() int {
-	statBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", s.pid))
-	if err != nil {
-		return 0
-	}
-	tpgid, ok := parseProcTPGID(string(statBytes))
-	if !ok {
-		return 0
-	}
-	return tpgid
-}
+func (s *ptySession) foregroundPgid() int { return procForeground(s.pid) }
 
-// inspectSessionProc mirrors ~/termhub/server/server.js info() using Linux /proc.
+// inspectSessionProc mirrors ~/termhub/server/server.js info(). 怎么问系统见 proc_linux.go、proc_darwin.go。
 func inspectSessionProc(s *ptySession) aliveInfoItem {
 	item := aliveInfoItem{
 		Sid:   s.sid,
@@ -119,7 +108,7 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 		Shell: s.shellName,
 	}
 
-	if cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", s.pid)); err == nil {
+	if cwd, err := procCwd(s.pid); err == nil {
 		item.Cwd = &cwd
 	} else if s.initialCwd != "" {
 		fallback := s.initialCwd
@@ -143,79 +132,20 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 			fgPID = alt
 		}
 	}
-	if commBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", fgPID)); err == nil {
-		fg = strings.TrimSpace(string(commBytes))
+	comm, argv := procCommand(fgPID)
+	if comm != "" {
+		fg = comm
 	}
-	if cmdlineBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", fgPID)); err == nil {
-		argv := splitNullArgs(cmdlineBytes)
-		if guess := prettyCmd(fg, argv); guess != "" {
-			fg = guess
-		}
+	if guess := prettyCmd(fg, argv); guess != "" {
+		fg = guess
 	}
 	item.Fg = &fg
 
-	if fgCwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", fgPID)); err == nil {
+	if fgCwd, err := procCwd(fgPID); err == nil {
 		item.Cwd = &fgCwd
 	}
 
 	return item
-}
-
-func parseProcStatFields(stat string) (state byte, pgrp int, tpgid int, ok bool) {
-	idx := strings.LastIndexByte(stat, ')')
-	if idx < 0 || idx+2 >= len(stat) {
-		return 0, 0, 0, false
-	}
-	fields := strings.Fields(stat[idx+2:])
-	// After ") ", field[0]=state (3), field[1]=ppid (4), field[2]=pgrp (5), ..., field[5]=tpgid (8).
-	if len(fields) <= 5 || len(fields[0]) == 0 {
-		return 0, 0, 0, false
-	}
-	pg, err1 := strconv.Atoi(fields[2])
-	tp, err2 := strconv.Atoi(fields[5])
-	if err1 != nil || err2 != nil {
-		return 0, 0, 0, false
-	}
-	return fields[0][0], pg, tp, true
-}
-
-func parseProcTPGID(stat string) (int, bool) {
-	_, _, tpgid, ok := parseProcStatFields(stat)
-	return tpgid, ok
-}
-
-func isProcMissingOrZombie(pid int) bool {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return true
-	}
-	state, _, _, ok := parseProcStatFields(string(b))
-	return !ok || state == 'Z' || state == 'X'
-}
-
-func findProcessInGroup(pgid, excludePID int) int {
-	ents, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0
-	}
-	for _, e := range ents {
-		if !e.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid <= 0 || pid == excludePID {
-			continue
-		}
-		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			continue
-		}
-		state, pg, _, ok := parseProcStatFields(string(b))
-		if ok && pg == pgid && state != 'Z' && state != 'X' {
-			return pid
-		}
-	}
-	return 0
 }
 
 func splitNullArgs(b []byte) []string {
@@ -263,7 +193,8 @@ func prettyCmd(comm string, argv []string) string {
 	return ""
 }
 
-// detectUserShell returns the user's login shell from /etc/passwd, falling back to $SHELL or /bin/bash.
+// detectUserShell returns the user's login shell from /etc/passwd, falling back to $SHELL or fallbackShell.
+// macOS 的 /etc/passwd 里没有普通用户，用的是 $SHELL。
 func detectUserShell() string {
 	uid := strconv.Itoa(os.Getuid())
 	if f, err := os.Open("/etc/passwd"); err == nil {
@@ -288,5 +219,5 @@ func detectUserShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" {
 		return sh
 	}
-	return "/bin/bash"
+	return fallbackShell
 }

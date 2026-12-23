@@ -78,7 +78,7 @@ func (s *ptySession) ReadsKeys() bool {
 	var t syscall.Termios
 	var errno syscall.Errno
 	err = conn.Control(func(fd uintptr) {
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TCGETS, uintptr(unsafe.Pointer(&t)))
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlGetTermios, uintptr(unsafe.Pointer(&t)))
 	})
 	return err == nil && errno == 0 && t.Lflag&syscall.ICANON == 0
 }

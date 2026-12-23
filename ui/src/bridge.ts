@@ -34,7 +34,7 @@ export class Bridge {
     this.stream.onmessage = (ev: MessageEvent) => this.receive(ev.data)
     // 转给 WSL 的请求不会再有回应了
     this.on('bridge-exit', () => {
-      this.waiting.forEach((p) => p.reject(new Error('WSL 连接已断开')))
+      this.waiting.forEach((p) => p.reject(new Error('连接已断开')))
       this.waiting.clear()
     })
   }

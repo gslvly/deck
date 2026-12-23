@@ -58,5 +58,11 @@ function letters(text: string) {
   return s
 }
 
-/** 文件夹：后面一片不动，前面一片在展开时翻下来。两种样子写在 sidebar.css */
-export const folderIcon = () => svg('icon folder', ['M2.4 12V4.7c0-.9.6-1.5 1.5-1.5h2c.4 0 .8.2 1 .5l.8 1.1h4.5c.9 0 1.5.6 1.5 1.5v.7'], ['', 'front'])
+/** 文件夹前面那一片，合着和翻开的样子。和 sidebar.css 里的一样 */
+export const FOLDER = {
+  shut: 'M3.8 12.8C3 12.8 2.4 12.2 2.4 11.4L2.4 7.7C2.4 7.2 2.7 6.9 3.2 6.9L12.9 6.9C13.4 6.9 13.7 7.2 13.7 7.7L13.7 11.4C13.7 12.2 13.1 12.8 12.3 12.8Z',
+  open: 'M3.5 12.8C2.7 12.8 2.2 12.1 2.5 11.4L4 8.1C4.2 7.7 4.6 7.4 5.1 7.4L14.3 7.4C14.9 7.4 15.3 8 15.1 8.6L13.9 11.8C13.7 12.4 13.1 12.8 12.5 12.8Z',
+}
+
+/** 文件夹：后面一片不动，前面一片在展开时翻下来，由 sidebar.css 变形。macOS 的 WebKit 不认 CSS 里的 d，改成两片换着显示 */
+export const folderIcon = () => svg('icon folder', ['M2.4 12V4.7c0-.9.6-1.5 1.5-1.5h2c.4 0 .8.2 1 .5l.8 1.1h4.5c.9 0 1.5.6 1.5 1.5v.7'], [FOLDER.shut, 'front'], [FOLDER.open, 'front ajar'])

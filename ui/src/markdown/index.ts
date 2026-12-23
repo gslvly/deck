@@ -3,6 +3,7 @@ import { el } from '../label'
 import { outline, type Outline } from './outline'
 import { renderPart } from './render'
 import { Shelf } from './shelf'
+import { command } from '../platform'
 
 export interface MarkdownHost {
   /** 本地图片，返回能放进 src 的地址 */
@@ -42,7 +43,7 @@ export class MarkdownView {
       if (e.button < 2) this.follow(a.getAttribute('href') ?? '')
     }
     this.el.onkeydown = (e) => {
-      if (!e.ctrlKey || e.shiftKey || e.altKey || e.code !== 'KeyA') return
+      if (!command(e) || e.code !== 'KeyA') return
       e.preventDefault()
       getSelection()?.selectAllChildren(this.el)
     }

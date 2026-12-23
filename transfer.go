@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 )
 
-// FileClipboard 是剪贴板里的文件，路径都是 Windows 的。
+// FileClipboard 是剪贴板里的文件，路径都是这台电脑上的，见 Site。
 type FileClipboard interface {
 	SetFiles(paths []string) error
 	Files() ([]string, error) // 剪贴板里不是文件时返回空
@@ -17,7 +17,7 @@ type FileClipboard interface {
 // Transfer 管目录树里的新建、复制、粘贴、拖入、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
 type Transfer struct {
 	clip     FileClipboard
-	distro   string
+	site     Site
 	bridge   *Bridge
 	onChange func()
 
@@ -28,7 +28,7 @@ type Transfer struct {
 	copied atomic.Pointer[copied]
 }
 
-// copied 是最近一次复制：file 是放进剪贴板的 Windows 路径，path 是在目录树里点的那个，可能是链接。
+// copied 是最近一次复制：file 是放进剪贴板的路径，path 是在目录树里点的那个，可能是链接。
 type copied struct{ file, path string }
 
 // undo 是一步可以撤销的操作：放回删掉的，或者拿走新建、粘贴出来的。
@@ -49,7 +49,10 @@ func (t *Transfer) Copy(path string) error {
 	if err := t.call("clip", map[string]any{"path": path}, &real); err != nil {
 		return err
 	}
-	file := toWindowsPath(real, t.distro)
+	file, err := t.site.ToDesktop(real)
+	if err != nil {
+		return err
+	}
 	if err := t.clip.SetFiles([]string{file}); err != nil {
 		return err
 	}
@@ -98,12 +101,13 @@ func (t *Transfer) Drop(dir string, files []string) ([]string, error) {
 	return t.copyInto(dir, srcs)
 }
 
-// sources 把 Windows 路径都转成 WSL 路径，有一个转不了就报错。
+// sources 把这台电脑上的路径都转成 bridge 那头的，有一个转不了就报错。
 func (t *Transfer) sources(files []string) ([]string, error) {
 	srcs := make([]string, len(files))
 	for i, f := range files {
-		if srcs[i] = toWSLPath(f, t.distro); srcs[i] == "" {
-			return nil, errors.New("粘贴不了 " + f + "：只支持当前 WSL 发行版和本机磁盘上的文件")
+		var err error
+		if srcs[i], err = t.site.FromDesktop(f); err != nil {
+			return nil, err
 		}
 	}
 	return srcs, nil
