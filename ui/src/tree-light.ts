@@ -6,6 +6,8 @@ import { Spring } from './light/spring'
 import { TreeNode } from './tree'
 
 const POINTS = 44
+/** 鼠标停着时，光点跑完一趟歇多少毫秒再跑 */
+const GAP = 500
 const NS = 'http://www.w3.org/2000/svg'
 const make = (tag: string, attributes: Record<string, string>, ...children: Element[]) => {
   const e = document.createElementNS(NS, tag)
@@ -18,13 +20,16 @@ export class TreeLight {
   private glide = el('i', 'glide')
   private slide = new Spring(0, 46)
   private fade = make('linearGradient', { id: 'vine', gradientUnits: 'userSpaceOnUse' }, make('stop', { offset: '0', 'stop-opacity': '0' }), make('stop', { offset: '.5', 'stop-opacity': '.35' }), make('stop', { offset: '1', 'stop-opacity': '1' }))
-  private lines = ['halo', 'line', 'run'].map((name) => make('path', { class: name, pathLength: '1' }))
+  private lines = ['halo', 'line', 'spark', 'run'].map((name) => make('path', { class: name, pathLength: '1' }))
   private vine = make('svg', { class: 'vine' }, make('defs', {}, this.fade), ...this.lines)
   /** 越靠近末梢越软，换行时像甩出去的绳子 */
   private points = Array.from({ length: POINTS }, (_, i) => { const speed = 46 - 24 * (i / POINTS); return { x: new Spring(0, speed, 0.8), y: new Spring(0, speed, 0.8) } })
   private reach = new Spring(0, 15)
   /** 一颗光点从头跑到末梢，1 是跑完了 */
   private run = 1
+  private beat = 0
+  /** 去用别的窗口了，光点不用跑 */
+  private away = false
   private row?: HTMLElement
   private loop = new Loop((dt) => this.tick(dt))
 
@@ -33,6 +38,8 @@ export class TreeLight {
     host.prepend(this.glide, this.vine)
     host.addEventListener('pointermove', (e) => this.point((e.target as Element).closest<HTMLElement>('.row')))
     host.addEventListener('pointerleave', () => this.point(null))
+    addEventListener('blur', () => { this.away = true })
+    addEventListener('focus', () => { this.away = false; if (this.run === 1) this.again() })
     // 展开、收起、磁盘有变化：行挪了地方，跟过去
     new MutationObserver(() => { if (this.row) requestAnimationFrame(() => this.place()) }).observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })
   }
@@ -70,16 +77,33 @@ export class TreeLight {
         p.y.target = y
       })
       reach.target = 1
-      if (moved || hidden) this.run = 0
+      if (moved || hidden) this.pulse()
     }
     this.loop.wake()
+  }
+
+  private pulse() {
+    clearTimeout(this.beat)
+    this.run = 0
+    this.loop.wake()
+  }
+
+  /** 鼠标还停在那行，再跑一趟 */
+  private again() {
+    if (!this.row || this.away) return
+    if (!this.row.isConnected || !this.row.offsetParent) return this.point(null)
+    if (this.reach.target) this.pulse()
   }
 
   private tick(dt: number) {
     let moving = this.slide.step(dt)
     if (this.reach.step(dt)) moving = true
     for (const { x, y } of this.points) { if (x.step(dt)) moving = true; if (y.step(dt)) moving = true }
-    if (this.run < 1) { this.run = Math.min(1, this.run + dt / 0.55); moving = true }
+    if (this.run < 1) {
+      this.run = Math.min(1, this.run + dt / 0.55)
+      moving = true
+      if (this.run === 1 && this.row) this.beat = window.setTimeout(() => this.again(), GAP)
+    }
     this.draw()
     return moving
   }
@@ -92,9 +116,11 @@ export class TreeLight {
     const points = this.points.map((p) => ({ x: p.x.value, y: p.y.value })), d = smooth(points), a = points[0]!, b = points.at(-1)!
     for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) this.fade.setAttribute(k, v.toFixed(1))
     for (const line of this.lines) line.setAttribute('d', d)
-    const [halo, line, run] = this.lines as unknown as [Element, Element, Element]
+    const [halo, line, spark, run] = this.lines as unknown as [Element, Element, Element, Element]
     for (const e of [halo, line]) e.setAttribute('stroke-dasharray', `${reach.toFixed(3)} 2`)
-    run.setAttribute('stroke-dashoffset', (0.14 - 1.14 * this.run).toFixed(3))
-    run.setAttribute('opacity', this.run < 1 ? '1' : '0')
+    for (const e of [spark, run]) {
+      e.setAttribute('stroke-dashoffset', (0.14 - 1.14 * this.run).toFixed(3))
+      e.setAttribute('opacity', this.run < 1 ? '1' : '0')
+    }
   }
 }

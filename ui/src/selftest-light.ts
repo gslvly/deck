@@ -1,4 +1,4 @@
-// 自测看得见的光：标题栏画出来没有、颜色跟着状态变没有、目录树里的线流到指着的那行没有
+// 自测看得见的光：标题栏画出来没有、颜色跟着状态变没有、目录树里的线流到指着的那行没有、停着时光点有没有接着跑
 import { until } from './selftest'
 
 type Rgb = [number, number, number]
@@ -45,4 +45,7 @@ export async function vineTest(row: HTMLElement) {
     const shown = ['.vine', '.glide'].every((c) => trees.querySelector(c)!.classList.contains('on'))
     return shown && !!end && Math.abs(Number(end[2]) - (icon.y + icon.height / 2 - box.y + trees.scrollTop)) < 2 && Math.abs(Number(end[1]) - (icon.x - box.x)) < 6
   }, 3000)
+  const run = trees.querySelector('.vine .run')!, resting = () => run.getAttribute('opacity') === '0'
+  await until('光点跑完一趟', resting, 3000)
+  await until('鼠标停着，光点接着跑下一趟', () => !resting(), 3000)
 }
