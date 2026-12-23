@@ -53,12 +53,12 @@ func (t *SelfTest) FromMain(line []byte) {
 			t.hub.reply(r.ID, result, err)
 		}()
 	case "test:where":
-		b := t.windows.dock.window.Bounds()
+		b := clippedBox(uintptr(t.windows.dock.window.NativeWindow()))
 		fg := uintptr(windows.GetForegroundWindow())
 		js := mustJSON(map[string]any{
 			"t": "where", "main": t.windows.main.IsVisible(), "dock": t.windows.dock.window.IsVisible(),
 			"solid": w32.GetWindowLong(uintptr(t.windows.main.NativeWindow()), w32.GWL_EXSTYLE)&w32.WS_EX_LAYERED == 0, // 淡入完了
-			"x":     b.X, "y": b.Y, "w": b.Width, "h": b.Height,
+			"x":     b.Min.X, "y": b.Min.Y, "w": b.Dx(), "h": b.Dy(),                                                   // 入口面板
 			"focus":       map[bool]string{true: "main"}[fg == uintptr(t.windows.main.NativeWindow())] + map[bool]string{true: "dock"}[fg == uintptr(t.windows.dock.window.NativeWindow())],
 			"movedByUser": t.windows.settings.Get().DockCorner != nil,
 		})

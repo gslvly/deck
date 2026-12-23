@@ -20,6 +20,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 系统关了窗口动画时，页面会报「减少动态」。用户要动效，不跟着它。
 - 审批卡片上的话由 `wsl/ask.go` 写，页面照着显示。规矩：能在卡片上点「允许」的，必须看得清在批什么；看不清的（没有内容、提问、计划、几件事一起来）只给「查看」。
 - 主窗口从藏着到打开由 `entrance_windows.go` 淡入：先透明地显示，等页面（`ui/src/entrance.ts`）画好新的一帧。直接显示会先露出收起时的最后一帧，叉还是红的。
+- 入口窗口是一块不变大小的透明画布（`dock_windows.go`），面板展开收起由 `ui/src/unfold.ts` 在页面里做，Go 只把面板以外裁掉（`clip_windows.go`）。不能改窗口大小来展开：页面慢一帧才跟上，小条会跳一下。
 - 主窗口没有系统标题栏，拖动、双击、三个按钮都由 `title-bar.ts`、`window-buttons.ts` 自己做；窗口底色在 `desktop_windows.go`，要和 `base.css` 里的机身一致。
 
 ## 代码规范

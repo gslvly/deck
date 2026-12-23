@@ -200,6 +200,33 @@ func TestPlaceDock(t *testing.T) {
 	}
 }
 
+func TestDockCanvas(t *testing.T) {
+	work := image.Rect(0, 0, 1000, 800)
+	small := dockCanvas(work, placeDock(work, nil, image.Pt(98, 42)))
+	if big := dockCanvas(work, placeDock(work, nil, image.Pt(360, 500))); big != small {
+		t.Errorf("面板展开时窗口不该动：%v → %v", small, big)
+	}
+	if want := image.Pt(998, 798); small.Max != want {
+		t.Errorf("窗口右下角在 %v，应为 %v", small.Max, want)
+	}
+}
+
+func TestDockRegion(t *testing.T) {
+	for _, c := range []struct {
+		panel image.Point
+		scale float64
+		want  image.Rectangle
+	}{
+		{image.Pt(100, 40), 1, image.Rect(300, 740, 420, 800)},
+		{image.Pt(100, 41), 1.25, image.Rect(270, 723, 420, 800)},
+		{image.Pt(400, 2000), 1, image.Rect(0, 0, 420, 800)},
+	} {
+		if got := dockRegion(image.Pt(420, 800), c.panel, c.scale); got != c.want {
+			t.Errorf("%v ×%v：得到 %v，应为 %v", c.panel, c.scale, got, c.want)
+		}
+	}
+}
+
 func TestQuitWarning(t *testing.T) {
 	h := NewHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	if w := h.QuitWarning(); w != "" {

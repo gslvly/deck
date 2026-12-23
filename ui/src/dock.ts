@@ -11,6 +11,7 @@ import { lamp } from './lamp'
 import { threadsOf } from './light/weave'
 import { Sign } from './sign'
 import { summary } from './summary'
+import { Unfold } from './unfold'
 
 const $ = (id: string) => document.getElementById(id)!
 const bridge = new Bridge('dock')
@@ -19,7 +20,11 @@ const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
 /** 处理完的卡片化成光点，飞进那个圈里 */
 const cards = new Cards($('cards'), () => { const r = bar.getBoundingClientRect(); light.glow(); return { x: r.left + MARK.x, y: r.top + MARK.y } })
 let sessions: SessionState[] = [], connected = false, showBar = true
+let open = false // 列表开着
 let opening = false // 列表刚点开，这一次要逐行出现
+let closing: number | undefined // 列表正在淡出
+
+const unfold = new Unfold(root, () => [...$('cards').children] as HTMLElement[], (size, moving) => { light.stretch(size.w, moving); bridge.send('dock:size', size) })
 
 document.documentElement.style.setProperty('--max', `${Math.round(screen.availHeight * 0.6)}px`)
 
@@ -27,7 +32,7 @@ function row(s: SessionState) {
   const r = el('button', 'item')
   r.append(lamp(s), el('span', 'name', label(s)), el('span', 'dir', occupied(s) ? base(s.cwd) : ''))
   r.title = s.cwd
-  r.onclick = () => { list.hidden = true; bridge.send('dock:open', { sid: s.sid }); render() }
+  r.onclick = () => { close(); bridge.send('dock:open', { sid: s.sid }); render() }
   return r
 }
 
@@ -40,12 +45,12 @@ function render() {
   bar.ariaLabel = now.text
   sign.show(now.text)
   light.show(threadsOf(sessions), connected)
-  if (!showBar) list.hidden = true
-  if (!list.hidden) {
+  if (!showBar) { close(); list.hidden = true }
+  if (open) {
     const action = (name: string, m: string, picture: IconName) => {
       const b = el('button', 'item action')
       b.append(icon(picture), el('span', '', name))
-      b.onclick = () => { list.hidden = true; bridge.send(m); render() }
+      b.onclick = () => { close(); bridge.send(m); render() }
       return b
     }
     const rows = [...sessions.map(row), action('打开 Deck', 'dock:show', 'open'), action('新终端', 'dock:new', 'add')]
@@ -56,17 +61,28 @@ function render() {
   fit()
 }
 
-/** 窗口大小跟着内容走。直接量，不用 ResizeObserver：窗口藏着时它不触发 */
-let sent = ''
+/** 收起列表：字先淡出去，外框同时收拢 */
+function close() {
+  if (!open) return
+  open = false
+  list.classList.add('leaving')
+  closing = setTimeout(() => { list.hidden = true }, 200)
+}
+
+function toggle() {
+  if (open) return close()
+  clearTimeout(closing)
+  list.classList.remove('leaving')
+  list.hidden = false
+  open = opening = true
+}
+
+/** 面板大小跟着内容走。直接量，不用 ResizeObserver：窗口藏着时它不触发 */
 function fit() {
-  root.classList.toggle('wide', cards.size > 0 || !list.hidden)
-  const r = root.getBoundingClientRect()
-  const size = { w: Math.ceil(r.width), h: Math.ceil(r.height) }
-  if (!size.h) size.w = 0
-  if (JSON.stringify(size) === sent) return
-  sent = JSON.stringify(size)
-  light.wake()
-  bridge.send('dock:size', size)
+  root.classList.toggle('wide', cards.size > 0 || open)
+  const box = $('cards')
+  box.classList.toggle('long', box.scrollHeight > box.clientHeight)
+  unfold.fit()
 }
 
 // 按住小条拖动可以挪位置。移动超过 4 像素才算拖，手抖一下仍然是点击
@@ -81,7 +97,7 @@ bar.onpointermove = (e) => {
 bar.addEventListener('pointermove', (e) => light.touch(...at(e)))
 bar.onpointerleave = () => light.touch()
 const at = (e: MouseEvent): [number, number] => { const r = bar.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
-bar.onclick = () => { if (dragged) return; light.glow(); list.hidden = !list.hidden; opening = !list.hidden; render() }
+bar.onclick = () => { if (dragged) return; light.glow(); toggle(); render() }
 
 cards.onAction = (sid, a, text) => {
   if (a === 'open' || a === 'dismiss') bridge.send(`dock:${a}`, { sid })

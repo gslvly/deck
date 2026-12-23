@@ -16,6 +16,7 @@ export class DockLight {
   private end = 0
   private time = 0
   private flash = 0
+  private room = 0
   private loop = new Loop((dt) => this.tick(dt))
 
   /** right 说字到哪儿为止 */
@@ -44,6 +45,13 @@ export class DockLight {
   /** 有东西飞进来，亮一下 */
   glow() { this.flash = 1; this.wake() }
 
+  /** 小条正变宽或变窄到这么宽：画布先按宽的备好，不用每帧重建；变的时候跟满屏幕刷新 */
+  stretch(room: number, moving: boolean) {
+    this.room = room
+    this.loop.rest = moving ? 0 : 40
+    this.wake()
+  }
+
   wake() { this.loop.wake() }
 
   private tick(dt: number) {
@@ -56,7 +64,7 @@ export class DockLight {
     this.end = this.end ? ease(this.end, w, dt, 0.09) : w
     for (const { kind, id, quiet } of this.weave.kinds) if (kind === 'busy' && !quiet) this.weave.feed(id, 12) // 这一页收不到终端输出，只知道有没有，给个平常的动静
     const moving = [turning, this.weave.step(dt), this.bend.step(dt), this.flash > 0.01, Math.abs(this.end - w) > 0.3]
-    this.stage.resize(w, h, devicePixelRatio)
+    this.stage.resize(Math.max(w, this.room), h, devicePixelRatio)
     this.stage.draw(this.picture(h))
     return moving.includes(true)
   }
