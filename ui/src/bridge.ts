@@ -2,7 +2,7 @@
 import { JSONStream } from '@wailsio/runtime'
 
 export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string }
-export interface SessionState { sid: number; ws: string; cwd: string; fg: string; title: string; busy: boolean; agent: boolean; alert?: Alert; card: boolean }
+export interface SessionState { sid: number; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean }
 
 export interface Events {
   shell: { selftest: string; started: number; workspace: string; agents: boolean; previewWidth: number; open?: string[] | null }
@@ -11,12 +11,16 @@ export interface Events {
   ready: { home: string; distro: string }
   open: { path: string }
   new: object
+  /** 窗口刚从藏着变成打开，还是透明的，等页面画好第一帧 */
+  enter: object
+  /** 从资源管理器拖进来的文件，Windows 路径 */
+  dropped: { files: string[] }
   fs: { path: string }
   activate: { sid: number }
   data: { sid: number; d: string }
   exit: { sid: number; code: number }
   'bridge-exit': object
-  where: { main: boolean; dock: boolean; x: number; y: number; w: number; h: number; focus: string; movedByUser: boolean }
+  where: { main: boolean; dock: boolean; solid: boolean; x: number; y: number; w: number; h: number; focus: string; movedByUser: boolean }
 }
 
 export class Bridge {

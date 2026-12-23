@@ -1,0 +1,77 @@
+/* 环形缓冲区：满了就覆盖最旧的 */
+    ▸ comment[/* 环形缓冲区：满了就覆盖最旧的 */]
+#include <stdio.h>
+    ▸ keyword[#include] string[<stdio.h>]
+#include <stdlib.h>
+    ▸ keyword[#include] string[<stdlib.h>]
+#include "ring.h"
+    ▸ keyword[#include] string["ring.h"]
+
+#define RING_MAX 1024
+    ▸ keyword[#define] literal[RING_MAX] literal[1024]
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+    ▸ keyword[#define] definition[MIN] text[a] text[b] text[a] text[b] text[a] text[b]
+
+typedef struct ring {
+    ▸ keyword[typedef] keyword[struct] definition[ring]
+    char *data;
+    ▸ type[char] property[data]
+    size_t head, used;
+    ▸ type[size_t] property[head] property[used]
+    unsigned int dropped;
+    ▸ type[unsigned int] property[dropped]
+} ring_t;
+    ▸ definition[ring_t]
+
+static const char *names[] = { "empty", "full\n", NULL };
+    ▸ keyword[static] keyword[const] type[char] text[names] string["empty"] string["full] escape[\n] string["] literal[NULL]
+
+ring_t *ring_new(size_t size)
+    ▸ type[ring_t] definition[ring_new] type[size_t] text[size]
+{
+    ring_t *r = calloc(1, sizeof(*r));
+    ▸ type[ring_t] text[r] function[calloc] literal[1] keyword[sizeof] text[r]
+    if (!r || size > RING_MAX)
+    ▸ flow[if] text[r] text[size] literal[RING_MAX]
+        return NULL;
+    ▸ flow[return] literal[NULL]
+    r->data = malloc(size * 2);
+    ▸ text[r] property[data] function[malloc] text[size] literal[2]
+    return r;
+    ▸ flow[return] text[r]
+}
+
+// 返回真正写进去的个数
+    ▸ comment[// 返回真正写进去的个数]
+int ring_push(ring_t *r, const char *from, int count)
+    ▸ type[int] definition[ring_push] type[ring_t] text[r] keyword[const] type[char] text[from] type[int] text[count]
+{
+    int done = 0;
+    ▸ type[int] text[done] literal[0]
+    for (int i = 0; i < count; i++) {
+    ▸ flow[for] type[int] text[i] literal[0] text[i] text[count] text[i]
+        switch (from[i]) {
+    ▸ flow[switch] text[from] text[i]
+        case '\0':
+    ▸ flow[case] string['] escape[\0] string[']
+            goto out;
+    ▸ flow[goto] text[out]
+        default:
+    ▸ flow[default]
+            r->data[(r->head + r->used++) % RING_MAX] = from[i];
+    ▸ text[r] property[data] text[r] property[head] text[r] property[used] literal[RING_MAX] text[from] text[i]
+            done += 1;
+    ▸ text[done] literal[1]
+        }
+    }
+out:
+    ▸ text[out]
+#ifdef DEBUG
+    ▸ keyword[#ifdef] literal[DEBUG]
+    fprintf(stderr, "%d of %d, %s\n", done, 0x10, names[1]);
+    ▸ function[fprintf] text[stderr] string["%d of %d, %s] escape[\n] string["] text[done] literal[0x10] text[names] literal[1]
+#endif
+    ▸ keyword[#endif]
+    return done;
+    ▸ flow[return] text[done]
+}

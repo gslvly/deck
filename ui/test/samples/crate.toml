@@ -1,0 +1,26 @@
+# 一个小工具
+[package]
+name = "tidy"
+version = "0.3.1"
+edition = "2024"
+authors = ["Someone <someone@example.com>"]
+description = """
+整理下载目录，
+按类型分文件夹。
+"""
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+tokio.workspace = true
+
+[profile.release]
+opt-level = 3
+lto = true
+split = 1.5
+
+[[bin]]
+name = "tidy"
+path = 'src/main.rs'
+
+[metadata]
+released = 2026-05-01T08:30:00Z

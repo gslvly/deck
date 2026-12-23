@@ -1,0 +1,79 @@
+# 前端和接口在同一个域名下
+    ▸ comment[# 前端和接口在同一个域名下]
+user nginx;
+    ▸ property[user] text[nginx]
+worker_processes auto;
+    ▸ property[worker_processes] text[auto]
+
+events {
+    ▸ keyword[events]
+    worker_connections 1024;
+    ▸ property[worker_connections] literal[1024]
+}
+
+http {
+    ▸ keyword[http]
+    include /etc/nginx/mime.types;
+    ▸ property[include] text[etc] text[nginx] text[mime] text[types]
+    log_format main '$remote_addr - [$time_local] "$request" $status';
+    ▸ property[log_format] text[main] string['] text[$remote_addr] string[- [] text[$time_local] string[] "] text[$request] string["] text[$status] string[']
+
+    map $http_upgrade $connection_upgrade {
+    ▸ keyword[map] text[$http_upgrade] text[$connection_upgrade]
+        default upgrade;
+    ▸ text[default] text[upgrade]
+        '' close;
+    ▸ string[''] text[close]
+    }
+
+    upstream api {
+    ▸ keyword[upstream] text[api]
+        server 10.0.0.1:8080 weight=2;
+    ▸ property[server] text[10] text[0] text[0] text[1] text[8080] text[weight] text[2]
+        server 10.0.0.2:8080 backup;
+    ▸ property[server] text[10] text[0] text[0] text[2] text[8080] text[backup]
+    }
+
+    server {
+    ▸ keyword[server]
+        listen 443 ssl;
+    ▸ property[listen] literal[443] text[ssl]
+        server_name example.com www.example.com;
+    ▸ property[server_name] text[example] text[com] text[www] text[example] text[com]
+        ssl_certificate /etc/ssl/site.pem;
+    ▸ property[ssl_certificate] text[etc] text[ssl] text[site] text[pem]
+        client_max_body_size 20m;
+    ▸ property[client_max_body_size] literal[20m]
+        gzip on;
+    ▸ property[gzip] literal[on]
+
+        location / {
+    ▸ keyword[location] string[/]
+            root /srv/www;
+    ▸ property[root] text[srv] text[www]
+            try_files $uri $uri/ /index.html;
+    ▸ property[try_files] text[$uri] text[$uri] text[index] text[html]
+        }
+
+        location ~* \.(js|css|png)$ {
+    ▸ keyword[location] string[\.(js|css|png)$]
+            expires 30d;
+    ▸ property[expires] literal[30d]
+            add_header Cache-Control "public, immutable";
+    ▸ property[add_header] text[Cache] text[Control] string["public, immutable"]
+        }
+
+        location ^~ /api/ {
+    ▸ keyword[location] string[/api/]
+            proxy_pass http://api;
+    ▸ property[proxy_pass] text[http] text[api]
+            proxy_set_header Host $host;
+    ▸ property[proxy_set_header] text[Host] text[$host]
+            if ($request_method = POST) {
+    ▸ flow[if] text[$request_method] text[POST]
+                return 405;
+    ▸ flow[return] literal[405]
+            }
+        }
+    }
+}

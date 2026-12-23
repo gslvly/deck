@@ -1,0 +1,30 @@
+; 播放器设置
+    ▸ comment[; 播放器设置]
+[general]
+    ▸ definition[[general]]
+language=zh-CN
+    ▸ property[language] string[zh-CN]
+volume = 80
+    ▸ property[volume] literal[80]
+title = "我的 播放器"
+    ▸ property[title] string["我的 播放器"]
+
+[window]
+    ▸ definition[[window]]
+width=1280
+    ▸ property[width] literal[1280]
+height=720
+    ▸ property[height] literal[720]
+# 记住上次的位置
+    ▸ comment[# 记住上次的位置]
+remember = true
+    ▸ property[remember] literal[true]
+skin='dark'
+    ▸ property[skin] string['dark']
+
+[paths]
+    ▸ definition[[paths]]
+music = C:\Users\me\Music
+    ▸ property[music] string[C:\Users\me\Music]
+cache_dir=/tmp/player
+    ▸ property[cache_dir] string[/tmp/player]

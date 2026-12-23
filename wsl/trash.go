@@ -75,7 +75,7 @@ func (t Trash) Restore(item trashed) (string, error) {
 	return to, nil
 }
 
-// Clean 真的删掉放了 30 天以上的。只认自己起的名字，别的不碰。
+// Clean 真的删掉放了 30 天以上的，给剪贴板备的只留一天。只认自己起的名字，别的不碰。
 func (t Trash) Clean(now time.Time) {
 	ents, _ := os.ReadDir(t.dir)
 	for _, e := range ents {
@@ -84,7 +84,7 @@ func (t Trash) Clean(now time.Time) {
 			continue
 		}
 		at, err := time.ParseInLocation(trashStamp, name[:len(trashStamp)], time.Local)
-		if err == nil && now.Sub(at) > trashKeep {
+		if err == nil && now.Sub(at) > keepFor(name) {
 			_ = os.RemoveAll(filepath.Join(t.dir, name))
 		}
 	}

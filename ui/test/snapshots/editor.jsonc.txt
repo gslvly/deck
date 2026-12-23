@@ -1,0 +1,22 @@
+{
+  // 编辑器设置
+    ▸ comment[// 编辑器设置]
+  "editor.fontSize": 14,
+    ▸ property["editor.fontSize"] literal[14]
+  "editor.lineHeight": 1.5,
+    ▸ property["editor.lineHeight"] literal[1.5]
+  "editor.wordWrap": "on",
+    ▸ property["editor.wordWrap"] string["on"]
+  "files.exclude": { "**/node_modules": true, "**/*.log": false },
+    ▸ property["files.exclude"] property["**/node_modules"] literal[true] property["**/*.log"] literal[false]
+  /* 没配就用默认的 */
+    ▸ comment[/* 没配就用默认的 */]
+  "terminal.shell": null,
+    ▸ property["terminal.shell"] literal[null]
+  "path": "C:\\Users\\me\\\u0041",
+    ▸ property["path"] string["C:] escape[\\] string[Users] escape[\\] string[me] escape[\\\u0041] string["]
+  "scale": -2.5e3,
+    ▸ property["scale"] literal[-2.5e3]
+  "tags": ["a", "b", 1],
+    ▸ property["tags"] string["a"] string["b"] literal[1]
+}

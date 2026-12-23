@@ -1,5 +1,9 @@
 // 右侧的文件预览：打开、编辑、保存，离开前确认。一次只开一个文件，切换工作台时留着
+import { fileIcon } from './file-icons'
+import { canFormat, formatText } from './formatter'
+import { iconButton, setIcon } from './icons'
 import { base, el } from './label'
+import { burst, morph } from './light/dust'
 import { MarkdownView } from './markdown'
 import { Notice } from './notice'
 import type { RemoteFiles } from './remote-files'
@@ -17,17 +21,19 @@ const parent = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/'
 const size = (n: number) => (n < 1024 ? `${n} 字节` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 export class FilePreview {
-  readonly el = el('aside', 'preview')
+  readonly el = el('aside', 'preview screen')
   onClose = () => {}
   /** 有没保存的修改时给出路径，没有了给空的 */
   onUnsaved = (_path: string) => {}
   onWidth = (_w: number) => {}
 
+  private icon: Element = fileIcon('')
   private name = el('span', 'name')
   private hint = el('span', 'hint')
-  private mark = el('span', 'unsaved', '● 未保存')
-  private toggle = el('button')
-  private saveButton = Object.assign(el('button', '', '保存'), { title: 'Ctrl+S' })
+  private toggle = iconButton('edit', '编辑', { say: true })
+  private formatButton = iconButton('format', '格式化', { say: true, keys: 'Shift+Alt+F' })
+  /** 有没保存的修改时才出来：平时是一颗暖色的点，鼠标放上去变成对勾 */
+  private saveButton = iconButton('check', '保存', { say: true, keys: 'Ctrl+S', className: 'save' })
   private notice = new Notice()
   private body = el('div', 'content')
   private handle: WidthHandle
@@ -46,19 +52,22 @@ export class FilePreview {
   private leaving?: () => void
   private saving: Promise<void> = Promise.resolve()
   private unsaved = false
+  /** 正在存。这时候变成「没改过」就是存好了 */
+  private storing = false
   private changed = () => void this.refresh()
 
   constructor(private files: RemoteFiles, private watch: DirWatch, private openUrl: (url: string) => void) {
     this.el.hidden = true
     this.handle = new WidthHandle(this.el, (w) => this.onWidth(w))
-    const close = Object.assign(el('button', 'close', '×'), { title: '关闭（Esc）' })
+    const close = iconButton('close', '关闭', { keys: 'Esc', className: 'close' })
     const header = el('header')
-    header.append(this.name, this.hint, this.mark, this.toggle, this.saveButton, close)
+    header.append(this.icon, this.name, this.hint, this.saveButton, this.toggle, this.formatButton, close)
     this.el.append(this.handle.el, header, this.notice.el, this.body)
     // 点按钮不抢编辑框的焦点
     for (const x of [header, this.notice.el]) x.onmousedown = (e) => e.preventDefault()
     close.onclick = () => void this.close()
     this.saveButton.onclick = () => void this.save()
+    this.formatButton.onclick = () => void this.format()
     this.toggle.onclick = () => this.show(this.view instanceof MarkdownView ? 'text' : 'markdown')
     this.el.onkeydown = (e) => this.key(e)
   }
@@ -101,6 +110,7 @@ export class FilePreview {
     this.seq++
     if (this.path) this.watch.remove(parent(this.path), this.changed)
     this.path = path
+    this.drop()
     this.doc = this.view = this.stamp = this.leaving = undefined
     this.info = this.error = ''
     this.body.replaceChildren()
@@ -111,6 +121,9 @@ export class FilePreview {
     const before = path === this.path ? { markdown: this.view instanceof MarkdownView, scroll: this.view?.scroll ?? 0 } : undefined
     this.reset(path)
     this.el.hidden = false
+    const icon = fileIcon(base(path))
+    this.icon.replaceWith(icon)
+    this.icon = icon
     this.name.textContent = base(path)
     this.hint.textContent = parent(path)
     this.name.title = this.hint.title = path
@@ -162,6 +175,7 @@ export class FilePreview {
   private show(as: 'text' | 'markdown') {
     const { doc, focused } = this
     const text = doc?.text ?? this.content
+    this.drop()
     if (as === 'markdown') {
       const view = this.view = new MarkdownView(parent(this.path), {
         image: async (path) => {
@@ -173,7 +187,7 @@ export class FilePreview {
       })
       view.set(text)
     } else {
-      const view = this.view = new TextEditor(text, !doc)
+      const view = this.view = new TextEditor(this.path, text, !doc)
       view.onInput = (value) => {
         if (!doc) return
         doc.text = value
@@ -187,10 +201,32 @@ export class FilePreview {
     this.render()
   }
 
+  /** 换掉之前的，停掉它后台的事 */
+  private drop() { this.view?.destroy() }
+
+  private async format() {
+    const { doc, view } = this
+    if (!doc || !(view instanceof TextEditor)) return
+    const { text } = doc
+    let next = text, error = ''
+    try {
+      if (!canFormat(this.path)) throw new Error('这种文件没有格式化工具')
+      next = await formatText(this.files, this.path, text)
+    } catch (e) {
+      error = `没有格式化：${(e as Error).message.split('\n')[0]}`
+    }
+    if (view !== this.view || doc.text !== text) return // 等的时候换了文件或接着打字了，不去盖
+    view.replace(next)
+    this.error = error
+    this.render()
+  }
+
   private save(force = false) {
     const { doc } = this
     if (!doc) return Promise.resolve()
+    this.storing = true
     return this.saving = doc.save(force).then(() => '', (e: Error) => `没有保存：${e.message}`).then((error) => {
+      this.storing = false
       if (doc !== this.doc) return
       this.error = error
       this.render()
@@ -210,13 +246,25 @@ export class FilePreview {
 
   private render() {
     const { doc } = this, dirty = !!doc?.dirty
-    this.mark.hidden = !dirty
-    this.saveButton.hidden = !doc
-    this.saveButton.disabled = !dirty
+    if (!dirty && !this.saveButton.hidden) this.settle()
+    this.saveButton.hidden = !dirty
+    this.formatButton.hidden = !doc || !(this.view instanceof TextEditor) || !canFormat(this.path)
     this.toggle.hidden = !this.view || !/^(md|markdown)$/.test(extension(this.path))
-    this.toggle.textContent = this.view instanceof MarkdownView ? (doc ? '编辑' : '源码') : '渲染'
+    const [icon, label] = this.view instanceof MarkdownView ? (doc ? ['edit', '编辑'] as const : ['source', '源码'] as const) : ['render', '渲染'] as const
+    if (this.toggle.ariaLabel !== label) {
+      const drawing = this.toggle.firstElementChild as SVGSVGElement, change = () => setIcon(drawing, icon)
+      if (this.toggle.offsetParent) void morph(drawing, change)
+      else change()
+    }
+    this.toggle.lastElementChild!.textContent = this.toggle.title = this.toggle.ariaLabel = label
     this.renderNotice()
     if (dirty !== this.unsaved) this.onUnsaved((this.unsaved = dirty) ? this.path : '')
+  }
+
+  /** 没有要保存的了：那颗暖色的点崩开。存好的是绿的，撤销、不要了的是灰的 */
+  private settle() {
+    const { left, top, width, height } = this.saveButton.getBoundingClientRect()
+    if (width) void burst({ x: left + Math.min(width, 28) / 2, y: top + height / 2 }, { color: getComputedStyle(this.el).getPropertyValue(this.storing ? '--good' : '--dim') })
   }
 
   private renderNotice() {
@@ -240,8 +288,9 @@ export class FilePreview {
   }
 
   private key(e: KeyboardEvent) {
-    if (e.isComposing) return
+    if (e.isComposing || e.defaultPrevented) return // 编辑框用掉的键，比如 Esc 关查找
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyS') void this.save()
+    else if (e.shiftKey && e.altKey && !e.ctrlKey && e.code === 'KeyF') void this.format()
     else if (e.key === 'Escape') { if (this.leaving) this.stay(); else void this.close() }
     else return
     e.preventDefault()

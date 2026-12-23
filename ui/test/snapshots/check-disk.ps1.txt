@@ -1,0 +1,68 @@
+<#
+    ▸ comment[<#]
+检查磁盘剩余空间，不够就提醒
+    ▸ comment[检查磁盘剩余空间，不够就提醒]
+#>
+    ▸ comment[#>]
+[CmdletBinding()]
+    ▸ property[CmdletBinding]
+param(
+    ▸ keyword[param]
+    [Parameter(Mandatory = $true)]
+    ▸ property[Parameter] property[Mandatory] literal[$true]
+    [string[]]$Computer,
+    ▸ type[string[]] text[$Computer]
+    [int]$Limit = 10,
+    ▸ type[int] text[$Limit] literal[10]
+    [switch]$Quiet
+    ▸ type[switch] text[$Quiet]
+)
+
+$ErrorActionPreference = 'Stop'
+    ▸ text[$ErrorActionPreference] string['Stop']
+$names = @{ C = '系统盘'; D = "数据盘" }
+    ▸ text[$names] property[C] string['系统盘'] property[D] string["数据盘"]
+
+function Get-FreeSpace {
+    ▸ keyword[function] definition[Get-FreeSpace]
+    param([string]$Name, [double]$Scale = 1GB)
+    ▸ keyword[param] type[string] text[$Name] type[double] text[$Scale] literal[1] text[GB]
+    # 只看本地硬盘
+    ▸ comment[# 只看本地硬盘]
+    $disks = Get-CimInstance -ClassName Win32_LogicalDisk -ComputerName $Name | Where-Object { $_.DriveType -eq 3 }
+    ▸ text[$disks] function[Get-CimInstance] property[-ClassName] text[Win32_LogicalDisk] property[-ComputerName] text[$Name] function[Where-Object] text[$_] property[DriveType] keyword[-eq] literal[3]
+    foreach ($disk in $disks) {
+    ▸ flow[foreach] text[$disk] keyword[in] text[$disks]
+        [pscustomobject]@{
+    ▸ type[pscustomobject]
+            Name = $disk.DeviceID
+    ▸ property[Name] text[$disk] property[DeviceID]
+            Free = [math]::Round($disk.FreeSpace / $Scale, 2)
+    ▸ property[Free] type[math] function[Round] text[$disk] property[FreeSpace] text[$Scale] literal[2]
+        }
+    }
+}
+
+foreach ($item in $Computer) {
+    ▸ flow[foreach] text[$item] keyword[in] text[$Computer]
+    try {
+    ▸ flow[try]
+        $low = Get-FreeSpace -Name $item | Where-Object { $_.Free -lt $Limit }
+    ▸ text[$low] function[Get-FreeSpace] property[-Name] text[$item] function[Where-Object] text[$_] property[Free] keyword[-lt] text[$Limit]
+        if ($low -and -not $Quiet) {
+    ▸ flow[if] text[$low] keyword[-and] keyword[-not] text[$Quiet]
+            Write-Warning "$item 只剩 $($low.Free) GB"
+    ▸ function[Write-Warning] string["] text[$item] string[只剩] text[$] text[$low] property[Free] string[GB"]
+        } elseif ($null -eq $low) {
+    ▸ flow[elseif] literal[$null] keyword[-eq] text[$low]
+            Write-Output "$item 够用"
+    ▸ function[Write-Output] string["] text[$item] string[够用"]
+        }
+    } catch {
+    ▸ flow[catch]
+        Write-Error $_.Exception.Message
+    ▸ function[Write-Error] text[$_] property[Exception] property[Message]
+        return $false
+    ▸ flow[return] literal[$false]
+    }
+}

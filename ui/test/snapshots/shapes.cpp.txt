@@ -1,0 +1,91 @@
+// 几种图形，算面积
+    ▸ comment[// 几种图形，算面积]
+#include <memory>
+    ▸ keyword[#include] string[<memory>]
+#include <string>
+    ▸ keyword[#include] string[<string>]
+#include <vector>
+    ▸ keyword[#include] string[<vector>]
+
+namespace shapes {
+    ▸ keyword[namespace] definition[shapes]
+
+constexpr double kPi = 3.14159;
+    ▸ keyword[constexpr] type[double] text[kPi] literal[3.14159]
+
+class Shape {
+    ▸ keyword[class] definition[Shape]
+ public:
+    ▸ keyword[public]
+  explicit Shape(std::string name) : name_(std::move(name)) {}
+    ▸ keyword[explicit] definition[Shape] text[std] type[string] text[name] property[name_] text[std] function[move] text[name]
+  virtual ~Shape() = default;
+    ▸ keyword[virtual] definition[Shape] keyword[default]
+  virtual double Area() const = 0;
+    ▸ keyword[virtual] type[double] definition[Area] keyword[const] literal[0]
+  const std::string& name() const { return name_; }
+    ▸ keyword[const] text[std] type[string] definition[name] keyword[const] flow[return] text[name_]
+
+ private:
+    ▸ keyword[private]
+  std::string name_;
+    ▸ text[std] type[string] property[name_]
+};
+
+class Circle final : public Shape {
+    ▸ keyword[class] definition[Circle] keyword[final] keyword[public] type[Shape]
+ public:
+    ▸ keyword[public]
+  Circle(double r) : Shape("circle"), r_(r) {}
+    ▸ definition[Circle] type[double] text[r] property[Shape] string["circle"] property[r_] text[r]
+  double Area() const override { return kPi * r_ * r_; }
+    ▸ type[double] definition[Area] keyword[const] keyword[override] flow[return] text[kPi] text[r_] text[r_]
+
+ private:
+    ▸ keyword[private]
+  double r_ = 1.0;
+    ▸ type[double] property[r_] literal[1.0]
+};
+
+/* 加起来，空的不算 */
+    ▸ comment[/* 加起来，空的不算 */]
+template <typename T>
+    ▸ keyword[template] keyword[typename] type[T]
+double Total(const std::vector<std::unique_ptr<T>>& all) {
+    ▸ type[double] definition[Total] keyword[const] text[std] type[vector] text[std] type[unique_ptr] type[T] text[all]
+  double sum = 0;
+    ▸ type[double] text[sum] literal[0]
+  for (const auto& one : all) {
+    ▸ flow[for] keyword[const] type[auto] text[one] text[all]
+    if (one == nullptr) continue;
+    ▸ flow[if] text[one] literal[nullptr] flow[continue]
+    sum += one->Area();
+    ▸ text[sum] text[one] function[Area]
+  }
+  return sum;
+    ▸ flow[return] text[sum]
+}
+
+int Run() {
+    ▸ type[int] definition[Run]
+  std::vector<std::unique_ptr<Shape>> all;
+    ▸ text[std] type[vector] text[std] type[unique_ptr] type[Shape] text[all]
+  all.push_back(std::make_unique<Circle>(2.5));
+    ▸ text[all] function[push_back] text[std] function[make_unique] type[Circle] literal[2.5]
+  auto count = static_cast<int>(all.size());
+    ▸ type[auto] text[count] function[static_cast] type[int] text[all] function[size]
+  try {
+    ▸ flow[try]
+    printf("%d: %.2f\n", count, Total(all));
+    ▸ function[printf] string["%d: %.2f] escape[\n] string["] text[count] function[Total] text[all]
+  } catch (const std::exception& e) {
+    ▸ flow[catch] keyword[const] text[std] type[exception] text[e]
+    return -1;
+    ▸ flow[return] literal[-1]
+  }
+  return 0;
+    ▸ flow[return] literal[0]
+}
+
+}  // namespace shapes
+    ▸ comment[// namespace shapes]

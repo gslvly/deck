@@ -27,9 +27,9 @@ func NewDock(app *application.App, settings *Settings) *Dock {
 	d := &Dock{app: app, settings: settings}
 	d.window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "dock", Title: "Deck 入口", URL: "/dock.html", Hidden: true,
-		Width: 200, Height: 40, MinWidth: 1, MinHeight: 1,
+		Width: 200, Height: 44, MinWidth: 1, MinHeight: 1,
 		Frameless: true, DisableResize: true, AlwaysOnTop: true,
-		BackgroundColour: application.NewRGB(17, 18, 20),
+		BackgroundColour: bodyColour,
 		Windows:          application.WindowsWindow{Theme: application.Dark, ExStyle: wsExTopmost | wsExToolWindow | wsExNoActivate},
 	})
 	d.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { e.Cancel() })
@@ -77,7 +77,7 @@ func (d *Dock) Reset() {
 }
 
 // Focus 拿键盘焦点，写回复时用。
-func (d *Dock) Focus() { withFocus(d.window.Focus) }
+func (d *Dock) Focus() { withFocus(func() { bringToFront(d.window) }) }
 
 func (d *Dock) place() {
 	d.work = d.workArea()

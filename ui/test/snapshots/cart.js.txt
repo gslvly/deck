@@ -1,0 +1,50 @@
+'use strict'
+    ▸ string['use strict']
+const fs = require('fs')
+    ▸ keyword[const] text[fs] function[require] string['fs']
+import { sum } from './math.js'
+    ▸ keyword[import] text[sum] keyword[from] string['./math.js']
+
+const RATE = 0.06
+    ▸ keyword[const] literal[RATE] literal[0.06]
+let total = 0
+    ▸ keyword[let] text[total] literal[0]
+
+/**
+    ▸ comment[/**]
+ * 算钱
+    ▸ comment[* 算钱]
+ * @param {number[]} prices
+    ▸ comment[*] keyword[@param] type[{number[]}] property[prices]
+ */
+    ▸ comment[*/]
+export function checkout(prices, { coupon = null, ...rest } = {}) {
+    ▸ keyword[export] keyword[function] definition[checkout] text[prices] text[coupon] literal[null] text[rest]
+  for (let i = 0; i < prices.length; i++) total += prices[i]
+    ▸ flow[for] keyword[let] text[i] literal[0] text[i] text[prices] property[length] text[i] text[total] text[prices] text[i]
+  const tax = (n) => n * RATE
+    ▸ keyword[const] definition[tax] text[n] text[n] literal[RATE]
+  return { total, tax: tax(total), ok: !!coupon?.valid, note: `共 ${prices.length} 件`, rest }
+    ▸ flow[return] text[total] property[tax] function[tax] text[total] property[ok] text[coupon] property[valid] property[note] string[`共] text[prices] property[length] string[件`] text[rest]
+}
+
+class Cart extends Map {
+    ▸ keyword[class] definition[Cart] keyword[extends] type[Map]
+  static empty = new Cart()
+    ▸ keyword[static] property[empty] keyword[new] type[Cart]
+  get size() { return super.size }
+    ▸ keyword[get] definition[size] flow[return] keyword[super] property[size]
+  async load(url) {
+    ▸ keyword[async] definition[load] text[url]
+    const res = await fetch(url, { method: 'POST' })
+    ▸ keyword[const] text[res] flow[await] function[fetch] text[url] property[method] string['POST']
+    if (!res.ok || typeof res === 'undefined') throw new TypeError('坏了')
+    ▸ flow[if] text[res] property[ok] keyword[typeof] text[res] string['undefined'] flow[throw] keyword[new] type[TypeError] string['坏了']
+    this.items = (await res.json()).filter(({ id }) => id !== undefined && /\w+/g.test(id))
+    ▸ keyword[this] property[items] flow[await] text[res] function[json] function[filter] text[id] text[id] literal[undefined] string[\w+] string[g] function[test] text[id]
+    delete this.old
+    ▸ keyword[delete] keyword[this] property[old]
+  }
+}
+module.exports = { Cart, sum }
+    ▸ keyword[module] property[exports] text[Cart] text[sum]

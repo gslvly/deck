@@ -5,6 +5,7 @@ import { autostartTest } from './selftest-autostart'
 import { dockTest } from './selftest-dock'
 import { explorerTest } from './selftest-explorer'
 import { foldersTest } from './selftest-folders'
+import { flat } from './selftest-light'
 import { markdownTest } from './selftest-markdown'
 import { previewTest } from './selftest-preview'
 import type { Session, Sessions } from './sessions'
@@ -18,6 +19,14 @@ const stat = (a: number[]) => {
 export const text = (s: Session) => {
   const b = s.view.term.buffer.active
   return Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? '').join('\n')
+}
+/** 点右上角的叉 */
+export const closeWindow = () => document.querySelector<HTMLElement>('.caption .close')!.click()
+/** 弹着的小窗：标题、说明，和按里面的哪个按钮 */
+export const dialog = {
+  get title() { return document.querySelector('dialog[open] h2')?.textContent ?? '' },
+  get detail() { return document.querySelector('dialog[open] p')?.textContent ?? '' },
+  press: (name: string) => [...document.querySelectorAll<HTMLElement>('dialog[open] button')].find((b) => b.textContent === name)!.click(),
 }
 export async function until(what: string, ok: () => boolean, ms = 15000) {
   for (const end = performance.now() + ms; !ok(); await sleep(10)) if (performance.now() > end) throw new Error(`等不到：${what}`)
@@ -56,6 +65,7 @@ export async function runSelfTest(part: string, bridge: Bridge, sessions: Sessio
     out.promptMs = Date.now() - started
     out.renderer = s.view.renderer
     out.size = `${term.cols}x${term.rows}`
+    if (flat()) throw new Error('标题栏没画出光')
     await sleep(1500)
 
     if (part === 'terminal') {

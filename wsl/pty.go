@@ -37,6 +37,9 @@ type aliveInfoItem struct {
 	Busy  bool    `json:"busy"`
 	Shell string  `json:"shell"`
 	Title string  `json:"title"` // terminal title set by the current foreground program, "" if none
+	// 前台程序自己报的状态（OSC 7501），没报过是空；Keys 见 ReadsKeys
+	Status string `json:"status"`
+	Keys   bool   `json:"keys"`
 }
 
 type ptySession struct {
@@ -61,6 +64,8 @@ type ptySession struct {
 	titleMu   sync.Mutex
 	title     string
 	titlePgid int
+
+	status programStatus
 
 	done chan struct{}
 }
@@ -184,6 +189,18 @@ func (s *ptySession) TitleFor(pgid int) string {
 	return s.title
 }
 
+// Hooked 表示这个会话里的 Claude Code 装了 hook，而且报过信号。
+func (s *ptySession) Hooked() bool {
+	s.signalMu.Lock()
+	defer s.signalMu.Unlock()
+	return !s.lastHookAt.IsZero()
+}
+
+// Status 是前台程序自己报的状态，没报过就是空。
+func (s *ptySession) Status() string {
+	return s.status.For(s.foregroundPgid())
+}
+
 type ptyManager struct {
 	home       string
 	shell      string
@@ -191,6 +208,7 @@ type ptyManager struct {
 	onData     func(sid int, data string)
 	onExit     func(sid int, code int, signal int)
 	onOSC      func(sid int, n oscNotification)
+	onStatus   func(sid int, resolved bool) // 程序报的状态变了；resolved：刚才在等用户，现在不等了
 
 	mu       sync.Mutex
 	nextSid  int
@@ -203,6 +221,7 @@ func newPTYManager(
 	onData func(sid int, data string),
 	onExit func(sid int, code int, signal int),
 	onOSC func(sid int, n oscNotification),
+	onStatus func(sid int, resolved bool),
 ) *ptyManager {
 	return &ptyManager{
 		home:       home,
@@ -211,6 +230,7 @@ func newPTYManager(
 		onData:     onData,
 		onExit:     onExit,
 		onOSC:      onOSC,
+		onStatus:   onStatus,
 		nextSid:    1,
 		sessions:   make(map[int]*ptySession),
 	}
@@ -290,6 +310,13 @@ func (m *ptyManager) readLoop(s *ptySession) {
 		})
 	)
 	osc.onTitle = s.SetTitle
+	osc.onStatus = func(state string, query bool) {
+		if query {
+			s.EnqueueWrite([]byte(statusQueryReply))
+		} else if changed, resolved := s.status.Set(state, s.foregroundPgid()); changed && m.onStatus != nil {
+			m.onStatus(s.sid, resolved)
+		}
+	}
 
 	flush := func() {
 		bufMu.Lock()

@@ -1,0 +1,94 @@
+package com.example.price;
+    ▸ keyword[package] text[com] text[example] text[price]
+
+import java.util.HashMap;
+    ▸ keyword[import] text[java] text[util] type[HashMap]
+import java.util.List;
+    ▸ keyword[import] text[java] text[util] type[List]
+import java.util.Map;
+    ▸ keyword[import] text[java] text[util] type[Map]
+
+/**
+    ▸ comment[/**]
+ * 价格缓存，过期了重新取。
+    ▸ comment[* 价格缓存，过期了重新取。]
+ *
+    ▸ comment[*]
+ * @param <K> 用什么查
+    ▸ comment[*] keyword[@param] comment[<] keyword[K] comment[> 用什么查]
+ * @see Map
+    ▸ comment[*] keyword[@see] type[Map]
+ */
+    ▸ comment[*/]
+public class PriceCache<K> implements AutoCloseable {
+    ▸ keyword[public] keyword[class] definition[PriceCache] type[K] keyword[implements] type[AutoCloseable]
+    private static final long EXPIRE_MS = 60_000L;
+    ▸ keyword[private] keyword[static] keyword[final] type[long] literal[EXPIRE_MS] literal[60_000L]
+    private final Map<K, Double> prices = new HashMap<>();
+    ▸ keyword[private] keyword[final] type[Map] type[K] type[Double] text[prices] keyword[new] type[HashMap]
+    private boolean closed = false;
+    ▸ keyword[private] type[boolean] text[closed] literal[false]
+
+    public PriceCache() {
+    ▸ keyword[public] definition[PriceCache]
+        super();
+    ▸ keyword[super]
+    }
+
+    /**
+    ▸ comment[/**]
+     * 没有就给默认值。
+    ▸ comment[* 没有就给默认值。]
+     *
+    ▸ comment[*]
+     * @param key 商品
+    ▸ comment[*] keyword[@param] property[key] comment[商品]
+     * @return 价格
+    ▸ comment[*] keyword[@return] comment[价格]
+     * @throws IllegalStateException 已经关了
+    ▸ comment[*] keyword[@throws] type[IllegalStateException] comment[已经关了]
+     */
+    ▸ comment[*/]
+    @Override
+    ▸ property[@Override]
+    public double find(K key, double fallback) {
+    ▸ keyword[public] type[double] definition[find] type[K] text[key] type[double] text[fallback]
+        if (closed) {
+    ▸ flow[if] text[closed]
+            throw new IllegalStateException("closed: " + key);
+    ▸ flow[throw] keyword[new] type[IllegalStateException] string["closed: "] text[key]
+        }
+        // 找不到不报错
+    ▸ comment[// 找不到不报错]
+        Double price = prices.get(key);
+    ▸ type[Double] text[price] text[prices] function[get] text[key]
+        return price == null ? fallback : price;
+    ▸ flow[return] text[price] literal[null] text[fallback] text[price]
+    }
+
+    public int total(List<K> keys) {
+    ▸ keyword[public] type[int] definition[total] type[List] type[K] text[keys]
+        int sum = 0;
+    ▸ type[int] text[sum] literal[0]
+        for (K key : keys) {
+    ▸ flow[for] type[K] text[key] text[keys]
+            sum += (int) find(key, 0.5);
+    ▸ text[sum] type[int] function[find] text[key] literal[0.5]
+        }
+        keys.forEach(k -> System.out.println("key\t" + k));
+    ▸ text[keys] function[forEach] text[k] type[System] property[out] function[println] string["key] escape[\t] string["] text[k]
+        return sum;
+    ▸ flow[return] text[sum]
+    }
+
+    @Override
+    ▸ property[@Override]
+    public void close() {
+    ▸ keyword[public] type[void] definition[close]
+        this.closed = true;
+    ▸ keyword[this] property[closed] literal[true]
+    }
+
+    enum Level { LOW, HIGH }
+    ▸ keyword[enum] definition[Level] literal[LOW] literal[HIGH]
+}

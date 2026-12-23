@@ -1,0 +1,52 @@
+@use 'sass:map';
+@use 'sass:color';
+@use './common' as *;
+@use '../config' with ($namespace: 'demo');
+
+// 尺寸表
+$sizes: (
+  'small': 24px,
+  'large': 40px,
+) !default;
+$types: map.deep-merge((primary: #409eff), common.$types) !default;
+
+@function size-of($name, $fallback: 32px) {
+  @if map.has-key($sizes, $name) {
+    @return map.get($sizes, $name);
+  } @else if $name == null { @return $fallback; }
+  @return math.div($fallback, 2);
+}
+
+%card { border-radius: 4px; }
+
+@mixin fade($time: 0.3s) {
+  transition: opacity $time ease-in-out;
+  @content;
+}
+
+/* 面板 */
+.#{$namespace}-panel {
+  @extend %card;
+  @include fade(0.2s) { opacity: 0.8; }
+  padding: size-of('small') calc(100% - #{$gap * 2});
+  background: rgba(0, 0, 0, 0.5) url('./bg.png') no-repeat;
+  color: color.mix(#fff, map.get($types, 'primary'), 20%);
+  --panel-gap: #{fade.$time};
+
+  &:hover,
+  &__title.is-active { color: var(--panel-color, red) !important; }
+  > .icon::before { content: '\201C'; }
+  @media (min-width: 768px) and (max-width: 1024px) { display: none; }
+
+  @each $name, $width in $sizes {
+    &--#{$name} { width: $width; }
+  }
+  @for $i from 1 through 3 {
+    .col-#{$i} { width: 100% / $i; }
+  }
+}
+
+@keyframes panel-in {
+  from { opacity: 0; }
+  60% { transform: translateY(-#{$gap}); }
+}

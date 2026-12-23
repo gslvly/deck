@@ -1,6 +1,6 @@
 // 自测资源管理器右键打开：带着文件夹启动、写和删菜单项、照菜单里的命令再启动一次。注册表写在单独的测试位置
 import type { Bridge } from './bridge'
-import { sleep, text, until } from './selftest'
+import { closeWindow, sleep, text, until } from './selftest'
 import type { Sessions } from './sessions'
 
 const ROOT = '/tmp/deck-web-explorer', LAST = `${ROOT}/last`, WSL = `${ROOT}/中文 目录`
@@ -47,7 +47,7 @@ export async function explorerTest(bridge: Bridge, sessions: Sessions, out: Reco
   const where = () => { const p = Promise.withResolvers<boolean>(); shown = p.resolve; bridge.send('test:where'); return p.promise }
   let shown = (_: boolean) => {}
   bridge.on('where', (e) => shown(e.main))
-  bridge.send('test:close')
+  closeWindow()
   await sleep(300)
   check('窗口没收起', !(await where()))
   const { distro } = await bridge.call<{ distro: string }>('hello')

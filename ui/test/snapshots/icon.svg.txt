@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+    ▸ type[svg] property[xmlns] string[http://www.w3.org/2000/svg] property[width] string[24] property[height] string[24] property[viewBox] string[0 0 24 24] property[fill] string[none] property[stroke] string[currentColor]
+  <title>铃铛</title>
+    ▸ type[title] text[铃铛] type[title]
+  <g stroke-width="2" stroke-linecap="round">
+    ▸ type[g] property[stroke-width] string[2] property[stroke-linecap] string[round]
+    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+    ▸ type[path] property[d] string[M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9]
+    <circle cx="12" cy="21" r="1.5" />
+    ▸ type[circle] property[cx] string[12] property[cy] string[21] property[r] string[1.5]
+  </g>
+    ▸ type[g]
+</svg>
+    ▸ type[svg]

@@ -1,0 +1,63 @@
+# 部署和服务
+    ▸ comment[# 部署和服务]
+apiVersion: apps/v1
+    ▸ property[apiVersion] string[apps/v1]
+kind: Deployment
+    ▸ property[kind] string[Deployment]
+metadata:
+    ▸ property[metadata]
+  name: orders
+    ▸ property[name] string[orders]
+  labels: &labels
+    ▸ property[labels] type[&labels]
+    app: orders
+    ▸ property[app] string[orders]
+    tier: "backend"
+    ▸ property[tier] string["backend"]
+spec:
+    ▸ property[spec]
+  replicas: 3
+    ▸ property[replicas] literal[3]
+  paused: false
+    ▸ property[paused] literal[false]
+  selector:
+    ▸ property[selector]
+    matchLabels: *labels
+    ▸ property[matchLabels] type[*labels]
+  template:
+    ▸ property[template]
+    spec:
+    ▸ property[spec]
+      containers:
+    ▸ property[containers]
+        - name: web
+    ▸ property[name] string[web]
+          image: registry.example.com/orders:1.4.2
+    ▸ property[image] string[registry.example.com/orders:1.4.2]
+          args: ["--port", "8080", '--verbose']
+    ▸ property[args] string["--port"] string["8080"] string['--verbose']
+          env:
+    ▸ property[env]
+            - name: TZ
+    ▸ property[name] string[TZ]
+              value: Asia/Shanghai
+    ▸ property[value] string[Asia/Shanghai]
+          resources: { limits: { cpu: 500m, memory: 256Mi } }
+    ▸ property[resources] property[limits] property[cpu] string[500m] property[memory] string[256Mi]
+          livenessProbe: null
+    ▸ property[livenessProbe] literal[null]
+---
+apiVersion: v1
+    ▸ property[apiVersion] string[v1]
+kind: ConfigMap
+    ▸ property[kind] string[ConfigMap]
+data:
+    ▸ property[data]
+  run.sh: |
+    ▸ property[run.sh] string[|]
+    echo "启动"
+    ▸ string[echo "启动"]
+    exec ./orders
+    ▸ string[exec ./orders]
+  ratio: 0.75
+    ▸ property[ratio] literal[0.75]

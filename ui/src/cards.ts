@@ -1,14 +1,27 @@
 // 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起。只报告用户点了什么
-import type { SessionState } from './bridge'
+import type { Alert, SessionState } from './bridge'
+import { icon, iconButton, type IconName } from './icons'
 import { el, label } from './label'
-import { glyph } from './matrix'
+import { lamp, light } from './lamp'
+import { scatter } from './light/dust'
+import type { Point } from './light/route'
 
 export type Action = 'open' | 'dismiss' | 'approve' | 'deny' | 'reply'
 
 const DONE_MS = 8000
-const LEAVE_MS = 200 // 和 dock.css 里 .card.leave 的时长一致
+const LEAVE_MS = 440 // 光点飞完要这么久，窗口等它走完再缩
 
-interface Card { key: string; el: HTMLElement; timer?: number; stop?: () => void }
+/** Claude 补来的通知只有这两句笼统的话，没说是什么事 */
+const VAGUE: Record<string, string> = { 'Claude needs your permission': '有事要你确认', 'Claude Code needs your input': '有张表要你填' }
+
+/** 要执行的内容；改文件时去掉的和加上的分开颜色 */
+function code({ tool, detail = '' }: Alert) {
+  const box = el('div', 'code'), diff: Record<string, string> = { '-': 'del', '+': 'add' }
+  box.append(...detail.split('\n').map((line) => el('div', line.startsWith('⋯') ? 'more' : tool === 'Edit' ? diff[line[0]!] : '', line)))
+  return box
+}
+
+interface Card { key: string; el: HTMLElement; dot: HTMLElement; timer?: number; stop?: () => void }
 
 export class Cards {
   onAction = (_sid: number, _a: Action, _text?: string) => {}
@@ -17,33 +30,37 @@ export class Cards {
   /** 内容高度可能变了 */
   onLayout = () => {}
   private cards = new Map<number, Card>()
+  /** 用户自己收起的，不用化成光点 */
+  private dismissed = new Set<number>()
 
-  constructor(private host: HTMLElement) {}
+  /** home 给出处理完的卡片飞去哪 */
+  constructor(private host: HTMLElement, private home: () => Point) {}
 
   /** 正在滑出去的也算，窗口要等它走完再缩 */
   get size() { return this.host.childElementCount }
 
-  /** 对齐到最新状态；没变的卡片不动，免得打断正在写的回复 */
+  /** 对齐到最新状态；没变的卡片只管灯，别的不动，免得打断正在写的回复 */
   sync(list: SessionState[]) {
     const wanted = new Map(list.filter((s) => s.card && s.alert).map((s) => [s.sid, s]))
     for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.leave(sid)
     for (const [sid, s] of wanted) {
-      const key = JSON.stringify(s.alert)
-      if (this.cards.get(sid)?.key === key) continue
+      const key = JSON.stringify(s.alert), old = this.cards.get(sid)
+      if (old?.key === key) { light(old.dot, s); continue }
       this.remove(sid)
-      const card: Card = { key, el: this.build(s) }
+      const dot = lamp(s), card: Card = { key, el: this.build(s, dot), dot }
       this.cards.set(sid, card)
       this.host.append(card.el)
       if (s.alert!.kind === 'done') this.expire(sid, card)
     }
   }
 
-  /** 滑出去再移除。用计时器而不是等动画结束：窗口被挡住时动画会停 */
+  /** 化成光点飞走再移除。用计时器而不是等动画结束：窗口被挡住时动画会停 */
   private leave(sid: number) {
     const c = this.cards.get(sid)!
     clearTimeout(c.timer)
     this.cards.delete(sid)
     c.el.inert = true
+    if (!this.dismissed.delete(sid)) void scatter(c.el, { to: this.home(), color: getComputedStyle(c.el).getPropertyValue('--k'), ms: LEAVE_MS, count: 420 })
     c.el.classList.add('leave')
     setTimeout(() => { c.el.remove(); this.onLayout() }, LEAVE_MS)
   }
@@ -59,7 +76,7 @@ export class Cards {
   private expire(sid: number, card: Card) {
     const life = el('div', 'life')
     life.style.animationDuration = `${DONE_MS}ms`
-    const start = () => { card.timer = setTimeout(() => this.onAction(sid, 'dismiss'), DONE_MS); card.el.append(life) }
+    const start = () => { card.timer = setTimeout(() => this.dismiss(sid), DONE_MS); card.el.append(life) }
     const stop = () => { clearTimeout(card.timer); life.remove() }
     card.stop = stop
     card.el.onmouseenter = stop
@@ -67,28 +84,36 @@ export class Cards {
     start()
   }
 
-  private build(s: SessionState) {
-    const a = s.alert!
-    const approval = a.kind === 'approval'
-    const permission = approval && a.subtype !== 'elicitation_dialog'
+  private dismiss(sid: number) {
+    this.dismissed.add(sid)
+    this.onAction(sid, 'dismiss')
+  }
+
+  private build(s: SessionState, dot: HTMLElement) {
+    const a = s.alert!, approval = a.kind === 'approval'
+    // 看得清在批什么才给「允许」。提问、计划、同时来的几件事不是同意不同意，只能去终端里选
+    const decidable = approval && !!a.detail && a.subtype !== 'elicitation'
     const card = el('div', `card ${a.kind}`)
-    const x = el('button', 'close', '×')
-    x.title = '收起'
-    x.onclick = () => this.onAction(s.sid, 'dismiss')
+    const x = iconButton('close', '收起', { className: 'close' })
+    x.onclick = () => this.dismiss(s.sid)
     const row = el('div', 'row')
-    const button = (text: string, fn: () => void, cls = '') => {
-      const b = el('button', cls, text)
+    /** 最可能按的那个一直带字，别的平时只有图标 */
+    const button = (picture: IconName, text: string, fn: () => void, main = false) => {
+      const b = main ? el('button', 'key ok') : iconButton(picture, text, { say: true })
+      if (main) b.append(icon(picture), el('span', '', text))
       b.onclick = fn
       row.append(b)
     }
-    if (permission) {
-      button('允许', () => this.onAction(s.sid, 'approve'), 'ok')
-      button('拒绝', () => this.onAction(s.sid, 'deny'))
+    if (decidable) {
+      button('check', '允许', () => this.onAction(s.sid, 'approve'), true)
+      button('deny', '拒绝', () => this.onAction(s.sid, 'deny'))
     }
-    if (permission || !approval) button('回复', () => this.reply(s.sid, card, row))
-    button('查看', () => this.onAction(s.sid, 'open'))
-    card.append(glyph(a.kind), x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`),
-      el('p', '', [a.tool, a.detail || a.message].filter(Boolean).join('：')), row)
+    if (decidable || !approval) button('reply', '回复', () => this.reply(s.sid, card, row))
+    button('open', '查看', () => this.onAction(s.sid, 'open'), approval && !decidable)
+    card.append(dot, x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`))
+    if (a.message) card.append(el('p', '', VAGUE[a.message] ?? a.message))
+    if (approval) card.append(a.detail ? code(a) : el('p', 'hint', '具体内容去终端里看'))
+    card.append(row)
     return card
   }
 

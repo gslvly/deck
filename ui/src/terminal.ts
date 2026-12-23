@@ -5,10 +5,12 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 
+/** 底色就是 base.css 的 --screen；十六种颜色和代码配色同一套 */
 const THEME = {
-  background: '#0c0c0c', foreground: '#cccccc', cursor: '#ffffff', cursorAccent: '#0c0c0c', selectionBackground: '#3a6ea580',
-  black: '#0c0c0c', red: '#c50f1f', green: '#13a10e', yellow: '#c19c00', blue: '#0037da', magenta: '#881798', cyan: '#3a96dd', white: '#cccccc',
-  brightBlack: '#767676', brightRed: '#e74856', brightGreen: '#16c60c', brightYellow: '#f9f1a5', brightBlue: '#3b78ff', brightMagenta: '#b4009e', brightCyan: '#61d6d6', brightWhite: '#f2f2f2',
+  background: '#07090d', foreground: '#cdd6df', cursor: '#7db8ff', cursorAccent: '#07090d', selectionBackground: '#7db8ff40',
+  black: '#1f2530', red: '#f2777a', green: '#6fd58a', yellow: '#e8c267', blue: '#69a9ff', magenta: '#c09cf2', cyan: '#5bd0c2', white: '#cdd6df',
+  brightBlack: '#727d8e', brightRed: '#ff9a96', brightGreen: '#93e8a8', brightYellow: '#f5dc93', brightBlue: '#93c4ff', brightMagenta: '#d8befa', brightCyan: '#8be6da', brightWhite: '#f4f8fb',
+  scrollbarSliderBackground: '#ffffff24', scrollbarSliderHoverBackground: '#ffffff47', scrollbarSliderActiveBackground: '#ffffff47',
 }
 
 export class TerminalView {

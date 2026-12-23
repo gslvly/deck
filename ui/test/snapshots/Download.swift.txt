@@ -1,0 +1,85 @@
+import Foundation
+    ▸ keyword[import] type[Foundation]
+
+/// 下载的状态
+    ▸ comment[/// 下载的状态]
+enum DownloadState: Equatable {
+    ▸ keyword[enum] definition[DownloadState] type[Equatable]
+    case waiting
+    ▸ keyword[case] literal[waiting]
+    case running(progress: Double)
+    ▸ keyword[case] literal[running] text[progress] type[Double]
+    case failed(message: String)
+    ▸ keyword[case] literal[failed] text[message] type[String]
+}
+
+protocol DownloadDelegate: AnyObject {
+    ▸ keyword[protocol] definition[DownloadDelegate] type[AnyObject]
+    func download(_ item: Download, didChange state: DownloadState)
+    ▸ keyword[func] definition[download] text[_] text[item] type[Download] text[didChange] text[state] type[DownloadState]
+}
+
+final class Download {
+    ▸ keyword[final] keyword[class] definition[Download]
+    static let maxRetry = 3
+    ▸ keyword[static] keyword[let] property[maxRetry] literal[3]
+    private let url: URL
+    ▸ keyword[private] keyword[let] property[url] type[URL]
+    private(set) var state: DownloadState = .waiting
+    ▸ keyword[private] keyword[set] keyword[var] property[state] type[DownloadState] literal[waiting]
+    weak var delegate: DownloadDelegate?
+    ▸ keyword[weak] keyword[var] property[delegate] type[DownloadDelegate]
+
+    init(url: URL) {
+    ▸ keyword[init] text[url] type[URL]
+        self.url = url
+    ▸ keyword[self] property[url] text[url]
+    }
+
+    // 失败了隔一会儿再试
+    ▸ comment[// 失败了隔一会儿再试]
+    @discardableResult
+    ▸ property[@discardableResult]
+    func start(retry: Int = 0) async throws -> Data {
+    ▸ keyword[func] definition[start] text[retry] type[Int] literal[0] keyword[async] keyword[throws] type[Data]
+        guard retry < Download.maxRetry else {
+    ▸ flow[guard] text[retry] type[Download] property[maxRetry] flow[else]
+            throw URLError(.timedOut)
+    ▸ flow[throw] type[URLError] literal[timedOut]
+        }
+        do {
+    ▸ flow[do]
+            let (data, response) = try await URLSession.shared.data(from: url)
+    ▸ keyword[let] text[data] text[response] flow[try] flow[await] type[URLSession] property[shared] function[data] property[from] text[url]
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+    ▸ flow[if] keyword[let] text[http] text[response] keyword[as?] type[HTTPURLResponse] text[http] property[statusCode] literal[200]
+                print("状态不对：\(http.statusCode)\n")
+    ▸ function[print] string["状态不对：] text[http] property[statusCode] escape[\n] string["]
+                return try await start(retry: retry + 1)
+    ▸ flow[return] flow[try] flow[await] function[start] property[retry] text[retry] literal[1]
+            }
+            state = .running(progress: 1.0)
+    ▸ text[state] literal[running] property[progress] literal[1.0]
+            return data
+    ▸ flow[return] text[data]
+        } catch {
+    ▸ flow[catch]
+            state = .failed(message: error.localizedDescription)
+    ▸ text[state] literal[failed] property[message] text[error] property[localizedDescription]
+            delegate?.download(self, didChange: state)
+    ▸ text[delegate] function[download] keyword[self] property[didChange] text[state]
+            throw error
+    ▸ flow[throw] text[error]
+        }
+    }
+}
+
+#if os(macOS)
+    ▸ keyword[#if os] text[macOS]
+extension Download {
+    ▸ keyword[extension] type[Download]
+    var isDone: Bool { state == .running(progress: 1.0) }
+    ▸ keyword[var] property[isDone] type[Bool] text[state] literal[running] property[progress] literal[1.0]
+}
+#endif
+    ▸ keyword[#endif]

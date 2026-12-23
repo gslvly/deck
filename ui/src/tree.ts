@@ -1,5 +1,8 @@
 // 目录树里的一个节点，根节点就是工作台。展开时才读目录，展开着就跟着磁盘更新
-import { el } from './label'
+import { fileIcon, folderIcon } from './file-icons'
+import { iconButton } from './icons'
+import { arrange, el } from './label'
+import { scatter } from './light/dust'
 import type { DirWatch } from './watch'
 
 export interface Entry { n: string; d: boolean; h: boolean }
@@ -12,37 +15,55 @@ export interface TreeHost {
   onTerminal(path: string): void
   onFile(path: string): void
   onMenu(node: TreeNode, e: MouseEvent): void
+  /** 鼠标在这一行按下，左右键都算；按在行里的按钮上不算 */
+  onSelect(node: TreeNode): void
 }
 
 export class TreeNode {
-  readonly el = el('div')
+  private static nodes = new WeakMap<Element, TreeNode>()
+  /** 页面上的一处属于哪个节点：在某一行上就是那一行，在展开的内容里就是那个文件夹 */
+  static at(e: Element | null): TreeNode | undefined {
+    for (; e; e = e.parentElement) if (this.nodes.has(e)) return this.nodes.get(e)
+    return undefined
+  }
+
+  readonly el: HTMLElement
   readonly row = el('div', 'row')
-  private kids = el('div')
+  /** 文件夹的图标也是开关：点它只展开、收起，不切工作台 */
+  readonly icon: SVGSVGElement
+  private kids = el('div', 'kids')
   private children: TreeNode[] = []
   private open = false
   private failed = false
   private seq = 0
   private reveal = ''
   private reload = () => void this.load()
+  private depth: number
 
-  constructor(private host: TreeHost, readonly path: string, name: string, readonly dir: boolean, hidden = false, private depth = 0) {
+  constructor(private host: TreeHost, readonly path: string, name: string, readonly dir: boolean, hidden = false, readonly parent?: TreeNode) {
+    this.depth = parent ? parent.depth + 1 : 0
+    this.el = el('div', dir ? 'node' : 'node file')
+    this.el.style.setProperty('--depth', String(this.depth))
     this.row.title = path
-    this.row.style.setProperty('--depth', String(depth))
     this.row.classList.toggle('dim', hidden)
-    const arrow = el('span', dir ? 'arrow' : 'arrow none')
-    this.row.append(arrow, el('span', 'name', name))
-    this.el.append(this.row, this.kids)
+    this.icon = dir ? folderIcon() : fileIcon(name)
+    this.row.append(this.icon, el('span', 'name', name))
+    this.el.append(this.row, ...(dir ? [this.kids] : []))
+    TreeNode.nodes.set(this.el, this)
     // 不抢终端的焦点
-    this.row.onmousedown = (e) => e.preventDefault()
+    this.row.onmousedown = (e) => {
+      e.preventDefault()
+      if (!(e.target as Element).closest('button')) host.onSelect(this)
+    }
     this.row.oncontextmenu = (e) => host.onMenu(this, e)
     if (!dir) {
       this.row.onclick = () => host.onFile(path)
       return
     }
-    const term = Object.assign(el('button', 'act', '>_'), { title: '在这里开终端' })
+    const term = iconButton('terminal', '在这里开终端', { className: 'act' })
     term.onclick = (e) => { e.stopPropagation(); host.onTerminal(path) }
     this.row.append(term)
-    arrow.onclick = (e) => { e.stopPropagation(); this.toggle() }
+    this.icon.onclick = (e) => { e.stopPropagation(); this.toggle() }
     this.row.onclick = () => { if (!host.onPick(this)) this.toggle() }
   }
 
@@ -51,13 +72,14 @@ export class TreeNode {
     if (!open) this.pause()
     this.open = open
     this.row.classList.toggle('open', open)
-    this.kids.hidden = !open
+    this.unfold()
     if (open) this.resume()
   }
 
   /** 展开，在最上面插一行，比如新建时填名字的 */
   insert(row: HTMLElement) {
     this.toggle(true)
+    row.classList.add('node')
     row.style.setProperty('--depth', String(this.depth + 1))
     this.row.after(row) // 不放进 kids：磁盘一有变化那里会重排，输入框就丢了焦点
   }
@@ -84,6 +106,9 @@ export class TreeNode {
     this.children.forEach((c) => c.resume())
   }
 
+  /** 有东西可看才展开，第一次展开时要等读到了 */
+  private unfold() { this.kids.classList.toggle('out', this.open && !!this.kids.firstChild) }
+
   private async load() {
     const seq = ++this.seq
     try {
@@ -103,15 +128,16 @@ export class TreeNode {
     this.children = entries.map((e) => {
       const path = `${this.path.replace(/\/$/, '')}/${e.n}`
       const c = old.get(path)
-      if (c?.dir !== e.d) return new TreeNode(this.host, path, e.n, e.d, e.h, this.depth + 1)
+      if (c?.dir !== e.d) return new TreeNode(this.host, path, e.n, e.d, e.h, this)
       old.delete(path)
       if (c.open && c.failed) this.host.watch.renew(path)
       return c
     })
     old.forEach((c) => c.pause())
+    if (old.size <= 3) for (const c of old.values()) if (c.row.offsetParent) void scatter(c.row.querySelector('.name')!) // 删掉一两个时化成光点，一大批的不用
     if (!entries.length) return this.note('空文件夹')
-    const els = this.children.map((c) => c.el)
-    if (els.length !== this.kids.children.length || els.some((x, i) => x !== this.kids.children[i])) this.kids.replaceChildren(...els)
+    arrange(this.kids, this.children.map((c) => c.el))
+    this.unfold()
     if (this.reveal) this.children.find((c) => c.path === this.reveal)?.row.scrollIntoView({ block: 'nearest' })
     this.reveal = ''
   }
@@ -120,5 +146,6 @@ export class TreeNode {
     const n = el('div', 'note', text)
     n.style.setProperty('--depth', String(this.depth + 1))
     this.kids.replaceChildren(n)
+    this.unfold()
   }
 }

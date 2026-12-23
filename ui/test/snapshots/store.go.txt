@@ -1,0 +1,87 @@
+// Package store 存东西
+    ▸ comment[// Package store 存东西]
+package store
+    ▸ keyword[package] text[store]
+
+import (
+    ▸ keyword[import]
+	"errors"
+    ▸ string["errors"]
+	"fmt"
+    ▸ string["fmt"]
+	stdsync "sync"
+    ▸ text[stdsync] string["sync"]
+)
+
+const maxItems = 100
+    ▸ keyword[const] text[maxItems] literal[100]
+
+var ErrFull = errors.New("满了")
+    ▸ keyword[var] text[ErrFull] text[errors] function[New] string["满了"]
+
+type Item struct {
+    ▸ keyword[type] definition[Item] keyword[struct]
+	ID   int64 `json:"id"`
+    ▸ property[ID] type[int64] string[`json:"id"`]
+	Name string
+    ▸ property[Name] type[string]
+	Tags []string
+    ▸ property[Tags] type[string]
+}
+
+type Finder interface {
+    ▸ keyword[type] definition[Finder] keyword[interface]
+	Find(id int64) (*Item, error)
+    ▸ definition[Find] text[id] type[int64] type[Item] type[error]
+}
+
+type Store[T any] struct {
+    ▸ keyword[type] definition[Store] text[T] type[any] keyword[struct]
+	mu    stdsync.Mutex
+    ▸ property[mu] text[stdsync] type[Mutex]
+	items map[int64]T
+    ▸ property[items] keyword[map] type[int64] type[T]
+}
+
+/* 加一个 */
+    ▸ comment[/* 加一个 */]
+func (s *Store[T]) Add(id int64, item T) (err error) {
+    ▸ keyword[func] text[s] type[Store] type[T] definition[Add] text[id] type[int64] text[item] type[T] text[err] type[error]
+	s.mu.Lock()
+    ▸ text[s] property[mu] function[Lock]
+	defer s.mu.Unlock()
+    ▸ flow[defer] text[s] property[mu] function[Unlock]
+	if len(s.items) >= maxItems {
+    ▸ flow[if] function[len] text[s] property[items] text[maxItems]
+		return ErrFull
+    ▸ flow[return] text[ErrFull]
+	}
+	s.items[id] = item
+    ▸ text[s] property[items] text[id] text[item]
+	return nil
+    ▸ flow[return] literal[nil]
+}
+
+func Names(items ...Item) []string {
+    ▸ keyword[func] definition[Names] text[items] type[Item] type[string]
+	out := make([]string, 0, len(items))
+    ▸ text[out] function[make] type[string] literal[0] function[len] text[items]
+	for i, it := range items {
+    ▸ flow[for] text[i] text[it] flow[range] text[items]
+		switch {
+    ▸ flow[switch]
+		case it.ID == 0, it.Name == "":
+    ▸ flow[case] text[it] property[ID] literal[0] text[it] property[Name] string[""]
+			continue
+    ▸ flow[continue]
+		default:
+    ▸ flow[default]
+			out = append(out, fmt.Sprintf("%d\t%s", i, it.Name))
+    ▸ text[out] function[append] text[out] text[fmt] function[Sprintf] string["%d] escape[\t] string[%s"] text[i] text[it] property[Name]
+		}
+	}
+	go func() { ch := make(chan rune, 1); ch <- 'x' }()
+    ▸ flow[go] keyword[func] text[ch] function[make] keyword[chan] type[rune] literal[1] text[ch] string['x']
+	return out
+    ▸ flow[return] text[out]
+}

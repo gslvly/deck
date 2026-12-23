@@ -1,0 +1,87 @@
+# frozen_string_literal: true
+    ▸ comment[# frozen_string_literal: true]
+
+require "date"
+    ▸ keyword[require] string["date"]
+require_relative "store"
+    ▸ keyword[require_relative] string["store"]
+
+module Report
+    ▸ keyword[module] definition[Report]
+  class Order < Store::Record
+    ▸ keyword[class] definition[Order] type[Store] type[Record]
+    include Comparable
+    ▸ keyword[include] type[Comparable]
+    attr_reader :id, :total
+    ▸ keyword[attr_reader] literal[:id] literal[:total]
+
+    LIMIT = 50
+    ▸ literal[LIMIT] literal[50]
+    PATTERN = /\A[A-Z]{2}-\d+\z/i
+    ▸ literal[PATTERN] string[/] escape[\A] string[[A-Z]{2}-] escape[\d] string[+] escape[\z] string[/i]
+
+    def initialize(id, total: 0, paid_at: nil)
+    ▸ keyword[def] definition[initialize] text[id] text[total] literal[0] text[paid_at] literal[nil]
+      super()
+    ▸ keyword[super]
+      @id = id
+    ▸ property[@id] text[id]
+      @total = total
+    ▸ property[@total] text[total]
+      @paid_at = paid_at
+    ▸ property[@paid_at] text[paid_at]
+    end
+    ▸ keyword[end]
+
+    def self.find(id)
+    ▸ keyword[def] keyword[self] definition[find] text[id]
+      raise ArgumentError, "编号不对：#{id}" unless id.match?(PATTERN)
+    ▸ flow[raise] type[ArgumentError] string["编号不对：] text[id] string["] flow[unless] text[id] function[match?] literal[PATTERN]
+
+      new(id, total: 12.5)
+    ▸ function[new] text[id] property[total] literal[12.5]
+    end
+    ▸ keyword[end]
+
+    def paid?
+    ▸ keyword[def] definition[paid?]
+      !@paid_at.nil? && @paid_at <= Date.today
+    ▸ property[@paid_at] function[nil?] property[@paid_at] type[Date] function[today]
+    end
+    ▸ keyword[end]
+
+    def <=>(other)
+    ▸ keyword[def] definition[<=>] text[other]
+      total <=> other.total
+    ▸ text[total] text[other] function[total]
+    end
+    ▸ keyword[end]
+  end
+    ▸ keyword[end]
+
+  # 按月汇总
+    ▸ comment[# 按月汇总]
+  def self.by_month(orders)
+    ▸ keyword[def] keyword[self] definition[by_month] text[orders]
+    groups = orders.select(&:paid?).group_by { |order| order.id[0, 2] }
+    ▸ text[groups] text[orders] function[select] literal[:paid?] function[group_by] text[order] text[order] function[id] literal[0] literal[2]
+    groups.each do |month, list|
+    ▸ text[groups] function[each] keyword[do] text[month] text[list]
+      sum = list.sum(&:total)
+    ▸ text[sum] text[list] function[sum] literal[:total]
+      puts "#{month}\t#{sum}" if sum > Order::LIMIT
+    ▸ function[puts] string["] text[month] escape[\t] text[sum] string["] flow[if] text[sum] type[Order] literal[LIMIT]
+    end
+    ▸ keyword[end]
+    { count: orders.size, kinds: %w[new paid], state: :done }
+    ▸ property[count] text[orders] function[size] property[kinds] string[%w[new paid]] property[state] literal[:done]
+  rescue StandardError => e
+    ▸ flow[rescue] type[StandardError] text[e]
+    warn e.message
+    ▸ function[warn] text[e] function[message]
+    false
+    ▸ literal[false]
+  end
+    ▸ keyword[end]
+end
+    ▸ keyword[end]

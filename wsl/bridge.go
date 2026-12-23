@@ -141,6 +141,12 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 			_ = b.sender.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig})
 		},
 		b.handleOSCSignal,
+		func(sid int, resolved bool) {
+			if resolved {
+				_ = b.sender.Send(sidEvent{Type: "resolved", Sid: sid})
+			}
+			_ = b.sender.Send(sidEvent{Type: "status", Sid: sid})
+		},
 	)
 
 	return b, nil
@@ -215,7 +221,7 @@ loop:
 			if err := json.Unmarshal(line, &req); err != nil {
 				continue
 			}
-			b.dispatch(req)
+			b.dispatch(ctx, req)
 		}
 	}
 
@@ -242,7 +248,7 @@ func (b *Bridge) hello() helloResult {
 	}
 }
 
-func (b *Bridge) dispatch(req Request) {
+func (b *Bridge) dispatch(ctx context.Context, req Request) {
 	switch req.Method {
 	// Ordered fast methods run inline to preserve causality (spawn -> write -> resize -> kill, watch -> unwatch).
 	case "hello":
@@ -317,6 +323,18 @@ func (b *Bridge) dispatch(req Request) {
 			b.sender.SendResult(r.ID, res)
 		}(req)
 
+	case "format":
+		b.wg.Add(1)
+		go func(r Request) {
+			defer b.wg.Done()
+			res, err := formatText(ctx, b.cfg.Home, r.Path, r.Text)
+			if err != nil {
+				b.sender.SendError(r.ID, err.Error())
+				return
+			}
+			b.sender.SendResult(r.ID, res)
+		}(req)
+
 	case "create":
 		b.wg.Add(1)
 		go func(r Request) {
@@ -334,6 +352,18 @@ func (b *Bridge) dispatch(req Request) {
 		go func(r Request) {
 			defer b.wg.Done()
 			res, err := copyInto(b.cfg.Home, r.Srcs, r.Path)
+			if err != nil {
+				b.sender.SendError(r.ID, err.Error())
+				return
+			}
+			b.sender.SendResult(r.ID, res)
+		}(req)
+
+	case "clip":
+		b.wg.Add(1)
+		go func(r Request) {
+			defer b.wg.Done()
+			res, err := b.trash.ForClipboard(r.Path)
 			if err != nil {
 				b.sender.SendError(r.ID, err.Error())
 				return
@@ -390,6 +420,10 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 		return
 	}
 	s.MarkHookSignal(time.Now())
+	// 子代理还在等审批时主线程也会停下来，别让「已完成」把待审批冲掉
+	if pkt.Kind == "done" && s.Status() == statusBlocked {
+		return
+	}
 	_ = b.sender.Send(signalEvent{
 		Type:    "signal",
 		Sid:     pkt.Sid,
@@ -411,6 +445,20 @@ func (b *Bridge) handleOSCSignal(sid int, n oscNotification) {
 	// Suppress fallback OSC notification when a Claude hook already signaled this session recently.
 	if s.RecentlyHooked(time.Now(), b.cfg.OSCDedupeWindow) {
 		return
+	}
+	if n.Message == claudeIdleMessage {
+		if s.Hooked() { // Stop 已经报过「已完成」了
+			return
+		}
+		n.Kind = "done"
+	}
+	// 程序自己报了状态就以它为准：通知正文常常是回答的开头，里面有「确认」不等于在等审批
+	switch s.Status() {
+	case "":
+	case statusBlocked:
+		n.Kind = "approval"
+	default:
+		n.Kind = "done"
 	}
 	_ = b.sender.Send(signalEvent{
 		Type:    "signal",

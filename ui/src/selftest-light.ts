@@ -1,0 +1,48 @@
+// 自测看得见的光：标题栏画出来没有、颜色跟着状态变没有、目录树里的线流到指着的那行没有
+import { until } from './selftest'
+
+type Rgb = [number, number, number]
+const bar = () => document.querySelector<HTMLElement>('#top')!
+
+/** 标题栏上一块地方的平均颜色，连着看几帧，取最亮的。
+ *  画布交给屏幕以后就空了，得等这一帧都画完、还没交出去时读：每帧动一下探针的大小，浏览器正好在那时候通知 */
+function sample(x: number, y: number, w: number, h: number) {
+  const canvas = bar().querySelector('canvas')!, k = devicePixelRatio, c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!
+  const { promise, resolve } = Promise.withResolvers<Rgb>()
+  let best: Rgb = [0, 0, 0], left = 20
+  const probe = document.body.appendChild(document.createElement('i'))
+  probe.style.cssText = 'position: fixed; height: 1px;'
+  const nudge = () => { probe.style.width = `${1 + (left % 2)}px` }
+  const drawn = new ResizeObserver(() => {
+    c.clearRect(0, 0, w, h)
+    c.drawImage(canvas, x * k, y * k, w * k, h * k, 0, 0, w, h)
+    const { data } = c.getImageData(0, 0, w, h), sum: Rgb = [0, 0, 0]
+    for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[(i % 4) as 0 | 1 | 2] += (data[i]! * data[i - (i % 4) + 3]!) / 255
+    const now = sum.map((v) => Math.round(v / (w * h))) as Rgb
+    if (bright(now) > bright(best)) best = now
+    if (left--) return void requestAnimationFrame(nudge)
+    drawn.disconnect()
+    probe.remove()
+    resolve(best)
+  })
+  nudge()
+  drawn.observe(probe)
+  return promise
+}
+/** 左上角那个圈 */
+export const ring = () => sample(12, 8, 28, 28)
+export const glowOf = (e: HTMLElement) => { const r = e.getBoundingClientRect(); return sample(Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)) }
+export const bright = ([r, g, b]: Rgb) => r + g + b
+/** 显卡画不了，换成了不带光的样子 */
+export const flat = () => bar().classList.contains('flat')
+
+/** 鼠标指着一行：底块过去，光丝的末梢停在它的图标左边 */
+export async function vineTest(row: HTMLElement) {
+  const trees = document.getElementById('trees')!, line = trees.querySelector('.vine .line')!
+  row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+  await until('光丝流到指着的那行', () => {
+    const end = /L([\d.]+) ([\d.]+)$/.exec(line.getAttribute('d') ?? ''), icon = row.querySelector('.icon')!.getBoundingClientRect(), box = trees.getBoundingClientRect()
+    const shown = ['.vine', '.glide'].every((c) => trees.querySelector(c)!.classList.contains('on'))
+    return shown && !!end && Math.abs(Number(end[2]) - (icon.y + icon.height / 2 - box.y + trees.scrollTop)) < 2 && Math.abs(Number(end[1]) - (icon.x - box.x)) < 6
+  }, 3000)
+}

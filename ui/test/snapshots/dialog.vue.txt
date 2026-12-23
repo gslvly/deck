@@ -1,0 +1,105 @@
+<template>
+    ▸ type[template]
+  <div v-show="visible" class="dialog" @keydown.esc="$emit('close')">
+    ▸ type[div] property[v-show] text[visible] property[class] string["dialog"] property[keydown] property[esc] function[$emit] string['close']
+    <header :style="{ width: width + 'px' }">
+    ▸ type[header] property[style] property[width] text[width] string['px']
+      <strong>{{ title }}</strong>
+    ▸ type[strong] text[title] type[strong]
+      <button type="button" :disabled="saving" @click="close">关闭</button>
+    ▸ type[button] property[type] string["button"] property[disabled] text[saving] property[click] text[close] text[关闭] type[button]
+    </header>
+    ▸ type[header]
+    <form @submit.prevent="submit">
+    ▸ type[form] property[submit] property[prevent] text[submit]
+      <label v-for="field in fields" :key="field.name">
+    ▸ type[label] flow[v-for] text[field] keyword[in] text[fields] property[key] text[field] property[name]
+        {{ field.label }}
+    ▸ text[field] property[label]
+        <input v-model="form[field.name]" :type="field.type" />
+    ▸ type[input] property[v-model] text[form] text[field] property[name] property[type] text[field] property[type]
+      </label>
+    ▸ type[label]
+      <p v-if="error" class="error" v-html="error"></p>
+    ▸ type[p] flow[v-if] text[error] property[class] string["error"] property[v-html] text[error] type[p]
+      <p v-else>填好后点保存</p>
+    ▸ type[p] flow[v-else] text[填好后点保存] type[p]
+    </form>
+    ▸ type[form]
+  </div>
+    ▸ type[div]
+</template>
+    ▸ type[template]
+
+<script>
+    ▸ type[script]
+import { request } from '../api'
+    ▸ keyword[import] text[request] keyword[from] string['../api']
+
+export default {
+    ▸ keyword[export] keyword[default]
+  name: 'EditDialog',
+    ▸ property[name] string['EditDialog']
+  props: { title: { type: String, default: '编辑' }, visible: Boolean, width: { type: Number, default: 480 } },
+    ▸ property[props] property[title] property[type] type[String] property[default] string['编辑'] property[visible] type[Boolean] property[width] property[type] type[Number] property[default] literal[480]
+  data() {
+    ▸ definition[data]
+    return { form: {}, saving: false, error: null }
+    ▸ flow[return] property[form] property[saving] literal[false] property[error] literal[null]
+  },
+  computed: {
+    ▸ property[computed]
+    fields() { return Object.keys(this.form).map((name) => ({ name, label: name, type: 'text' })) },
+    ▸ definition[fields] flow[return] type[Object] function[keys] keyword[this] property[form] function[map] text[name] text[name] property[label] text[name] property[type] string['text']
+  },
+  methods: {
+    ▸ property[methods]
+    close() { this.$emit('close') },
+    ▸ definition[close] keyword[this] function[$emit] string['close']
+    async submit() {
+    ▸ keyword[async] definition[submit]
+      this.saving = true
+    ▸ keyword[this] property[saving] literal[true]
+      try {
+    ▸ flow[try]
+        const { data } = await request.post('/save', this.form)
+    ▸ keyword[const] text[data] flow[await] text[request] function[post] string['/save'] keyword[this] property[form]
+        this.$emit('saved', data)
+    ▸ keyword[this] function[$emit] string['saved'] text[data]
+      } catch (e) {
+    ▸ flow[catch] text[e]
+        this.error = e.message
+    ▸ keyword[this] property[error] text[e] property[message]
+      } finally {
+    ▸ flow[finally]
+        this.saving = false
+    ▸ keyword[this] property[saving] literal[false]
+      }
+    },
+  },
+}
+</script>
+    ▸ type[script]
+
+<style>
+    ▸ type[style]
+.dialog {
+    ▸ type[.dialog]
+  position: fixed;
+    ▸ property[position] literal[fixed]
+  top: 20%;
+    ▸ property[top] literal[20%]
+  border: 1px solid var(--line, #333);
+    ▸ property[border] literal[1px] literal[solid] function[var] text[line] literal[#333]
+}
+.dialog > header strong { font-weight: 600; }
+    ▸ type[.dialog] type[header] type[strong] property[font-weight] literal[600]
+#app .error { color: red; }
+    ▸ type[#app] type[.error] property[color] literal[red]
+@media (max-width: 600px) {
+    ▸ keyword[@media] property[max-width] literal[600px]
+  .dialog { width: calc(100% - 32px); }
+    ▸ type[.dialog] property[width] function[calc] literal[100%] literal[32px]
+}
+</style>
+    ▸ type[style]

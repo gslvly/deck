@@ -1,0 +1,32 @@
+# 部署和服务
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  labels: &labels
+    app: orders
+    tier: "backend"
+spec:
+  replicas: 3
+  paused: false
+  selector:
+    matchLabels: *labels
+  template:
+    spec:
+      containers:
+        - name: web
+          image: registry.example.com/orders:1.4.2
+          args: ["--port", "8080", '--verbose']
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+          resources: { limits: { cpu: 500m, memory: 256Mi } }
+          livenessProbe: null
+---
+apiVersion: v1
+kind: ConfigMap
+data:
+  run.sh: |
+    echo "启动"
+    exec ./orders
+  ratio: 0.75

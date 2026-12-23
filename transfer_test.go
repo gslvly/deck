@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,9 @@ while read -r x; do
   n=$((n+1))
   echo "$x" >> "$1"
   case "$x" in
+  *'"m":"clip"'*'/断'*) printf '\002{"id":"s%d","e":"复制不了 断"}\n' $n; continue ;;
+  *'"m":"clip"'*'/链接'*) r='"/real/夹"' ;;
+  *'"m":"clip"'*) r='"/home/a b"' ;;
   *'"m":"copy"'*) r='{"paths":["/x/a"]}' ;;
   *'"m":"trash"'*) r='[{"path":"/x/b","trash":"/t/b"}]' ;;
   *'"m":"create"'*) r='"/x/新"' ;;
@@ -56,7 +60,7 @@ done`
 	if h.files.CanUndo() {
 		t.Fatal("还没做过什么，不该能撤销")
 	}
-	reply(`{"id":4,"m":"shell:paste","path":"/x"}`, `{"id":4,"r":null}`)
+	reply(`{"id":4,"m":"shell:paste","path":"/x","beside":"/"}`, `{"id":4,"r":"/x"}`)
 	sent(`"srcs":["/home/a b","/mnt/c/a.txt"]`)
 	reply(`{"id":5,"m":"shell:delete","path":"/x/b"}`, `{"id":5,"r":null}`)
 	sent(`"m":"trash","srcs":["/x/b"]`)
@@ -78,6 +82,39 @@ done`
 	h.bridge.mu.Unlock()
 	reply(`{"id":8,"m":"shell:undo"}`, `{"id":8,"r":null}`)
 	sent(`"m":"trash","srcs":["/x/a"]`)
+	// 复制文件夹后就在它上面粘贴，放到旁边
+	_ = clip.SetFiles([]string{`C:\d`})
+	reply(`{"id":12,"m":"shell:paste","path":"/mnt/c/d","beside":"/mnt/c"}`, `{"id":12,"r":"/mnt/c"}`)
+	sent(`"path":"/mnt/c","srcs":["/mnt/c/d"]`)
+	reply(`{"id":13,"m":"shell:undo"}`, `{"id":13,"r":null}`)
+	// 复制链接：剪贴板里是 WSL 端给的；在自己这里粘贴还当成那个链接，能放到它自己旁边
+	reply(`{"id":20,"m":"shell:copy","path":"/l/链接"}`, `{"id":20,"r":null}`)
+	if clip.files[0] != `\\wsl.localhost\Ubuntu\real\夹` {
+		t.Fatal(clip.files)
+	}
+	reply(`{"id":21,"m":"shell:paste","path":"/l/链接","beside":"/l"}`, `{"id":21,"r":"/l"}`)
+	sent(`"path":"/l","srcs":["/l/链接"]`)
+	reply(`{"id":22,"m":"shell:undo"}`, `{"id":22,"r":null}`)
+	// 链接断了要说，剪贴板不动
+	reply(`{"id":23,"m":"shell:copy","path":"/断"}`, `{"e":"复制不了 断"`)
+	if len(clip.files) != 1 || !strings.HasSuffix(clip.files[0], "夹") {
+		t.Fatal(clip.files)
+	}
+	// 从资源管理器拖进来的
+	reply(`{"id":14,"m":"shell:drop","path":"/y","files":["C:\\拖 1.txt","\\\\wsl.localhost\\Ubuntu\\d"]}`, `{"id":14,"r":["/x/a"]}`)
+	sent(`"path":"/y","srcs":["/mnt/c/拖 1.txt","/d"]`)
+	reply(`{"id":15,"m":"shell:undo"}`, `{"id":15,"r":null}`)
+	reply(`{"id":16,"m":"shell:drop","path":"/y","files":[""]}`, `{"e":"拿不到拖进来的文件`)
+	reply(`{"id":17,"m":"shell:drop","path":"/y","files":["\\\\nas\\b"]}`, `"id":17}`)
+	// 在资源管理器中打开：路径转成 Windows 的，出错了要告诉页面
+	h.reveal = func(path string, folder bool) error {
+		if path != `C:\d` || !folder {
+			return errors.New("打不开 " + path)
+		}
+		return nil
+	}
+	reply(`{"id":18,"m":"shell:reveal","path":"/mnt/c/d","folder":true}`, `{"id":18,"r":null}`)
+	reply(`{"id":19,"m":"shell:reveal","path":"/$a.txt"}`, `{"e":"打不开 \\\\wsl.localhost\\Ubuntu\\$a.txt","id":19}`)
 	// 新建的也能撤
 	reply(`{"id":10,"m":"shell:create","path":"/x","name":"新","folder":true}`, `{"id":10,"r":"/x/新"}`)
 	sent(`"folder":true`)
@@ -85,5 +122,6 @@ done`
 	reply(`{"id":11,"m":"shell:undo"}`, `{"id":11,"r":null}`)
 	sent(`"m":"trash","srcs":["/x/新"]`)
 	reply(`{"id":9,"m":"shell:undo"}`, `{"id":9,"r":null}`) // 没有了，什么也不做
-	h.FromMain([]byte(`{"m":"x"}`))                         // 让冒充的 bridge 自己结束
+	h.FromMain([]byte(`{"m":"x"}`))                         // 让冒充的 bridge 自己结束，等它写完，临时目录才删得掉
+	eventually(t, "冒充的 bridge 结束", func() bool { return h.bridge.Ready() == nil })
 }

@@ -1,0 +1,82 @@
+// 打包和发布
+    ▸ comment[// 打包和发布]
+plugins {
+    ▸ function[plugins]
+    id 'java-library'
+    ▸ function[id] string['java-library']
+    id 'org.springframework.boot' version '3.2.0' apply false
+    ▸ function[id] string['org.springframework.boot'] function[version] string['3.2.0'] function[apply] literal[false]
+}
+
+def appVersion = '1.4.' + (System.getenv('BUILD') ?: '0')
+    ▸ keyword[def] text[appVersion] string['1.4.'] type[System] property[getenv] string['BUILD'] string['0']
+
+group = 'com.example'
+    ▸ text[group] string['com.example']
+version = appVersion
+    ▸ text[version] text[appVersion]
+
+ext {
+    ▸ function[ext]
+    junitVersion = "5.10.1"
+    ▸ text[junitVersion] string["5.10.1"]
+    retries = 3
+    ▸ text[retries] literal[3]
+}
+
+repositories {
+    ▸ function[repositories]
+    mavenCentral()
+    ▸ function[mavenCentral]
+    maven { url "https://repo.example.com/${group}" }
+    ▸ function[maven] function[url] string["https://repo.example.com/] text[group] string["]
+}
+
+dependencies {
+    ▸ function[dependencies]
+    implementation project(':core')
+    ▸ function[implementation] text[project] string[':core']
+    implementation("org.slf4j:slf4j-api:2.0.9") {
+    ▸ function[implementation] string["org.slf4j:slf4j-api:2.0.9"]
+        exclude group: 'log4j'
+    ▸ function[exclude] text[group] string['log4j']
+    }
+    testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
+    ▸ function[testImplementation] string["org.junit.jupiter:junit-jupiter:] text[junitVersion] string["]
+}
+
+/* 跑完测试再打包 */
+    ▸ comment[/* 跑完测试再打包 */]
+tasks.register('release', Zip) {
+    ▸ text[tasks] property[register] string['release'] type[Zip]
+    dependsOn 'test'
+    ▸ function[dependsOn] string['test']
+    from('build/libs') {
+    ▸ function[from] string['build/libs']
+        include '*.jar'
+    ▸ function[include] string['*.jar']
+    }
+    doLast {
+    ▸ function[doLast]
+        if (retries > 1 && !version.endsWith('-SNAPSHOT')) {
+    ▸ flow[if] text[retries] literal[1] text[version] property[endsWith] string['-SNAPSHOT']
+            println "发布 ${version}\n"
+    ▸ function[println] string["发布] text[version] escape[\n] string["]
+        } else {
+    ▸ flow[else]
+            throw new GradleException('不能发布')
+    ▸ flow[throw] keyword[new] type[GradleException] string['不能发布']
+        }
+    }
+}
+
+String describe(File file, int depth) {
+    ▸ type[String] definition[describe] type[File] text[file] type[int] text[depth]
+    for (int i = 0; i < depth; i++) {
+    ▸ flow[for] type[int] text[i] literal[0] text[i] text[depth] text[i]
+        file = file.parentFile
+    ▸ text[file] text[file] property[parentFile]
+    }
+    return file.name
+    ▸ flow[return] text[file] property[name]
+}

@@ -1,0 +1,64 @@
+@echo off
+    ▸ function[echo] text[off]
+rem 启动服务，端口可以传进来
+    ▸ comment[rem 启动服务，端口可以传进来]
+setlocal EnableDelayedExpansion
+    ▸ function[setlocal] keyword[EnableDelayedExpansion]
+
+set PORT=%1
+    ▸ function[set] property[PORT] text[1]
+if "%PORT%"=="" set PORT=8080
+    ▸ flow[if] string["] text[PORT] string["] string[""] function[set] property[PORT] text[8080]
+set "LOG=%~dp0logs\server.log"
+    ▸ function[set] string["] property[LOG] string[=] text[dp0] string[logs\server.log"]
+set /a NEXT=PORT+1
+    ▸ function[set] property[/a] text[NEXT] text[PORT] text[1]
+
+:: 先看看 Java 在不在
+    ▸ comment[:: 先看看 Java 在不在]
+where java >nul 2>nul
+    ▸ function[where] text[java] keyword[nul] literal[2] keyword[nul]
+if errorlevel 1 goto nojava
+    ▸ flow[if] keyword[errorlevel] literal[1] flow[goto] text[nojava]
+
+for %%f in (conf\*.yml) do (
+    ▸ flow[for] text[f] flow[in] text[conf] text[yml] flow[do]
+    echo 找到配置 %%f
+    ▸ function[echo] text[找到配置] text[f]
+    copy /y "%%f" "%TEMP%\%%~nxf" >nul
+    ▸ function[copy] property[/y] string["] text[f] string["] string["] text[TEMP] string[\] text[nxf] string["] keyword[nul]
+)
+
+if not exist "%~dp0logs" mkdir "%~dp0logs"
+    ▸ flow[if] keyword[not] keyword[exist] string["] text[dp0] string[logs"] function[mkdir] string["] text[dp0] string[logs"]
+echo 端口 %PORT%，日志在 "%LOG%"
+    ▸ function[echo] text[端口] text[PORT] text[日志在] string["] text[LOG] string["]
+java -Xmx512m -jar "%~dp0app.jar" --port=%PORT% >> "%LOG%" 2>&1
+    ▸ text[java] text[Xmx512m] text[jar] string["] text[dp0] string[app.jar"] text[port] text[PORT] string["] text[LOG] string["] literal[2] literal[1]
+if %ERRORLEVEL% NEQ 0 (
+    ▸ flow[if] text[ERRORLEVEL] text[NEQ] literal[0]
+    echo 出错了：!ERRORLEVEL!
+    ▸ function[echo] text[出错了] text[ERRORLEVEL]
+    call :tips
+    ▸ flow[call] definition[tips]
+    exit /b 1
+    ▸ flow[exit] property[/b] literal[1]
+)
+goto :eof
+    ▸ flow[goto] definition[eof]
+
+:nojava
+    ▸ definition[nojava]
+echo 没装 Java
+    ▸ function[echo] text[没装] text[Java]
+pause
+    ▸ function[pause]
+exit /b 2
+    ▸ flow[exit] property[/b] literal[2]
+
+:tips
+    ▸ definition[tips]
+type "%LOG%"
+    ▸ function[type] string["] text[LOG] string["]
+goto :eof
+    ▸ flow[goto] definition[eof]

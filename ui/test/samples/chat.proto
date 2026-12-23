@@ -1,0 +1,37 @@
+// 聊天服务
+syntax = "proto3";
+
+package example.chat.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/chat/v1;chatv1";
+
+/* 一条消息 */
+message Message {
+  int64 id = 1;
+  string text = 2 [deprecated = true];
+  repeated string tags = 3;
+  map<string, int32> reactions = 4;
+  google.protobuf.Timestamp sent_at = 5;
+  oneof target {
+    string user = 6;
+    Room room = 7;
+  }
+  reserved 8, 10 to 12;
+}
+
+message Room {
+  enum Kind {
+    KIND_UNKNOWN = 0;
+    KIND_PRIVATE = 1;
+  }
+  Kind kind = 1;
+  optional bool muted = 2;
+}
+
+service Chat {
+  // 一直收新消息
+  rpc Listen(Room) returns (stream Message);
+  rpc Send(Message) returns (Message) {}
+}

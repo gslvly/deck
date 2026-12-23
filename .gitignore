@@ -2,3 +2,5 @@ node_modules/
 ui/dist/*
 !ui/dist/.gitkeep
 bin/
+ui/bench/shell/dist/*
+!ui/bench/shell/dist/.gitkeep

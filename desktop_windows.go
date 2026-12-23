@@ -10,37 +10,49 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
+// bodyColour 和 ui/src/base.css 的 --body 一样，页面还没画出来时不闪。
+var bodyColour = application.NewRGB(15, 18, 24)
+
 // Windows 管主窗口、右下角入口和托盘图标。关主窗口只是藏起来，从托盘退出才真的退出。
 type Windows struct {
 	app      *application.App
 	main     *application.WebviewWindow
 	dock     *Dock
+	entrance *Entrance
 	settings *Settings
 	quiet    bool // 自测：不抢焦点
 }
 
-func NewWindows(app *application.App, settings *Settings, quiet, hidden bool) *Windows {
+func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, quiet, hidden bool) *Windows {
 	w := &Windows{app: app, settings: settings, quiet: quiet}
 	opts := application.WebviewWindowOptions{
-		Name: "main", Title: "Deck", Width: 1280, Height: 800, Hidden: hidden,
-		BackgroundColour: application.NewRGB(12, 12, 12),
+		Name: "main", Title: "Deck", Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
+		Frameless:        true, // 标题栏是页面自己画的，见 ui/src/title-bar.ts
+		BackgroundColour: bodyColour,
 		Windows:          application.WindowsWindow{Theme: application.Dark},
 	}
 	if quiet {
 		opts.Windows.ExStyle = wsExNoActivate
 	}
 	w.main = app.Window.NewWithOptions(opts)
-	w.main.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { w.main.Flash(false) })
+	w.entrance = NewEntrance(w.main)
 	w.dock = NewDock(app, settings)
+	guard.Watch(w.main, func() { w.main.Flash(false) })
+	guard.Watch(w.dock.window, func() {})
 	return w
 }
 
 // Connect 接上 hub：关窗、托盘菜单、全屏时让开。
 func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
+	w.entrance.Tell = func() bool { return hub.main.Send([]byte(`{"t":"enter"}`)) }
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		w.main.Hide()
 		hub.sessions.Blur()
+	})
+
+	w.main.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		hub.Dropped(e.Context().DroppedFiles())
 	})
 
 	menu := application.NewMenu()
@@ -88,12 +100,22 @@ func (w *Windows) quit(hub *Hub) {
 	w.app.Quit()
 }
 
+// ShowMain 打开主窗口。原来藏着或最小化了就淡入，已经在屏幕上的只切到前台。
 func (w *Windows) ShowMain() {
-	w.main.Show()
-	if !w.quiet {
-		w.main.Focus()
+	show := func() {
+		w.main.Show()
+		if !w.quiet {
+			bringToFront(w.main)
+		}
 	}
+	if w.main.IsVisible() && !w.main.IsMinimised() {
+		show()
+		return
+	}
+	w.entrance.Play(show)
 }
+
+func (w *Windows) MainPainted() { w.entrance.Painted() }
 
 func (w *Windows) MainFocused() bool { return w.main.IsFocused() }
 

@@ -1,6 +1,7 @@
 // 侧栏「智能体」模式：每个工作台一行，下面是它里面正在运行的智能体。只管显示和报告点击
-import { base, dotClass, el, label, parentHint } from './label'
+import { base, el, label, parentHint } from './label'
 import type { SessionState } from './bridge'
+import { lamp } from './lamp'
 
 export type Agent = Omit<SessionState, 'card'>
 const STATES = { approval: '待审批', done: '已完成' }
@@ -33,7 +34,7 @@ export class AgentList {
   private row(a: Agent, current: boolean) {
     const r = Object.assign(el('div', `agent${current ? ' current' : ''}`), { title: `${label(a)}\n${a.cwd}` })
     const kind = a.alert?.kind
-    r.append(el('span', dotClass(a)), el('span', 'name', label(a)), el('span', 'where', where(a)), el('span', `state ${kind ?? ''}`, kind && STATES[kind]))
+    r.append(lamp(a), el('span', 'name', label(a)), el('span', 'where', where(a)), el('span', `state ${kind ?? ''}`, kind && STATES[kind]))
     return pressable(r, () => this.onAgent(a.sid))
   }
 }

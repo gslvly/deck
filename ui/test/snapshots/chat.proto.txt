@@ -1,0 +1,63 @@
+// 聊天服务
+    ▸ comment[// 聊天服务]
+syntax = "proto3";
+    ▸ keyword[syntax] string["proto3"]
+
+package example.chat.v1;
+    ▸ keyword[package] text[example] text[chat] text[v1]
+
+import "google/protobuf/timestamp.proto";
+    ▸ keyword[import] string["google/protobuf/timestamp.proto"]
+
+option go_package = "example.com/chat/v1;chatv1";
+    ▸ keyword[option] property[go_package] string["example.com/chat/v1;chatv1"]
+
+/* 一条消息 */
+    ▸ comment[/* 一条消息 */]
+message Message {
+    ▸ keyword[message] definition[Message]
+  int64 id = 1;
+    ▸ type[int64] property[id] literal[1]
+  string text = 2 [deprecated = true];
+    ▸ type[string] property[text] literal[2] property[deprecated] literal[true]
+  repeated string tags = 3;
+    ▸ keyword[repeated] type[string] property[tags] literal[3]
+  map<string, int32> reactions = 4;
+    ▸ type[map] type[string] type[int32] property[reactions] literal[4]
+  google.protobuf.Timestamp sent_at = 5;
+    ▸ type[google] type[protobuf] type[Timestamp] property[sent_at] literal[5]
+  oneof target {
+    ▸ keyword[oneof] definition[target]
+    string user = 6;
+    ▸ type[string] property[user] literal[6]
+    Room room = 7;
+    ▸ type[Room] property[room] literal[7]
+  }
+  reserved 8, 10 to 12;
+    ▸ keyword[reserved] literal[8] literal[10] keyword[to] literal[12]
+}
+
+message Room {
+    ▸ keyword[message] definition[Room]
+  enum Kind {
+    ▸ keyword[enum] definition[Kind]
+    KIND_UNKNOWN = 0;
+    ▸ literal[KIND_UNKNOWN] literal[0]
+    KIND_PRIVATE = 1;
+    ▸ literal[KIND_PRIVATE] literal[1]
+  }
+  Kind kind = 1;
+    ▸ type[Kind] property[kind] literal[1]
+  optional bool muted = 2;
+    ▸ keyword[optional] type[bool] property[muted] literal[2]
+}
+
+service Chat {
+    ▸ keyword[service] definition[Chat]
+  // 一直收新消息
+    ▸ comment[// 一直收新消息]
+  rpc Listen(Room) returns (stream Message);
+    ▸ keyword[rpc] definition[Listen] type[Room] keyword[returns] keyword[stream] type[Message]
+  rpc Send(Message) returns (Message) {}
+    ▸ keyword[rpc] definition[Send] type[Message] keyword[returns] type[Message]
+}

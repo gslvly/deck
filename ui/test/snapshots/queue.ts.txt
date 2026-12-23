@@ -1,0 +1,70 @@
+import { EventEmitter, type Listener } from 'node:events'
+    ▸ keyword[import] type[EventEmitter] keyword[type] type[Listener] keyword[from] string['node:events']
+import * as path from 'node:path'
+    ▸ keyword[import] keyword[as] text[path] keyword[from] string['node:path']
+
+/** 一件事 */
+    ▸ comment[/** 一件事 */]
+export interface Job<T = unknown> { readonly id: number; data: T; done?(ok: boolean): void }
+    ▸ keyword[export] keyword[interface] definition[Job] type[T] type[unknown] keyword[readonly] property[id] type[number] property[data] type[T] definition[done] text[ok] type[boolean] type[void]
+type State = 'idle' | 'busy' | null
+    ▸ keyword[type] definition[State] string['idle'] string['busy'] literal[null]
+enum Level { Low = 1, High }
+    ▸ keyword[enum] definition[Level] literal[Low] literal[1] literal[High]
+
+const LIMIT = 0x10, pattern = /^job-(\d+)$/i
+    ▸ keyword[const] literal[LIMIT] literal[0x10] text[pattern] string[^job-(\d+)$] string[i]
+
+export abstract class Queue<T extends object> extends EventEmitter implements Iterable<Job<T>> {
+    ▸ keyword[export] keyword[abstract] keyword[class] definition[Queue] type[T] keyword[extends] type[object] keyword[extends] type[EventEmitter] keyword[implements] type[Iterable] type[Job] type[T]
+  static #count = 0
+    ▸ keyword[static] property[#count] literal[0]
+  private jobs: Job<T>[] = []
+    ▸ keyword[private] property[jobs] type[Job] type[T]
+
+  constructor(public name: string, protected state: State = 'idle') {
+    ▸ keyword[constructor] keyword[public] text[name] type[string] keyword[protected] text[state] type[State] string['idle']
+    super()
+    ▸ keyword[super]
+    Queue.#count += 1
+    ▸ type[Queue] property[#count] literal[1]
+  }
+
+  /**
+    ▸ comment[/**]
+   * 加一件
+    ▸ comment[* 加一件]
+   * @param data 内容
+    ▸ comment[*] keyword[@param] property[data] comment[内容]
+   * @returns {number} 编号
+    ▸ comment[*] keyword[@returns] type[{number}] comment[编号]
+   */
+    ▸ comment[*/]
+  async push(data: T, level = Level.Low): Promise<number> {
+    ▸ keyword[async] definition[push] text[data] type[T] text[level] type[Level] property[Low] type[Promise] type[number]
+    const id = this.jobs.length + 1
+    ▸ keyword[const] text[id] keyword[this] property[jobs] property[length] literal[1]
+    if (id > LIMIT || !data) throw new Error(`满了：${this.name}\n`)
+    ▸ flow[if] text[id] literal[LIMIT] text[data] flow[throw] keyword[new] type[Error] string[`满了：] keyword[this] property[name] escape[\n] string[`]
+    this.jobs.push({ id, data })
+    ▸ keyword[this] property[jobs] function[push] text[id] text[data]
+    await this.save<Job<T>>(path.join('a', String(id)))
+    ▸ flow[await] keyword[this] function[save] type[Job] type[T] text[path] function[join] string['a'] type[String] text[id]
+    return id
+    ▸ flow[return] text[id]
+  }
+
+  protected abstract save<R>(file: string): Promise<R>
+    ▸ keyword[protected] keyword[abstract] definition[save] type[R] text[file] type[string] type[Promise] type[R]
+
+  *[Symbol.iterator]() { for (const job of this.jobs) yield job }
+    ▸ type[Symbol] property[iterator] flow[for] keyword[const] text[job] keyword[of] keyword[this] property[jobs] flow[yield] text[job]
+}
+
+function pick(jobs: Job[], { from = 0, to }: { from?: number; to: number }) {
+    ▸ keyword[function] definition[pick] text[jobs] type[Job] text[from] literal[0] text[to] property[from] type[number] property[to] type[number]
+  try { return jobs.slice(from, to).map((j) => j.data as string)[0]! } catch (e) { console.warn(e, undefined, NaN) }
+    ▸ flow[try] flow[return] text[jobs] function[slice] text[from] text[to] function[map] text[j] text[j] property[data] keyword[as] type[string] literal[0] flow[catch] text[e] keyword[console] function[warn] text[e] literal[undefined] type[NaN]
+}
+export default pick
+    ▸ keyword[export] keyword[default] text[pick]

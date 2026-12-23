@@ -1,0 +1,84 @@
+<script lang="ts">
+    ▸ type[script] property[lang] string["ts"]
+export interface Point { x: number; y: number }
+    ▸ keyword[export] keyword[interface] definition[Point] property[x] type[number] property[y] type[number]
+export type Scale = 'linear' | 'log'
+    ▸ keyword[export] keyword[type] definition[Scale] string['linear'] string['log']
+</script>
+    ▸ type[script]
+
+<script setup lang="ts">
+    ▸ type[script] property[setup] property[lang] string["ts"]
+import { onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+    ▸ keyword[import] text[onBeforeUnmount] text[onMounted] text[shallowRef] text[watch] keyword[from] string['vue']
+
+const { points = [], scale = 'linear' } = defineProps<{ points?: Point[]; scale?: Scale }>()
+    ▸ keyword[const] text[points] text[scale] string['linear'] function[defineProps] property[points] type[Point] property[scale] type[Scale]
+const canvas = shallowRef<HTMLCanvasElement | null>(null)
+    ▸ keyword[const] text[canvas] function[shallowRef] type[HTMLCanvasElement] literal[null] literal[null]
+let frame = 0
+    ▸ keyword[let] text[frame] literal[0]
+
+function draw() {
+    ▸ keyword[function] definition[draw]
+  const ctx = canvas.value?.getContext('2d')
+    ▸ keyword[const] text[ctx] text[canvas] property[value] function[getContext] string['2d']
+  if (!ctx) return
+    ▸ flow[if] text[ctx] flow[return]
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+    ▸ text[ctx] function[clearRect] literal[0] literal[0] text[ctx] property[canvas] property[width] text[ctx] property[canvas] property[height]
+  for (const { x, y } of points) {
+    ▸ flow[for] keyword[const] text[x] text[y] keyword[of] text[points]
+    ctx.fillRect(x, scale === 'log' ? Math.log10(y) : y, 2, 2)
+    ▸ text[ctx] function[fillRect] text[x] text[scale] string['log'] type[Math] function[log10] text[y] text[y] literal[2] literal[2]
+  }
+}
+
+watch(() => points.length, () => {
+    ▸ function[watch] text[points] property[length]
+  cancelAnimationFrame(frame)
+    ▸ function[cancelAnimationFrame] text[frame]
+  frame = requestAnimationFrame(draw)
+    ▸ text[frame] function[requestAnimationFrame] text[draw]
+}, { immediate: true })
+    ▸ property[immediate] literal[true]
+onMounted(draw)
+    ▸ function[onMounted] text[draw]
+onBeforeUnmount(() => cancelAnimationFrame(frame))
+    ▸ function[onBeforeUnmount] function[cancelAnimationFrame] text[frame]
+</script>
+    ▸ type[script]
+
+<template>
+    ▸ type[template]
+  <figure class="chart">
+    ▸ type[figure] property[class] string["chart"]
+    <canvas ref="canvas" width="640" height="360" />
+    ▸ type[canvas] property[ref] string["canvas"] property[width] string["640"] property[height] string["360"]
+    <figcaption>
+    ▸ type[figcaption]
+      <template v-if="points.length > 0">共 {{ points.length }} 个点，最高 {{ Math.max(...points.map((p) => p.y)) }}</template>
+    ▸ type[template] flow[v-if] text[points] property[length] literal[0] text[共] text[points] property[length] text[个点] text[最高] type[Math] function[max] text[points] function[map] text[p] text[p] property[y] type[template]
+      <template v-else>没有数据</template>
+    ▸ type[template] flow[v-else] text[没有数据] type[template]
+    </figcaption>
+    ▸ type[figcaption]
+    <component :is="scale === 'log' ? LogAxis : LinearAxis" v-bind="$attrs" @change="(v: Scale) => $emit('scale', v)" />
+    ▸ type[component] property[is] text[scale] string['log'] type[LogAxis] type[LinearAxis] property[v-bind] text[$attrs] property[change] text[v] type[Scale] function[$emit] string['scale'] text[v]
+  </figure>
+    ▸ type[figure]
+</template>
+    ▸ type[template]
+
+<style scoped>
+    ▸ type[style] property[scoped]
+.chart { margin: 0; padding: 12px 16px; }
+    ▸ type[.chart] property[margin] literal[0] property[padding] literal[12px] literal[16px]
+.chart canvas { width: 100%; image-rendering: pixelated; }
+    ▸ type[.chart] type[canvas] property[width] literal[100%] property[image-rendering] literal[pixelated]
+.chart figcaption::before { content: '图'; color: #9cdcfe; }
+    ▸ type[.chart] type[figcaption::before] property[content] string['图'] property[color] literal[#9cdcfe]
+.chart :deep(.axis) { font: 12px/1.5 sans-serif; }
+    ▸ type[.chart] type[:deep] type[.axis] property[font] literal[12px/1.5] literal[sans-serif]
+</style>
+    ▸ type[style]

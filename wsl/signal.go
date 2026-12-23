@@ -29,11 +29,11 @@ type hookPacket struct {
 	Source  string `json:"source,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Message string `json:"message,omitempty"`
-	// Subtype refines Kind: "permission" (tool permission dialog, can be answered with 1 / Esc)
-	// or "elicitation" (question dialog, must be answered in the terminal). Empty = unknown.
+	// Subtype refines Kind: askPermission (tool permission dialog, can be answered with 1 / Esc)
+	// or askInTerminal (question dialog, must be answered in the terminal). Empty = unknown.
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`   // tool name from PermissionRequest, e.g. "Bash"
-	Detail  string `json:"detail,omitempty"` // tool input preview, e.g. the shell command or file path
+	Detail  string `json:"detail,omitempty"` // what is about to happen, see describeAsk
 }
 
 type claudeHookInput struct {
@@ -43,10 +43,10 @@ type claudeHookInput struct {
 	Message              string          `json:"message"`
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
+	Cwd                  string          `json:"cwd"`
+	PermissionMode       string          `json:"permission_mode"`
 	LastAssistantMessage string          `json:"last_assistant_message"`
 }
-
-const hookDetailMaxRunes = 600
 
 // defaultSocketPaths returns the per-PID socket path and the default convenience symlink path.
 func defaultSocketPaths(pid int) (sockPath string, linkPath string) {
@@ -212,6 +212,10 @@ func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
 	if !ok {
 		return nil
 	}
+	// claude -p 和 SDK 起的会话没人可问，要审批的操作会直接被拒绝，但照样触发 PermissionRequest
+	if pkt.Kind == "approval" && getenv("CLAUDE_CODE_SESSION_ATTENDED") == "0" {
+		return nil
+	}
 	pkt.Sid = sid
 	pkt.Source = "hook"
 
@@ -269,10 +273,10 @@ func parseClaudeHook(raw []byte, argEvent string) (hookPacket, bool) {
 		nt := strings.ToLower(strings.TrimSpace(in.NotificationType))
 		switch nt {
 		case "permission_prompt":
-			pkt.Kind, pkt.Subtype = "approval", "permission"
+			pkt.Kind, pkt.Subtype = "approval", askPermission
 			return pkt, true
 		case "elicitation_dialog":
-			pkt.Kind, pkt.Subtype = "approval", "elicitation"
+			pkt.Kind, pkt.Subtype = "approval", askInTerminal
 			return pkt, true
 		case "":
 			if classifyNotificationText(pkt.Title, pkt.Message) == "approval" {
@@ -285,16 +289,8 @@ func parseClaudeHook(raw []byte, argEvent string) (hookPacket, bool) {
 		}
 
 	case "permissionrequest":
-		pkt.Kind, pkt.Subtype = "approval", "permission"
-		pkt.Tool = strings.TrimSpace(in.ToolName)
-		desc, detail := summarizeToolInput(pkt.Tool, in.ToolInput)
-		pkt.Detail = detail
-		if pkt.Message == "" {
-			pkt.Message = desc
-		}
-		if pkt.Message == "" && pkt.Tool != "" {
-			pkt.Message = "Permission requested: " + pkt.Tool
-		}
+		pkt.Kind, pkt.Tool = "approval", strings.TrimSpace(in.ToolName)
+		pkt.Message, pkt.Detail, pkt.Subtype = describeAsk(in)
 		return pkt, true
 
 	case "stop":
@@ -315,41 +311,6 @@ func parseClaudeHook(raw []byte, argEvent string) (hookPacket, bool) {
 	default:
 		return hookPacket{}, false
 	}
-}
-
-// summarizeToolInput extracts a human readable description and a preview of what the tool is about to do.
-func summarizeToolInput(tool string, raw json.RawMessage) (desc, detail string) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return "", ""
-	}
-	var fields map[string]interface{}
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return "", truncateRunes(string(raw), hookDetailMaxRunes)
-	}
-	str := func(key string) string {
-		if v, ok := fields[key].(string); ok {
-			return strings.TrimSpace(v)
-		}
-		return ""
-	}
-
-	desc = summarizeText(str("description"), 160)
-
-	for _, key := range []string{"command", "file_path", "notebook_path", "url", "query", "pattern", "path", "prompt"} {
-		if v := str(key); v != "" {
-			return desc, truncateRunes(v, hookDetailMaxRunes)
-		}
-	}
-
-	// Unknown tool (e.g. MCP): show compact JSON of its input.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(fields); err == nil {
-		return desc, truncateRunes(strings.TrimSpace(buf.String()), hookDetailMaxRunes)
-	}
-	return desc, ""
 }
 
 func truncateRunes(s string, maxRunes int) string {

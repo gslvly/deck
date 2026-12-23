@@ -4,67 +4,51 @@ import './dock.css'
 import { System } from '@wailsio/runtime'
 import { Bridge, type SessionState } from './bridge'
 import { Cards } from './cards'
-import { base, dotClass, el, label, running } from './label'
-import { Matrix, type State } from './matrix'
+import { DockLight, MARK } from './dock-light'
+import { icon, type IconName } from './icons'
+import { base, el, label, occupied, urgent } from './label'
+import { lamp } from './lamp'
+import { threadsOf } from './light/weave'
+import { Sign } from './sign'
+import { summary } from './summary'
 
 const $ = (id: string) => document.getElementById(id)!
 const bridge = new Bridge('dock')
-const cards = new Cards($('cards'))
-const root = $('dock'), list = $('list'), bar = $('bar'), barText = bar.querySelector<HTMLElement>('.text')!
-const matrix = new Matrix(bar.querySelector('canvas')!)
+const root = $('dock'), list = $('list'), bar = $('bar')
+const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
+/** 处理完的卡片化成光点，飞进那个圈里 */
+const cards = new Cards($('cards'), () => { const r = bar.getBoundingClientRect(); light.glow(); return { x: r.left + MARK.x, y: r.top + MARK.y } })
 let sessions: SessionState[] = [], connected = false, showBar = true
 let opening = false // 列表刚点开，这一次要逐行出现
 
 document.documentElement.style.setProperty('--max', `${Math.round(screen.availHeight * 0.6)}px`)
 
-function summary(): [state: State, text: string] {
-  const count = (kind: string) => sessions.filter((s) => s.alert?.kind === kind).length
-  if (!connected) return ['off', 'WSL 未连接']
-  if (count('approval')) return ['approval', `${count('approval')} 个待审批`]
-  if (count('done')) return ['done', `${count('done')} 个已完成`]
-  const n = sessions.filter(running).length
-  return n ? ['busy', `${n} 个在运行`] : ['idle', 'Deck']
-}
-
 function row(s: SessionState) {
   const r = el('button', 'item')
-  const dot = el('span', dotClass(s))
-  dot.style.animationDelay = `${-(performance.now() % 1060)}ms` // 列表会重建，接着原来的节拍闪
-  r.append(dot, el('span', 'name', label(s)), el('span', 'dir', running(s) ? base(s.cwd) : ''))
+  r.append(lamp(s), el('span', 'name', label(s)), el('span', 'dir', occupied(s) ? base(s.cwd) : ''))
   r.title = s.cwd
   r.onclick = () => { list.hidden = true; bridge.send('dock:open', { sid: s.sid }); render() }
   return r
 }
 
-/** 换文字时像终端那样逐个字打出来，光标块先到、字后到 */
-function setText(text: string) {
-  if (barText.textContent === text) return
-  barText.replaceChildren(...[...text].map((c, i) => {
-    const s = el('span', '', c)
-    s.style.animationDelay = `${i * 40}ms`
-    return s
-  }))
-}
-
-let waiting = 0 // 有几个会话在等，变多了就荡一圈光
 function render() {
   cards.sync(sessions)
-  const [state, text] = summary()
-  root.dataset.state = state
+  const now = summary(sessions, connected)
+  root.dataset.state = now.state
+  root.classList.toggle('quiet', urgent(sessions).endsWith('quiet'))
   bar.hidden = !showBar
-  setText(text)
-  matrix.set(state, sessions.filter(running).length)
-  const n = sessions.filter((s) => s.alert).length
-  if (n > waiting) matrix.burst()
-  waiting = n
+  bar.ariaLabel = now.text
+  sign.show(now.text)
+  light.show(threadsOf(sessions), connected)
   if (!showBar) list.hidden = true
   if (!list.hidden) {
-    const action = (name: string, m: string) => {
-      const b = el('button', 'item action', name)
+    const action = (name: string, m: string, picture: IconName) => {
+      const b = el('button', 'item action')
+      b.append(icon(picture), el('span', '', name))
       b.onclick = () => { list.hidden = true; bridge.send(m); render() }
       return b
     }
-    const rows = [...sessions.map(row), action('打开 Deck', 'dock:show'), action('新终端', 'dock:new')]
+    const rows = [...sessions.map(row), action('打开 Deck', 'dock:show', 'open'), action('新终端', 'dock:new', 'add')]
     if (opening) rows.forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - 1 - i, 10) * 30}ms` })
     list.replaceChildren(...rows)
   }
@@ -81,7 +65,7 @@ function fit() {
   if (!size.h) size.w = 0
   if (JSON.stringify(size) === sent) return
   sent = JSON.stringify(size)
-  if (showBar) matrix.resize(bar.clientWidth)
+  light.wake()
   bridge.send('dock:size', size)
 }
 
@@ -94,10 +78,10 @@ bar.onpointermove = (e) => {
   dragged = true
   System.invoke('wails:drag')
 }
-bar.addEventListener('pointermove', (e) => matrix.hover(...at(e)))
-bar.onpointerleave = () => matrix.hover()
+bar.addEventListener('pointermove', (e) => light.touch(...at(e)))
+bar.onpointerleave = () => light.touch()
 const at = (e: MouseEvent): [number, number] => { const r = bar.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
-bar.onclick = (e) => { if (dragged) return; matrix.burst(...at(e)); list.hidden = !list.hidden; opening = !list.hidden; render() }
+bar.onclick = () => { if (dragged) return; light.glow(); list.hidden = !list.hidden; opening = !list.hidden; render() }
 
 cards.onAction = (sid, a, text) => {
   if (a === 'open' || a === 'dismiss') bridge.send(`dock:${a}`, { sid })

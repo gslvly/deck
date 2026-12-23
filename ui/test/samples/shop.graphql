@@ -1,0 +1,49 @@
+# 商店的接口
+schema {
+  query: Query
+  mutation: Mutation
+}
+
+"""
+一件商品
+"""
+type Product implements Node @key(fields: "id") {
+  id: ID!
+  name: String!
+  price(currency: Currency = CNY): Float
+  tags: [String!]! @deprecated(reason: "用 labels")
+}
+
+interface Node {
+  id: ID!
+}
+
+enum Currency {
+  CNY
+  USD
+}
+
+union Result = Product | Shop
+
+input ProductInput {
+  name: String!
+  count: Int = 10
+}
+
+directive @key(fields: String!) on OBJECT | INTERFACE
+
+type Query {
+  products(first: Int = 20, after: String): [Product!]!
+}
+
+query Search($first: Int = 5, $hot: Boolean!) {
+  products(first: $first, after: "abc") {
+    ...ProductFields
+    price(currency: USD) @include(if: $hot)
+  }
+}
+
+fragment ProductFields on Product {
+  id
+  title: name
+}

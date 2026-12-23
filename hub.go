@@ -14,6 +14,7 @@ import (
 // Desktop 是 Hub 要用到的窗口操作。
 type Desktop interface {
 	ShowMain()
+	MainPainted() // 主窗口打开后，页面画好了第一帧
 	MainFocused() bool
 	Attention() // 有新提醒，主窗口不在前台时让任务栏图标闪
 	ResizeDock(w, h int)
@@ -29,8 +30,10 @@ type Hub struct {
 	settings   *Settings
 	desktop    Desktop
 	files      *Transfer
+	reveal     func(path string, folder bool) error // 在资源管理器中打开，路径是 Windows 的
 	main, dock Page
 	changed    chan struct{}
+	stale      chan struct{} // 程序报的状态变了，该马上问一次
 
 	mu      sync.Mutex
 	unsaved string   // 预览里改了还没保存的文件
@@ -39,7 +42,7 @@ type Hub struct {
 }
 
 func NewHub(command func() *exec.Cmd, desktop Desktop, settings *Settings) *Hub {
-	h := &Hub{desktop: desktop, workspaces: &Workspaces{settings}, settings: settings, changed: make(chan struct{}, 1)}
+	h := &Hub{desktop: desktop, workspaces: &Workspaces{settings}, settings: settings, changed: make(chan struct{}, 1), stale: make(chan struct{}, 1)}
 	h.sessions = &Sessions{onChange: h.touch}
 	h.files = &Transfer{onChange: h.touch}
 	h.bridge = NewBridge(command, h.fromBridge, func() {
@@ -50,7 +53,7 @@ func NewHub(command func() *exec.Cmd, desktop Desktop, settings *Settings) *Hub 
 	return h
 }
 
-// Run 推送状态变化，并且每 1.5 秒问一次前台程序和标题。
+// Run 推送状态变化，并且每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。
 func (h *Hub) Run() {
 	go h.poll()
 	for range h.changed {
@@ -61,7 +64,11 @@ func (h *Hub) Run() {
 }
 
 func (h *Hub) poll() {
-	for range time.Tick(1500 * time.Millisecond) {
+	for tick := time.Tick(1500 * time.Millisecond); ; {
+		select {
+		case <-tick:
+		case <-h.stale:
+		}
 		var sids []int
 		for _, s := range h.sessions.List() {
 			sids = append(sids, s.Sid)
@@ -77,9 +84,11 @@ func (h *Hub) poll() {
 }
 
 // touch 记下「状态变了」；连着变几次只推最后一次。
-func (h *Hub) touch() {
+func (h *Hub) touch() { nudge(h.changed) }
+
+func nudge(c chan struct{}) {
 	select {
-	case h.changed <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
@@ -142,6 +151,11 @@ func (h *Hub) Open(dir string) {
 	}
 }
 
+// Dropped 告诉主窗口拖进来的是哪些文件；放在哪个文件夹上只有页面知道，由它再发 shell:drop。
+func (h *Hub) Dropped(files []string) {
+	h.main.Send(mustJSON(map[string]any{"t": "dropped", "files": files}))
+}
+
 // AttachMain 接上主窗口的页面，先补上它错过的东西。
 func (h *Hub) AttachMain(c conn, hello map[string]any) {
 	h.mu.Lock()
@@ -167,6 +181,8 @@ func (h *Hub) AttachDock(c conn) {
 
 func (h *Hub) fromBridge(line []byte) {
 	switch {
+	case isEvent(line, "data"):
+		h.sessions.Heard(dataSid(line))
 	case isEvent(line, "ready"):
 		h.touch()
 	case isEvent(line, "exit"):
@@ -174,6 +190,15 @@ func (h *Hub) fromBridge(line []byte) {
 		if json.Unmarshal(line, &e) == nil {
 			h.sessions.Remove(e.Sid)
 		}
+	case isEvent(line, "resolved"):
+		var e struct{ Sid int }
+		if json.Unmarshal(line, &e) == nil {
+			h.sessions.Resolve(e.Sid)
+		}
+		return
+	case isEvent(line, "status"):
+		nudge(h.stale)
+		return
 	case isEvent(line, "signal"):
 		var e struct {
 			Sid int
@@ -194,6 +219,8 @@ type request struct {
 	Sid     int             `json:"sid"`
 	Ws      string          `json:"ws"`
 	Path    string          `json:"path"`
+	Beside  string          `json:"beside"` // shell:paste：见 Transfer.Paste
+	Files   []string        `json:"files"`
 	Name    string          `json:"name"`
 	Folder  bool            `json:"folder"`
 	Cwd     string          `json:"cwd"`
@@ -203,6 +230,7 @@ type request struct {
 	Agents  bool            `json:"agents"`
 	Action  string          `json:"action"`
 	Text    string          `json:"text"`
+	D       string          `json:"d"` // write：打的字
 	W       int             `json:"w"`
 	H       int             `json:"h"`
 }
@@ -225,7 +253,15 @@ func (h *Hub) FromMain(line []byte) {
 	case "shell:copy": // 剪贴板可能要等别的程序让出来，不能挡住后面的按键
 		go func() { h.reply(r.ID, nil, h.files.Copy(r.Path)) }()
 	case "shell:paste":
-		go func() { h.reply(r.ID, nil, h.files.Paste(r.Path)) }()
+		go func() {
+			dir, err := h.files.Paste(r.Path, r.Beside)
+			h.reply(r.ID, dir, err)
+		}()
+	case "shell:drop":
+		go func() {
+			made, err := h.files.Drop(r.Path, r.Files)
+			h.reply(r.ID, made, err)
+		}()
 	case "shell:create":
 		go func() {
 			path, err := h.files.Create(r.Path, r.Name, r.Folder)
@@ -233,6 +269,8 @@ func (h *Hub) FromMain(line []byte) {
 		}()
 	case "shell:delete":
 		go func() { h.reply(r.ID, nil, h.files.Delete(r.Path)) }()
+	case "shell:reveal": // 第一次访问 \\wsl.localhost 可能要等一会儿
+		go func() { h.reply(r.ID, nil, h.reveal(toWindowsPath(r.Path, h.files.distro), r.Folder)) }()
 	case "shell:undo":
 		go func() { h.reply(r.ID, nil, h.files.Undo()) }()
 	case "shell:view":
@@ -246,6 +284,8 @@ func (h *Hub) FromMain(line []byte) {
 		h.mu.Lock()
 		h.unsaved = r.Path
 		h.mu.Unlock()
+	case "shell:painted":
+		h.desktop.MainPainted()
 	case "shell:seen":
 		h.sessions.Take(r.Sid)
 	case "shell:reconnect":
@@ -253,6 +293,9 @@ func (h *Hub) FromMain(line []byte) {
 			h.main.Send([]byte(`{"t":"bridge-exit"}`))
 		}
 	default:
+		if r.Method == "write" {
+			h.sessions.Typed(r.Sid, r.D)
+		}
 		if !h.bridge.Send(line) {
 			h.reply(r.ID, nil, errBridgeDown)
 		}

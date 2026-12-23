@@ -41,3 +41,11 @@ func toWindowsPath(p, distro string) string {
 	}
 	return `\\wsl.localhost\` + distro + strings.ReplaceAll(p, "/", `\`)
 }
+
+// revealCommand 是资源管理器打开 path 的命令行。它有自己的一套引号规则，不能交给 exec 去拼。
+func revealCommand(path string, folder bool) string {
+	if folder {
+		return `explorer.exe "` + path + `"`
+	}
+	return `explorer.exe /select,"` + path + `"`
+}

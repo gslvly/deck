@@ -1,0 +1,90 @@
+@use 'sass:map';
+    ▸ keyword[@use] string['sass:map']
+@use 'sass:color';
+    ▸ keyword[@use] string['sass:color']
+@use './common' as *;
+    ▸ keyword[@use] string['./common'] keyword[as]
+@use '../config' with ($namespace: 'demo');
+    ▸ keyword[@use] string['../config'] keyword[with] text[$namespace] string['demo']
+
+// 尺寸表
+    ▸ comment[// 尺寸表]
+$sizes: (
+    ▸ text[$sizes]
+  'small': 24px,
+    ▸ string['small'] literal[24px]
+  'large': 40px,
+    ▸ string['large'] literal[40px]
+) !default;
+    ▸ keyword[!default]
+$types: map.deep-merge((primary: #409eff), common.$types) !default;
+    ▸ text[$types] text[map] function[deep-merge] property[primary] literal[#409eff] text[common] text[$types] keyword[!default]
+
+@function size-of($name, $fallback: 32px) {
+    ▸ keyword[@function] definition[size-of] text[$name] text[$fallback] literal[32px]
+  @if map.has-key($sizes, $name) {
+    ▸ flow[@if] text[map] function[has-key] text[$sizes] text[$name]
+    @return map.get($sizes, $name);
+    ▸ flow[@return] text[map] function[get] text[$sizes] text[$name]
+  } @else if $name == null { @return $fallback; }
+    ▸ flow[@else] keyword[if] text[$name] literal[null] flow[@return] text[$fallback]
+  @return math.div($fallback, 2);
+    ▸ flow[@return] text[math] function[div] text[$fallback] literal[2]
+}
+
+%card { border-radius: 4px; }
+    ▸ type[%card] property[border-radius] literal[4px]
+
+@mixin fade($time: 0.3s) {
+    ▸ keyword[@mixin] definition[fade] text[$time] literal[0.3s]
+  transition: opacity $time ease-in-out;
+    ▸ property[transition] literal[opacity] text[$time] literal[ease-in-out]
+  @content;
+    ▸ keyword[@content]
+}
+
+/* 面板 */
+    ▸ comment[/* 面板 */]
+.#{$namespace}-panel {
+    ▸ text[$namespace] type[-panel]
+  @extend %card;
+    ▸ keyword[@extend] type[%card]
+  @include fade(0.2s) { opacity: 0.8; }
+    ▸ keyword[@include] function[fade] literal[0.2s] property[opacity] literal[0.8]
+  padding: size-of('small') calc(100% - #{$gap * 2});
+    ▸ property[padding] function[size-of] string['small'] function[calc] literal[100%] text[$gap] literal[2]
+  background: rgba(0, 0, 0, 0.5) url('./bg.png') no-repeat;
+    ▸ property[background] function[rgba] literal[0] literal[0] literal[0] literal[0.5] function[url] string['./bg.png'] literal[no-repeat]
+  color: color.mix(#fff, map.get($types, 'primary'), 20%);
+    ▸ property[color] text[color] function[mix] literal[#fff] text[map] function[get] text[$types] string['primary'] literal[20%]
+  --panel-gap: #{fade.$time};
+    ▸ property[--panel-gap] text[fade] text[$time]
+
+  &:hover,
+    ▸ type[&:hover]
+  &__title.is-active { color: var(--panel-color, red) !important; }
+    ▸ type[&__title.is-active] property[color] function[var] text[panel] text[color] literal[red] keyword[!important]
+  > .icon::before { content: '\201C'; }
+    ▸ type[.icon::before] property[content] string['] escape[\201C] string[']
+  @media (min-width: 768px) and (max-width: 1024px) { display: none; }
+    ▸ keyword[@media] property[min-width] literal[768px] keyword[and] property[max-width] literal[1024px] property[display] literal[none]
+
+  @each $name, $width in $sizes {
+    ▸ flow[@each] text[$name] text[$width] keyword[in] text[$sizes]
+    &--#{$name} { width: $width; }
+    ▸ type[&--] text[$name] property[width] text[$width]
+  }
+  @for $i from 1 through 3 {
+    ▸ flow[@for] text[$i] keyword[from] literal[1] keyword[through] literal[3]
+    .col-#{$i} { width: 100% / $i; }
+    ▸ type[.col-] text[$i] property[width] literal[100%] text[$i]
+  }
+}
+
+@keyframes panel-in {
+    ▸ keyword[@keyframes] definition[panel-in]
+  from { opacity: 0; }
+    ▸ type[from] property[opacity] literal[0]
+  60% { transform: translateY(-#{$gap}); }
+    ▸ type[60%] property[transform] function[translateY] text[$gap]
+}

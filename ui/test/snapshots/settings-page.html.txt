@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+    ▸ keyword[<!DOCTYPE html]
+<html lang="zh-CN">
+    ▸ type[html] property[lang] string["zh-CN"]
+<head>
+    ▸ type[head]
+  <meta charset="utf-8">
+    ▸ type[meta] property[charset] string["utf-8"]
+  <title>设置 &middot; 示例</title>
+    ▸ type[title] text[设置] escape[&middot;] text[示例] type[title]
+  <!-- 样式先写在页面里 -->
+    ▸ comment[<!-- 样式先写在页面里 -->]
+  <style>
+    ▸ type[style]
+    :root { --gap: 12px; }
+    ▸ type[:root] property[--gap] literal[12px]
+    .panel > h2, .panel a:hover { margin: 0 auto; color: #3a7bd5; padding: calc(var(--gap) * 2) 1.5rem; }
+    ▸ type[.panel] type[h2] type[.panel] type[a:hover] property[margin] literal[0] literal[auto] property[color] literal[#3a7bd5] property[padding] function[calc] function[var] text[gap] literal[2] literal[1.5rem]
+    @media (max-width: 600px) { .panel { display: none !important; } }
+    ▸ keyword[@media] property[max-width] literal[600px] type[.panel] property[display] literal[none] keyword[!important]
+  </style>
+    ▸ type[style]
+</head>
+    ▸ type[head]
+<body>
+    ▸ type[body]
+  <main id="app" class="panel wide" data-page="settings">
+    ▸ type[main] property[id] string["app"] property[class] string["panel wide"] property[data-page] string["settings"]
+    <h2>通知设置</h2>
+    ▸ type[h2] text[通知设置] type[h2]
+    <form action="/save" method="post">
+    ▸ type[form] property[action] string["/save"] property[method] string["post"]
+      <label for="email">邮箱</label>
+    ▸ type[label] property[for] string["email"] text[邮箱] type[label]
+      <input id="email" type="email" name="email" placeholder="name@example.com" required>
+    ▸ type[input] property[id] string["email"] property[type] string["email"] property[name] string["email"] property[placeholder] string["name@example.com"] property[required]
+      <select name="level"><option value="1" selected>全部</option><option value="2">只看重要的</option></select>
+    ▸ type[select] property[name] string["level"] type[option] property[value] string["1"] property[selected] text[全部] type[option] type[option] property[value] string["2"] text[只看重要的] type[option] type[select]
+      <button type="submit" disabled>保存</button>
+    ▸ type[button] property[type] string["submit"] property[disabled] text[保存] type[button]
+    </form>
+    ▸ type[form]
+    <img src="logo.png" alt="图标" width="64" height="64" />
+    ▸ type[img] property[src] string["logo.png"] property[alt] string["图标"] property[width] string["64"] property[height] string["64"]
+  </main>
+    ▸ type[main]
+  <script type="module">
+    ▸ type[script] property[type] string["module"]
+    import { save } from './api.js'
+    ▸ keyword[import] text[save] keyword[from] string['./api.js']
+    // 改了才能点保存
+    ▸ comment[// 改了才能点保存]
+    const form = document.querySelector('form'), limit = 200
+    ▸ keyword[const] text[form] keyword[document] function[querySelector] string['form'] text[limit] literal[200]
+    form.addEventListener('input', async (event) => {
+    ▸ text[form] function[addEventListener] string['input'] keyword[async] text[event]
+      if (event.target.value.length > limit) return
+    ▸ flow[if] text[event] property[target] property[value] property[length] text[limit] flow[return]
+      await save(`/draft/${form.id}`, { value: event.target.value, retry: true })
+    ▸ flow[await] function[save] string[`/draft/] text[form] property[id] string[`] property[value] text[event] property[target] property[value] property[retry] literal[true]
+    })
+  </script>
+    ▸ type[script]
+</body>
+    ▸ type[body]
+</html>
+    ▸ type[html]

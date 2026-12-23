@@ -1,10 +1,83 @@
+/* 颜色、字体、动法都定在这里，两个页面共用。机身是中性的石墨色，只有光有颜色。
+   冷光：机器在忙、你在哪。暖光：在等人。绿：已完成。红：出错、删除。
+   系统里关了窗口动画，页面会报「减少动态」。那不代表不要这里的动画，所以不看它 */
+:root {
+  --body: #0f1218; --screen: #07090d; --raised: #1a1e27; --press: #242a35; --line: #ffffff14; --rim: #ffffff26;
+  --ink: #c9d1dc; --bright: #f4f7fb; --dim: #8b95a4; --faint: #5b6473;
+  --cool: #7db8ff; --aqua: #5fd3ee; --violet: #a99bff; --warm: #ffb454; --good: #5fdc92; --bad: #ff827c;
+  /* 亮底上的字；整条提示的底和字 */
+  --on-light: #0a0e15; --warm-low: #ffb4541c; --warm-ink: #ffdcab;
+  --text: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --mono: "MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace;
+  /* 动法：out 是滑到位，spring 会冲过头一点再回来 */
+  --out: cubic-bezier(.16, 1, .3, 1);
+  --spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1);
+  color-scheme: dark;
+}
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; overflow: hidden; }
-body { color: #ccc; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; user-select: none; }
-button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+body { background: var(--body); color: var(--ink); font: 400 13px/1.4 var(--text); user-select: none; }
+button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
+:is(button, a):focus-visible { outline: 1.5px solid var(--cool); outline-offset: 2px; }
+::selection { background: color-mix(in srgb, var(--cool) 30%, transparent); }
 
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #555; }
-.dot.busy { background: #4a9eff; }
-.dot.approval { background: #f0a93b; }
-.dot.done { background: #3fb950; }
+input { padding: 6px 11px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: #ffffff0a; color: var(--bright); font: inherit; caret-color: var(--cool); transition: border-color .2s, background .2s; }
+input::placeholder { color: var(--dim); opacity: .75; }
+input:focus { border-color: color-mix(in srgb, var(--cool) 70%, transparent); background: #ffffff0f; }
+
+/* 图标：细线条。鼠标放上去，一个光点沿着笔画走一遍 */
+.icon { flex: none; width: 16px; height: 16px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.icon .glint { stroke: #fff; stroke-width: 1.9; stroke-dasharray: .16 2; stroke-dashoffset: .17; opacity: 0; filter: drop-shadow(0 0 2px var(--cool)); }
+:is(button, .touch):hover > .icon .glint { animation: glint .62s cubic-bezier(.4, 0, .3, 1); }
+@keyframes glint { 0% { stroke-dashoffset: .17; opacity: 1; } 85% { opacity: 1; } 100% { stroke-dashoffset: -1; opacity: 0; } }
+
+/* 图标按钮。要说清楚做什么的，字平时收着，放上去才展开 */
+.glyph { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 9px; color: var(--dim); transition: color .18s, background .18s, scale .3s var(--spring); }
+.glyph:hover:not(:disabled) { background: #ffffff14; color: var(--bright); }
+.glyph:active:not(:disabled) { scale: .92; }
+.glyph:disabled { color: var(--faint); cursor: default; }
+.glyph .say { max-width: 0; overflow: hidden; opacity: 0; white-space: nowrap; transition: max-width .32s var(--out), margin .32s var(--out), opacity .2s; }
+.glyph:is(:hover, :focus-visible):not(:disabled) .say { max-width: 120px; margin: 0 3px 0 6px; opacity: 1; }
+
+/* 做决定的按钮，字一直在。.ok 是最可能按的那个 */
+.key { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 10px; background: #ffffff12; box-shadow: inset 0 1px #ffffff12; color: var(--ink); white-space: nowrap; transition: background .18s, color .18s, scale .3s var(--spring); }
+.key:hover { background: #ffffff20; color: var(--bright); }
+.key:active { scale: .96; }
+.key.ok { --k: var(--cool); background: var(--k); box-shadow: inset 0 1px #ffffff59, 0 4px 18px -6px var(--k); color: var(--on-light); font-weight: 600; }
+.key.ok:hover { background: color-mix(in srgb, var(--k), #fff 24%); }
+.key.ok.danger { --k: var(--bad); }
+
+/* 状态那句话（sign.ts）：只有变了的字重新浮出来 */
+.words span { display: inline-block; white-space: pre; }
+.words .new { animation: focus .5s var(--out) backwards; }
+@keyframes focus { from { opacity: 0; filter: blur(5px); translate: 0 6px; } }
+
+/* 状态灯，挂哪个类在 label.ts，转到哪了在 lamp.ts。有一阵没动静了（quiet）就停：在忙的成一圈细环，等人的静静亮着。
+   一直在动的都一步步走（steps），看不出来，但不用每秒把整个窗口合成六十遍 */
+.dot { --c: var(--faint); position: relative; flex: none; width: 14px; height: 14px; }
+.dot::before, .dot::after { content: ''; position: absolute; border-radius: 50%; }
+.dot::before { inset: 0; background: var(--c); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 3.5 8 7l-3.5 3.5'/%3E%3C/svg%3E"); }
+.dot.busy { --c: var(--cool); }
+.dot.busy[data-hue="1"] { --c: var(--aqua); }
+.dot.busy[data-hue="2"] { --c: var(--violet); }
+.dot.busy::before { inset: .5px; background: conic-gradient(transparent 12%, var(--c)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.1px), #000 calc(100% - 1.5px)); }
+.dot.busy::after { left: 5.5px; top: -.5px; width: 3px; height: 3px; background: #fff; box-shadow: 0 0 5px 1px var(--c); }
+.dot.busy:not(.quiet) { rotate: var(--turn); will-change: rotate; }
+.dot.busy.quiet::before { background: var(--c); opacity: .5; }
+.dot.quiet::after { display: none; }
+.dot.approval { --c: var(--warm); }
+.dot.approval::before { inset: 3.5px; mask: none; box-shadow: 0 0 8px var(--c); }
+.dot.approval::after { inset: 3.5px; background: var(--c); animation: ripple 1.7s var(--since, 0s) steps(9) infinite; }
+.dot.done { --c: var(--good); }
+.dot.done::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 7.5l2.9 2.8L11.3 4'/%3E%3C/svg%3E"); }
+@keyframes ripple { 0% { scale: 1; opacity: .7; } 28% { scale: 2.1; opacity: .4; } 60% { scale: 2.7; opacity: .13; } 100% { scale: 2.9; opacity: 0; } }
+@keyframes breathe { 0% { opacity: .4; } 28% { opacity: .55; } 72% { opacity: .9; } 100% { opacity: 1; } }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb { min-height: 40px; min-width: 40px; border: 3px solid transparent; border-radius: 6px; background: #ffffff24 content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #ffffff47; }
+::-webkit-scrollbar-corner { background: none; }
+
+/* 光点画在这上面，用完就扔（light/dust.ts） */
+.dust { position: fixed; z-index: 20; pointer-events: none; }

@@ -1,0 +1,50 @@
+// 打包和发布
+plugins {
+    id 'java-library'
+    id 'org.springframework.boot' version '3.2.0' apply false
+}
+
+def appVersion = '1.4.' + (System.getenv('BUILD') ?: '0')
+
+group = 'com.example'
+version = appVersion
+
+ext {
+    junitVersion = "5.10.1"
+    retries = 3
+}
+
+repositories {
+    mavenCentral()
+    maven { url "https://repo.example.com/${group}" }
+}
+
+dependencies {
+    implementation project(':core')
+    implementation("org.slf4j:slf4j-api:2.0.9") {
+        exclude group: 'log4j'
+    }
+    testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
+}
+
+/* 跑完测试再打包 */
+tasks.register('release', Zip) {
+    dependsOn 'test'
+    from('build/libs') {
+        include '*.jar'
+    }
+    doLast {
+        if (retries > 1 && !version.endsWith('-SNAPSHOT')) {
+            println "发布 ${version}\n"
+        } else {
+            throw new GradleException('不能发布')
+        }
+    }
+}
+
+String describe(File file, int depth) {
+    for (int i = 0; i < depth; i++) {
+        file = file.parentFile
+    }
+    return file.name
+}

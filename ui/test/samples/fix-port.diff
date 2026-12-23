@@ -1,0 +1,29 @@
+From 1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d Mon Sep 17 00:00:00 2001
+Subject: [PATCH] 端口可以配置
+
+---
+ server.go | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/server.go b/server.go
+index 3b18e51..a7c0f12 100644
+--- a/server.go
++++ b/server.go
+@@ -10,7 +10,9 @@ func main() {
+ 	mux := http.NewServeMux()
+-	port := 8080
+-	log.Fatal(http.ListenAndServe(":8080", mux))
++	port := os.Getenv("PORT")
++	if port == "" {
++		port = "8080"
++	}
++	log.Fatal(http.ListenAndServe(":"+port, mux))
+ }
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+index 257cc56..0000000
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-foo
+\ No newline at end of file

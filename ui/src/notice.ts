@@ -18,7 +18,7 @@ export class Notice {
     this.shown = key
     this.el.hidden = !text
     this.el.replaceChildren(el('span', '', text), ...choices.map(([label], i) => {
-      const b = el('button', '', label)
+      const b = el('button', 'key', label)
       b.onclick = () => this.choices[i]![1]()
       return b
     }))

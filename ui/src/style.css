@@ -1,84 +1,52 @@
-body { display: flex; flex-direction: column; background: #0c0c0c; }
-
+/* 主窗口的骨架：终端屏、空着时的样子、菜单、对话框、拖动。标题栏在 top.css，侧栏在 sidebar.css，预览在 preview.css */
+body { display: flex; flex-direction: column; }
 #body { display: flex; flex: 1; min-height: 0; }
-#body > section { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 
-#sidebar { display: flex; flex-direction: column; flex: none; width: 250px; background: #161617; border-right: 1px solid #2a2a2b; }
-#trees, #agents { flex: 1; min-height: 0; padding: 6px 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
-.workspace + .workspace, .group + .group { margin-top: 4px; padding-top: 4px; border-top: 1px solid #262627; }
-.row { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 calc(6px + var(--depth) * 13px); color: #bbb; cursor: default; }
-.row:hover { background: #232324; }
-.row.target { background: #2d3a4d; color: #fff; }
-.row.dim { color: #7c7c7c; }
-.row .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .hint { flex: 0 1 auto; margin-right: auto; overflow: hidden; color: #777; font-size: 12px; white-space: nowrap; }
-.row .name + .act { margin-left: auto; }
-.workspace > .row { height: 28px; font-weight: 600; }
-.workspace > .row.current { background: #25303f; color: #fff; box-shadow: inset 2px 0 #4c8dff; }
-.arrow { flex: none; width: 14px; text-align: center; color: #888; }
-.arrow:not(.none)::before { content: '›'; display: inline-block; font-size: 15px; line-height: 1; }
-.row.open > .arrow::before { transform: rotate(90deg); }
-.act { display: none; flex: none; min-width: 22px; height: 20px; border-radius: 4px; color: #aaa; font: 12px Consolas, monospace; }
-.row:hover .act { display: block; }
-.act:hover { background: #3a3a3b; color: #fff; }
-.note { padding: 3px 8px 3px calc(24px + var(--depth) * 13px); color: #777; font-size: 12px; overflow-wrap: anywhere; }
+/* 两块屏：不描边，只在上沿有一线光。键盘在哪块屏上，哪块就亮；这个会话在等人，换成暖光、一明一暗 */
+.screen { --edge: var(--cool); position: relative; margin: 0 8px 8px 0; border-radius: 16px; corner-shape: squircle; background: var(--screen); }
+.screen::before { content: ''; position: absolute; z-index: 2; inset: 0 14px auto; height: 1px; background: linear-gradient(90deg, transparent, var(--edge) 18% 82%, transparent); opacity: 0; transition: opacity .3s; pointer-events: none; }
+.screen:focus-within::before { opacity: .5; }
+.screen.asking { --edge: var(--warm); }
+.screen.asking::before { opacity: 1; }
+.screen.asking:not(.quiet)::before { animation: breathe 2.4s steps(9) infinite alternate; }
 
-.naming input { flex: 1; min-width: 0; height: 20px; padding: 0 5px; border: 1px solid #4c8dff; border-radius: 3px; outline: none; background: #0c0c0c; color: #eee; font: inherit; }
-.naming .error { padding: 3px 8px 4px calc(24px + var(--depth) * 13px); color: #f0817a; font-size: 12px; overflow-wrap: anywhere; }
-.naming .error:empty { display: none; }
-
-.menu { position: fixed; z-index: 10; min-width: 150px; padding: 4px; border: 1px solid #3a3a3b; border-radius: 7px; background: #202021; box-shadow: 0 6px 20px #000a; }
-.menu button { display: block; width: 100%; padding: 6px 12px; border-radius: 4px; color: #ddd; text-align: left; }
-.menu button:hover { background: #2d3a4d; color: #fff; }
-
-.modes { display: flex; flex: none; gap: 2px; margin: 7px 8px 3px; padding: 2px; border: 1px solid #2a2a2b; border-radius: 6px; background: #0f0f10; }
-.modes button { flex: 1; height: 23px; border-radius: 4px; color: #999; }
-.modes button:hover { background: #232324; }
-.modes button.on { background: #2d3a4d; color: #fff; }
-.count { margin-left: 6px; color: #4a9eff; font-size: 12px; font-weight: 600; }
-.count:empty { display: none; }
-.count.approval, .state.approval { color: #f0a93b; }
-.count.done, .state.done { color: #3fb950; }
-
-.group-name { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; color: #999; font-weight: 600; cursor: default; }
-.group-name.current { color: #fff; }
-.group-name .hint { overflow: hidden; color: #777; font-size: 12px; white-space: nowrap; }
-.agent { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; column-gap: 9px; padding: 4px 10px 5px 14px; cursor: default; }
-.agent .where { grid-column: 2; color: #888; font-size: 12px; }
-.agent .state { font-size: 12px; }
-.agent .name { grid-column: 2 / 4; }
-.agent .name, .agent .where, .group-name .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent:hover, .group-name:hover { background: #232324; }
-.agent.current { background: #25303f; color: #fff; box-shadow: inset 2px 0 #4c8dff; }
-#agents p { padding: 12px 12px 0; color: #777; font-size: 12px; line-height: 1.6; }
-
-.add { flex: none; padding: 6px; border-top: 1px solid #2a2a2b; }
-.add .toggle { width: 100%; padding: 6px; border-radius: 5px; color: #aaa; text-align: left; }
-.add .toggle:hover { background: #262627; color: #fff; }
-.add input { width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid #3a3a3b; border-radius: 5px; outline: none; background: #0c0c0c; color: #eee; font: inherit; }
-.add input:focus { border-color: #4c8dff; }
-.add .error { margin: 5px 2px 0; color: #f0817a; overflow-wrap: anywhere; }
-.add .error:empty { display: none; }
-.matches { max-height: 240px; margin-top: 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
-.matches button { display: block; width: 100%; padding: 4px 8px; border-radius: 4px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
-.matches button:hover, .matches .picked { background: #2d3a4d; }
-
-#empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: #888; }
-#empty button { padding: 7px 16px; border-radius: 6px; background: #2b2b2c; color: #ddd; }
-#empty button:hover { background: #3a3a3b; }
-
-#tabs { display: flex; gap: 2px; height: 38px; padding: 5px 8px 0; background: #1b1b1c; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; gap: 8px; max-width: 260px; padding: 0 6px 0 12px; border-radius: 7px 7px 0 0; color: #9a9a9a; white-space: nowrap; }
-.tab:hover { background: #262627; }
-.tab.active { background: #0c0c0c; color: #eee; }
-.tab .name { overflow: hidden; text-overflow: ellipsis; }
-.tab .close, .new { flex: none; width: 24px; height: 24px; border-radius: 5px; color: #888; }
-.tab .close:hover, .new:hover { background: #3a3a3b; color: #fff; }
-.new { align-self: center; font-size: 17px; }
-
-#terms { position: relative; flex: 1; min-height: 0; }
-.term { position: absolute; inset: 6px 4px 4px 10px; visibility: hidden; }
+#terms { flex: 1; min-width: 0; overflow: hidden; }
+.term { position: absolute; inset: 11px 3px 7px 14px; visibility: hidden; }
 .term.active { visibility: visible; }
+/* xterm 自己画的滚动条，瘦到和别处一样 */
+.term .scrollbar > .slider { left: 5px !important; width: 6px !important; border-radius: 3px; }
 
-#offline { padding: 9px 14px; background: #4a3410; color: #f3d9a8; }
-#offline button { margin-left: 10px; padding: 4px 12px; border-radius: 6px; background: #7a5618; color: #fff; }
+#empty { position: absolute; inset: 0; overflow: hidden; }
+#empty canvas { position: absolute; left: 0; top: 0; }
+#empty div { position: absolute; inset: calc(50% + 62px) 0 auto; display: grid; justify-items: center; gap: 18px; color: var(--dim); font-size: 14px; }
+
+/* 浮在上面的：菜单、对话框、跟着鼠标的提示，都是磨砂玻璃 */
+.menu, dialog, .drag-tip { border: 0; background: color-mix(in srgb, var(--raised) 82%, transparent); backdrop-filter: blur(28px) saturate(1.5); box-shadow: inset 0 0 0 1px #ffffff14, inset 0 1px #ffffff1f, 0 18px 50px -8px #000c; color: var(--ink); }
+.menu { position: fixed; z-index: 10; min-width: 186px; padding: 6px; border-radius: 14px; animation: unfold .22s var(--out); }
+@keyframes unfold { from { opacity: 0; scale: .9; } }
+.menu button { display: flex; align-items: center; gap: 11px; width: 100%; height: 30px; padding: 0 12px 0 10px; border-radius: 9px; text-align: left; }
+.menu .icon { color: var(--dim); }
+.menu button:hover { background: #ffffff17; color: var(--bright); }
+.menu button:hover .icon { color: inherit; }
+.menu .danger, .menu .danger .icon { color: var(--bad); }
+.menu .danger:hover { background: var(--bad); color: var(--on-light); }
+.menu hr { height: 1px; margin: 5px 10px; border: 0; background: var(--line); }
+
+dialog { width: min(420px, 100% - 40px); margin: auto; padding: 0; border-radius: 22px; corner-shape: squircle; outline: none; animation: surface .34s var(--out); }
+@keyframes surface { from { opacity: 0; scale: .95; translate: 0 10px; } }
+dialog::backdrop { background: #05070ab3; animation: fade .25s; }
+@keyframes fade { from { opacity: 0; } }
+dialog form { padding: 24px 26px 20px; text-spacing-trim: trim-start; } /* 开头是「 时，和下面的字左边对齐 */
+dialog h2 { color: var(--bright); font-size: 16px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+dialog p { margin-top: 8px; color: var(--dim); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+dialog .key { min-width: 80px; height: 32px; }
+
+#terms.dropping::after { content: ''; position: absolute; inset: 6px; border-radius: 12px; background: color-mix(in srgb, var(--cool) 9%, transparent); box-shadow: inset 0 0 0 1.5px var(--cool), inset 0 0 40px color-mix(in srgb, var(--cool) 22%, transparent); pointer-events: none; animation: fade .18s; }
+.drag-tip { position: fixed; z-index: 10; max-width: 420px; padding: 5px 11px; border-radius: 10px; overflow: hidden; color: var(--dim); font: 12px var(--mono); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.can-drop .drag-tip { box-shadow: inset 0 0 0 1px var(--cool), 0 10px 30px -8px var(--cool); color: var(--bright); }
+.dragging, .dragging * { cursor: no-drop !important; }
+.can-drop, .can-drop * { cursor: copy !important; }
+
+#offline { display: flex; flex: none; align-items: center; gap: 14px; margin: 0 8px 8px; padding: 7px 8px 7px 16px; border-radius: 14px; background: var(--warm-low); color: var(--warm-ink); }
+#offline .key { margin-left: auto; }

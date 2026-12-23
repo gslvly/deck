@@ -1,0 +1,65 @@
+---
+title: 使用说明
+    ▸ property[title] string[使用说明]
+order: 3
+    ▸ property[order] literal[3]
+---
+
+# 使用说明 `v2`
+    ▸ definition[# 使用说明] string[`v2`]
+
+打开**设置**，再点*高级*，***两样都要***。旧的写法~~已经不用了~~，见[说明书](https://example.com/doc "说明")和 <https://example.com>。
+    ▸ text[打开] bold[**设置**] text[再点] italic[*高级*] bold[**两样都要**] text[旧的写法] strike[~~已经不用了~~] text[见] property[说明书] link[https://example.com/doc] string["说明"] text[和] link[<https://example.com>]
+
+> 改之前先备份，
+    ▸ comment[>] text[改之前先备份]
+> 不然找不回来。
+    ▸ comment[>] text[不然找不回来]
+
+- 第一步：运行 `npm install`
+    ▸ flow[-] text[第一步] text[运行] string[`npm install`]
+- 第二步：看 ![截图](images/shot.png)
+    ▸ flow[-] text[第二步] text[看] property[截图] link[images/shot.png]
+  1. 里面的小步骤
+    ▸ flow[1.] text[里面的小步骤]
+  2. 还有一步
+    ▸ flow[2.] text[还有一步]
+
+| 名字 | 默认值 |
+    ▸ bold[名字] bold[默认值]
+| --- | :---: |
+| `port` | **8080** |
+    ▸ string[`port`] bold[**8080**]
+
+```ts
+    ▸ keyword[ts]
+// 读配置
+    ▸ comment[// 读配置]
+export async function load(path: string): Promise<Config> {
+    ▸ keyword[export] keyword[async] keyword[function] definition[load] text[path] type[string] type[Promise] type[Config]
+  return JSON.parse(await readFile(path, 'utf8'))
+    ▸ flow[return] type[JSON] function[parse] flow[await] function[readFile] text[path] string['utf8']
+}
+```
+
+```bash
+    ▸ keyword[bash]
+echo "$HOME" | grep -v root
+    ▸ function[echo] string["] text[$HOME] string["] function[grep] property[-v] text[root]
+```
+
+## 常见问题
+    ▸ definition[## 常见问题]
+
+转义 \*不是斜体\*，换行用两个空格。
+    ▸ text[转义] escape[\*] text[不是斜体] escape[\*] text[换行用两个空格]
+
+其他标题
+    ▸ definition[其他标题]
+--------
+    ▸ definition[--------]
+
+***
+
+[文档]: https://example.com/doc
+    ▸ property[[文档]] link[https://example.com/doc]

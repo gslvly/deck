@@ -1,0 +1,52 @@
+#ifndef DEMO_LIMITS_H
+    ▸ keyword[#ifndef] literal[DEMO_LIMITS_H]
+#define DEMO_LIMITS_H
+    ▸ keyword[#define] literal[DEMO_LIMITS_H]
+#include <stdint.h>
+    ▸ keyword[#include] string[<stdint.h>]
+
+/* 常用的数 */
+    ▸ comment[/* 常用的数 */]
+#define MAX_ITEMS 128
+    ▸ keyword[#define] literal[MAX_ITEMS] literal[128]
+#define MASK (0x1FU << 3)
+    ▸ keyword[#define] literal[MASK] literal[0x1FU] literal[3]
+#define APP_NAME "demo" /* 显示用 */
+    ▸ keyword[#define] literal[APP_NAME] string["demo"] comment[/* 显示用 */]
+#define DER_ID 7, 0x2A, 0x86, 0x48
+    ▸ keyword[#define] literal[DER_ID] literal[7] literal[0x2A] literal[0x86] literal[0x48]
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+    ▸ keyword[#define] definition[MIN] text[a] text[b] text[a] text[b] text[a] text[b]
+#define CHECK(x, msg) \
+    ▸ keyword[#define] definition[CHECK] text[x] text[msg]
+    do { \
+    ▸ flow[do] escape[\]
+        if (!(x)) { log_error(msg, __LINE__); return -1; } \
+    ▸ flow[if] text[x] function[log_error] text[msg] text[__LINE__] flow[return] literal[1] escape[\]
+    } while (0)
+    ▸ flow[while] literal[0]
+#define ITEM_NAME(p) ((const char *)item_get((p)->name, sizeof(int)))
+    ▸ keyword[#define] definition[ITEM_NAME] text[p] keyword[const] type[char] function[item_get] text[p] property[name] keyword[sizeof] type[int]
+
+typedef struct item_st ITEM;
+    ▸ keyword[typedef] keyword[struct] type[item_st] definition[ITEM]
+DECLARE_LIST(ITEM)
+    ▸ function[DECLARE_LIST] literal[ITEM]
+DECLARE_COPY(ITEM, "deep")
+    ▸ function[DECLARE_COPY] literal[ITEM] string["deep"]
+
+struct item_st {
+    ▸ keyword[struct] definition[item_st]
+    char name[MAX_ITEMS];
+    ▸ type[char] property[name] literal[MAX_ITEMS]
+    uint32_t flags;
+    ▸ type[uint32_t] property[flags]
+};
+
+extern const unsigned char item_id[4];
+    ▸ keyword[extern] keyword[const] type[unsigned char] text[item_id] literal[4]
+int item_add(ITEM *list, const char *name);
+    ▸ type[int] definition[item_add] type[ITEM] text[list] keyword[const] type[char] text[name]
+
+#endif
+    ▸ keyword[#endif]

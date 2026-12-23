@@ -50,6 +50,8 @@ func main() {
 	}
 	// 主窗口藏起来后终端还要照常处理输出，不能让浏览器内核降速
 	opts.Windows.AdditionalBrowserArgs = []string{"--disable-background-timer-throttling", "--disable-renderer-backgrounding"}
+	guard := &FocusGuard{}
+	opts.Windows.WndProcInterceptor = guard.Intercept
 	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", "settings.json")
 
 	var hub *Hub
@@ -86,7 +88,7 @@ func main() {
 	settings := LoadSettings(settingsPath)
 	keepFocus()
 	app := application.New(opts)
-	windows = NewWindows(app, settings, o.Background, o.Hidden)
+	windows = NewWindows(app, settings, guard, o.Background, o.Hidden)
 	hub = NewHub(func() *exec.Cmd {
 		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
 		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
@@ -96,9 +98,9 @@ func main() {
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 		return cmd
 	}, windows, settings)
-	hub.files.distro, hub.files.clip = o.Distro, winClipboard{}
+	hub.files.distro, hub.files.clip, hub.reveal = o.Distro, winClipboard{}, reveal
 	if o.Selftest != "" {
-		hub.files.clip = &memClipboard{}
+		hub.files.clip, hub.reveal = &memClipboard{}, revealNothing
 	}
 	explorer := &ExplorerMenu{root: menuRoot, command: given.openCommand(exe), icon: exe}
 	auto := &AutoStart{root: startRoot, command: given.startCommand(exe)}

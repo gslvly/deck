@@ -1,49 +1,88 @@
-.preview { position: relative; display: flex; flex-direction: column; flex: none; width: clamp(300px, var(--width, 520px), 100% - 250px - 280px); border-left: 1px solid #2a2a2b; background: #121213; }
-.preview .handle { position: absolute; z-index: 1; inset: 0 auto 0 -3px; width: 6px; cursor: ew-resize; }
-.preview .handle:hover, .preview .handle:active { background: #4c8dff80; }
-.preview header { display: flex; flex: none; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; background: #1b1b1c; white-space: nowrap; }
-.preview header .name { flex: 0 1 auto; overflow: hidden; color: #eee; font-weight: 600; text-overflow: ellipsis; }
-.preview header .hint { flex: 0 100 auto; min-width: 0; margin-right: auto; overflow: hidden; color: #777; font-size: 12px; text-overflow: ellipsis; }
-.preview header .unsaved { flex: none; color: #f0a93b; font-size: 12px; }
-.preview header button { flex: none; height: 24px; padding: 0 9px; border-radius: 5px; color: #bbb; }
-.preview header button:hover:not(:disabled) { background: #3a3a3b; color: #fff; }
-.preview header button:disabled { color: #666; cursor: default; }
-.preview header .close { width: 24px; padding: 0; }
-.notice { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; background: #3a2d12; color: #f3d9a8; }
+/* 右边的第二块屏：文件预览和编辑框。代码的颜色在 highlight/theme.ts */
+.preview { display: flex; flex-direction: column; flex: none; width: clamp(300px, var(--width, 520px), 100% - 250px - 280px); animation: slide-in .42s var(--out); }
+@keyframes slide-in { from { opacity: 0; translate: 36px 0; } }
+/* 两块屏之间的缝就是把手 */
+.preview .handle { position: absolute; z-index: 1; inset: 0 auto 0 -8px; width: 8px; cursor: ew-resize; }
+.preview .handle::after { content: ''; position: absolute; inset: calc(50% - 16px) 2.5px auto; height: 32px; border-radius: 2px; background: #ffffff2e; transition: background .2s, scale .35s var(--spring); }
+.preview .handle:is(:hover, :active)::after { background: var(--cool); box-shadow: 0 0 10px var(--cool); scale: 1 1.6; }
+.preview header { display: flex; flex: none; align-items: center; gap: 2px; height: 44px; padding: 0 8px 0 16px; white-space: nowrap; }
+.preview header .name { flex: 0 1 auto; margin: 0 8px 0 9px; overflow: hidden; color: var(--bright); font-weight: 600; text-overflow: ellipsis; }
+.preview header .hint { flex: 0 100 auto; min-width: 0; margin-right: auto; overflow: hidden; color: var(--dim); font-size: 12px; text-overflow: ellipsis; }
+/* 没保存的：一颗暖色的点，鼠标放上去变成对勾 */
+.preview .save { color: var(--warm); }
+.preview .save::before { content: ''; position: absolute; left: 10px; top: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--warm); box-shadow: 0 0 10px color-mix(in srgb, var(--warm) 70%, transparent); transition: scale .3s var(--out), opacity .2s; }
+.preview .save .icon { scale: 0; opacity: 0; transition: scale .4s var(--spring), opacity .15s; }
+.preview .save:is(:hover, :focus-visible)::before { scale: 2.2; opacity: 0; }
+.preview .save:is(:hover, :focus-visible) { color: var(--warm); }
+.preview .save:is(:hover, :focus-visible) .icon { scale: 1; opacity: 1; }
+.notice { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--warm-low); color: var(--warm-ink); animation: arrive-down .3s var(--out); }
 .notice span { flex: 1 1 auto; margin-right: 6px; overflow-wrap: anywhere; }
-.notice button { padding: 3px 10px; border-radius: 5px; background: #6b4d18; color: #fff; }
-.notice button:hover { background: #856020; }
+.notice .key { height: 28px; padding: 0 12px; }
 
-.content { flex: 1; min-height: 0; }
-.content .message { padding: 40px 20px; color: #888; text-align: center; overflow-wrap: anywhere; user-select: text; }
+.content { flex: 1; min-height: 0; border-radius: 0 0 16px 16px; corner-shape: squircle; overflow: hidden; }
+.content .message { padding: 44px 24px; color: var(--dim); text-align: center; overflow-wrap: anywhere; user-select: text; }
 .content .image { display: grid; height: 100%; padding: 16px; place-items: center; }
 .content .image img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
 
-.editor { display: flex; height: 100%; overflow: hidden; font: 13px/20px "MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace; }
-.gutter { flex: none; padding: 8px 1ch 0 0; color: #5c5c5e; font: inherit; text-align: right; }
-.editor textarea { flex: 1; min-width: 0; padding: 8px 12px 8px 4px; border: 0; outline: none; resize: none; background: none; color: #d4d4d4; font: inherit; tab-size: 4; white-space: pre; }
-.editor textarea, .markdown { scrollbar-width: thin; scrollbar-color: #444 transparent; }
+.content .cm-editor { height: 100%; outline: none; color: #cdd3df; font: 13px/20px var(--mono); }
+.cm-editor .cm-scroller { font: inherit; }
+.cm-editor .cm-content { padding: 8px 0; }
+.cm-editor .cm-line { padding: 0 12px 0 6px; }
+.cm-editor .cm-gutters { border: 0; background: var(--screen); color: var(--faint); }
+.cm-editor .cm-lineNumbers .cm-gutterElement { min-width: 4ch; padding: 0 1ch 0 0; }
+.cm-editor .cm-activeLine { background: none; }
+.cm-editor .cm-activeLineGutter { background: none; color: var(--faint); }
+.cm-editor.cm-focused .cm-activeLine { background: #8fb4ff0d; }
+.cm-editor.cm-focused .cm-activeLineGutter { color: var(--ink); }
+.cm-editor .cm-cursor { border-left: 2px solid var(--cool); }
+.cm-editor .cm-selectionLayer .cm-selectionBackground { background: #1d2330; }
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: #15325a; }
+.cm-editor .cm-selectionMatch { background: #8fb4ff28; }
+.cm-editor.cm-focused .cm-matchingBracket { background: #74aaff26; outline: 1px solid #74aaff99; }
+.cm-editor.cm-focused .cm-nonmatchingBracket { background: none; }
+.cm-editor .cm-searchMatch { background: #3a2650; }
+.cm-editor .cm-searchMatch-selected { background: #40275e; outline: 1px solid #c7b3f0; }
+.cm-editor .cm-foldPlaceholder { padding: 0 6px; border: 0; border-radius: 5px; background: var(--press); color: var(--dim); }
+.cm-editor .cm-panels { border: 0; background: none; color: var(--ink); font: 400 12px var(--text); }
+.cm-editor .cm-panels-top { margin: 0 8px 4px; border: 0; border-radius: 12px; background: #ffffff0d; }
+.cm-editor .cm-panel { padding: 7px 28px 7px 12px; }
+.cm-editor .cm-panel :is(.cm-textfield, .cm-button) { margin: 2px 5px 2px 0; padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; background: #ffffff12; color: var(--ink); font-size: 12px; }
+.cm-editor .cm-panel .cm-textfield { width: 146px; background: #ffffff0a; }
+.cm-editor .cm-panel .cm-textfield:focus { border-color: var(--cool); outline: none; }
+.cm-editor .cm-panel .cm-button:hover { background: #ffffff20; }
+.content .cm-editor .cm-panel.cm-search label { margin-right: 8px; font-size: 12px; }
+.cm-editor .cm-panel input[type=checkbox] { margin: 0 4px 0 0; vertical-align: -2px; accent-color: var(--cool); }
+.cm-editor .cm-panel [name=close] { top: 6px; right: 7px; width: 20px; color: var(--dim); font-size: 16px; }
 
-.markdown { height: 100%; padding: 14px 22px 30px; overflow-y: auto; outline: none; color: #d0d0d0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; user-select: text; }
-.markdown > :first-child { margin-top: 0; }
+.markdown { height: 100%; padding: 14px 22px 30px; overflow-y: auto; overflow-anchor: none; outline: none; color: var(--ink); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; user-select: text; }
+.markdown[data-state]::before { content: attr(data-state); color: var(--dim); }
+/* 一段一段分开量高度，段和段之间的空只靠下边距 */
+.markdown .part { display: flow-root; }
 .markdown :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 12px; }
-.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 22px 0 10px; color: #f0f0f0; font-size: 14px; line-height: 1.35; }
-.markdown h1 { padding-bottom: 7px; border-bottom: 1px solid #2f2f30; font-size: 22px; }
-.markdown h2 { padding-bottom: 5px; border-bottom: 1px solid #2f2f30; font-size: 18px; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 0 0 10px; padding-top: 10px; color: var(--bright); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.markdown h1 { padding-bottom: 7px; border-bottom: 1px solid var(--rim); font-size: 23px; }
+.markdown h2 { padding-bottom: 5px; border-bottom: 1px solid var(--line); font-size: 18px; }
 .markdown h3 { font-size: 16px; }
+.markdown :is(.first, blockquote, li) > :first-child { padding-top: 0; }
 .markdown :is(ul, ol) { padding-left: 24px; }
 .markdown li > :is(ul, ol, p) { margin-bottom: 4px; }
 .markdown .task { list-style: none; }
 .markdown .task input { margin: 0 7px 0 -20px; vertical-align: -1px; }
-.markdown a { color: #6aa5ff; text-decoration: none; }
+.markdown a { color: var(--cool); text-decoration: none; }
 .markdown a:hover { text-decoration: underline; }
-.markdown :is(code, pre) { border-radius: 5px; background: #1e1e20; font: 12.5px/1.55 "MesloLGS Nerd Font Mono", Consolas, "Microsoft YaHei", monospace; }
+.markdown :is(code, pre) { border-radius: 6px; background: #141821; font: 12.5px/1.55 var(--mono); }
 .markdown code { padding: 2px 5px; }
-.markdown pre { padding: 10px 12px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #444 transparent; }
+.markdown pre { padding: 11px 14px; border-radius: 10px; overflow-x: auto; }
 .markdown pre code { padding: 0; background: none; }
-.markdown blockquote { padding-left: 12px; border-left: 3px solid #3a3a3c; color: #a0a0a0; }
+.markdown blockquote { padding-left: 12px; border-left: 2px solid var(--rim); color: var(--dim); }
 .markdown table { display: block; border-collapse: collapse; overflow-x: auto; }
-.markdown :is(th, td) { padding: 5px 11px; border: 1px solid #333335; }
-.markdown th { background: #1b1b1c; }
+.markdown :is(th, td) { padding: 5px 11px; border: 1px solid var(--line); }
+.markdown th { background: #141821; font-weight: 600; }
 .markdown img { max-width: 100%; }
-.markdown hr { margin: 18px 0; border: 0; border-top: 1px solid #2f2f30; }
+.markdown hr { height: 6px; margin: 0 0 18px; border: 0; border-bottom: 1px solid var(--line); }
+.markdown .plain { white-space: pre-wrap; }
+/* 太长的列表、代码块拆成了几段，接缝处不留空 */
+.markdown .goes-on > * { margin-bottom: 0; }
+.markdown .goes-on > blockquote { display: flow-root; }
+.markdown .goes-on > pre { padding-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.markdown .more > pre { padding-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }

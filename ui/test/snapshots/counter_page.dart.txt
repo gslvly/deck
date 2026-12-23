@@ -1,0 +1,94 @@
+import 'dart:async';
+    ▸ keyword[import] string['dart:async']
+
+import 'package:flutter/material.dart';
+    ▸ keyword[import] string['package:flutter/material.dart']
+
+/// 计数的页面，见 [CounterState]。
+    ▸ comment[/// 计数的页面，见] property[[CounterState]] comment[。]
+///
+    ▸ comment[///]
+/// ```dart
+    ▸ comment[/// ```dart]
+/// CounterPage(title: '计数')
+    ▸ comment[///] property[CounterPage(title: '计数')]
+/// ```
+    ▸ comment[/// ```]
+class CounterPage extends StatefulWidget {
+    ▸ keyword[class] definition[CounterPage] keyword[extends] type[StatefulWidget]
+  const CounterPage({super.key, required this.title});
+    ▸ keyword[const] definition[CounterPage] keyword[super] text[key] keyword[required] keyword[this] text[title]
+
+  final String title;
+    ▸ keyword[final] type[String] text[title]
+
+  @override
+    ▸ property[@override]
+  State<CounterPage> createState() => CounterState();
+    ▸ type[State] type[CounterPage] definition[createState] type[CounterState]
+}
+
+class CounterState extends State<CounterPage> {
+    ▸ keyword[class] definition[CounterState] keyword[extends] type[State] type[CounterPage]
+  static const int limit = 10;
+    ▸ keyword[static] keyword[const] type[int] text[limit] literal[10]
+  int _count = 0;
+    ▸ type[int] text[_count] literal[0]
+  Timer? _timer;
+    ▸ type[Timer] text[_timer]
+
+  // 到上限就不加了
+    ▸ comment[// 到上限就不加了]
+  Future<void> _add([int step = 1]) async {
+    ▸ type[Future] type[void] definition[_add] type[int] text[step] literal[1] keyword[async]
+    if (_count + step > limit) {
+    ▸ flow[if] text[_count] text[step] text[limit]
+      return;
+    ▸ flow[return]
+    }
+    await Future.delayed(const Duration(milliseconds: 200));
+    ▸ flow[await] type[Future] function[delayed] keyword[const] type[Duration] property[milliseconds] literal[200]
+    setState(() {
+    ▸ function[setState]
+      _count += step;
+    ▸ text[_count] text[step]
+    });
+  }
+
+  @override
+    ▸ property[@override]
+  void dispose() {
+    ▸ type[void] definition[dispose]
+    _timer?.cancel();
+    ▸ text[_timer] function[cancel]
+    super.dispose();
+    ▸ keyword[super] function[dispose]
+  }
+
+  @override
+    ▸ property[@override]
+  Widget build(BuildContext context) {
+    ▸ type[Widget] definition[build] type[BuildContext] text[context]
+    final style = Theme.of(context).textTheme.bodyLarge;
+    ▸ keyword[final] text[style] type[Theme] function[of] text[context] property[textTheme] property[bodyLarge]
+    return Scaffold(
+    ▸ flow[return] type[Scaffold]
+      appBar: AppBar(title: Text(widget.title)),
+    ▸ property[appBar] type[AppBar] property[title] type[Text] text[widget] property[title]
+      body: Column(
+    ▸ property[body] type[Column]
+        children: [
+    ▸ property[children]
+          Text('点了 $_count 次\n', style: style),
+    ▸ type[Text] string['点了] text[_count] string[次] escape[\n] string['] property[style] text[style]
+          for (var i = 0; i < _count; i++) Text('${i * 1.5}'),
+    ▸ flow[for] keyword[var] text[i] literal[0] text[i] text[_count] text[i] type[Text] string['] text[i] literal[1.5] string[']
+          _count == limit ? const Icon(Icons.done) : const SizedBox(),
+    ▸ text[_count] text[limit] keyword[const] type[Icon] type[Icons] property[done] keyword[const] type[SizedBox]
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(onPressed: () => _add()),
+    ▸ property[floatingActionButton] type[FloatingActionButton] property[onPressed] function[_add]
+    );
+  }
+}

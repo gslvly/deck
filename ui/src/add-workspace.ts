@@ -1,9 +1,10 @@
 // 「添加工作台」：点开是一个路径输入框，边打边列出匹配的文件夹
+import { iconButton } from './icons'
 import { el } from './label'
 
 export class AddWorkspace {
   readonly el = el('div', 'add')
-  private button = el('button', 'toggle', '+ 添加工作台')
+  private button = iconButton('add', '添加工作台', { className: 'toggle' })
   private form = el('div', 'form')
   private input = Object.assign(el('input'), { spellcheck: false, placeholder: '文件夹路径，Tab 补全，回车添加' })
   private error = el('div', 'error')
@@ -24,6 +25,7 @@ export class AddWorkspace {
 
   open(path = '~/', error = '') {
     this.form.hidden = false
+    this.button.ariaExpanded = 'true'
     this.input.value = path
     this.input.focus()
     void this.refresh()
@@ -33,6 +35,7 @@ export class AddWorkspace {
   private close() {
     this.seq++
     this.form.hidden = true
+    this.button.ariaExpanded = 'false'
     this.onClose()
   }
 

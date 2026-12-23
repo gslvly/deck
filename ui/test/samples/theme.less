@@ -1,0 +1,33 @@
+// 主题变量
+@import (reference) './base.less';
+@prefix: demo;
+@primary: #1677ff;
+@btn-cls: ~'@{prefix}-btn';
+@radius: 4px;
+
+/* 一组尺寸 */
+.size(@height; @padding: 8px) {
+  height: @height;
+  padding: 0 @padding;
+}
+
+.@{btn-cls} {
+  .size(32px, 12px);
+  color: fade(@primary, 80%);
+  border: 1px solid darken(@primary, 10%);
+  border-radius: @radius * 2;
+  background: url('./bg.png') no-repeat;
+  transition: all 0.3s ease-in-out;
+
+  &:hover,
+  &-active { background-color: lighten(@primary, 5%) !important; }
+
+  & when (@theme = dark) { color: #fff; }
+  > .icon + span::before { content: '\201C'; margin-left: -(@radius / 2); }
+  @media (min-width: 768px) and (max-width: 1024px) { display: none; }
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}

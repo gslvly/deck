@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -12,6 +14,7 @@ const (
 )
 
 // Alert 是会话在等用户处理的一件事：待审批，或者已完成。
+// 待审批的 Message 是一句话说明，Detail 是要执行的内容（见 wsl/ask.go）；没有 Detail 就是不知道在批什么。
 type Alert struct {
 	Kind    string `json:"kind"`
 	Title   string `json:"title,omitempty"`
@@ -19,6 +22,29 @@ type Alert struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+
+	several []string // 几件事一起在等时，各是什么
+}
+
+// join 把同时在等的两次审批并成一条。几个子代理会一起来问，终端里却一次只问一条，
+// 点「允许」批的可能不是看到的那条，所以只列出来，去终端里逐个批。
+func (a Alert) join(next Alert) Alert {
+	if a.several == nil {
+		a.several = []string{a.gist()}
+	}
+	all := append(slices.Clone(a.several), next.gist())
+	return Alert{
+		Kind: kindApproval, Subtype: subtypeQuestion, Tool: next.Tool,
+		Message: fmt.Sprintf("有 %d 件事一起在等你", len(all)), Detail: strings.Join(all, "\n"), several: all,
+	}
+}
+
+// gist 是一行说完的内容。
+func (a Alert) gist() string {
+	if first, _, _ := strings.Cut(a.Detail, "\n"); a.Message == "" {
+		return first
+	}
+	return a.Message
 }
 
 // Session 是一个终端。Card 表示要不要弹卡片：正在看着它，或者已经收起，就不弹。
@@ -28,12 +54,16 @@ type Session struct {
 	Cwd   string `json:"cwd"`
 	Fg    string `json:"fg"`
 	Title string `json:"title"`
-	Busy  bool   `json:"busy"`
-	Agent bool   `json:"agent"` // 前台正在运行智能体
+	Busy  bool   `json:"busy"`  // 前台开着程序，不一定在干活
+	Agent bool   `json:"agent"` // 前台开着智能体
+	Run   bool   `json:"run"`   // 真的在运行，见 running.go
+	Quiet bool   `json:"quiet"` // 有一阵没动静了，见 activity.go
 	Alert *Alert `json:"alert,omitempty"`
 	Card  bool   `json:"card"`
 
 	dismissed bool
+	activity
+	reported
 }
 
 // SessionInfo 是 bridge 对 info 的回应。
@@ -44,6 +74,7 @@ type SessionInfo struct {
 	Fg    string `json:"fg"`
 	Busy  bool   `json:"busy"`
 	Title string `json:"title"`
+	reported
 }
 
 // Sessions 记着所有会话和它们的提醒。主窗口藏起来时页面会被系统降速，所以这些由外壳来记，
@@ -110,6 +141,8 @@ func (s *Sessions) Update(infos []SessionInfo) {
 			next := *x
 			next.Fg, next.Busy, next.Title = i.Fg, i.Busy, cleanTitle(i.Title)
 			next.Agent = i.Busy && isAgent(i.Fg)
+			next.reported = i.reported
+			next.Quiet = x.calm()
 			if i.Cwd != "" {
 				next.Cwd = i.Cwd
 			}
@@ -134,16 +167,18 @@ func (s *Sessions) Signal(sid int, a Alert) (unseen bool) {
 			x.Alert = nil
 			return true
 		}
-		// 同一次审批会先后来两条（PermissionRequest 和 Notification），后一条没有命令内容：只补充，不重新弹
-		if old := x.Alert; old != nil && old.Kind == a.Kind && a.Tool == "" {
-			a.Tool, a.Detail = old.Tool, old.Detail
-			if a.Message == "" {
-				a.Message = old.Message
-			}
-		} else {
+		switch old := x.Alert; {
+		case old == nil || old.Kind != a.Kind:
 			x.dismissed = false
+		case a.Tool != "" && old.Tool != "":
+			a, x.dismissed = old.join(a), false
+		case a.Tool != "":
+			x.dismissed = false
+		case old.Tool != "": // 同一次审批过几秒会补来一条笼统的通知，前一条说得更清楚
+			return false
 		}
 		x.Alert = &a
+		x.stir()
 		return true
 	})
 	return unseen
@@ -158,6 +193,18 @@ func (s *Sessions) Take(sid int) (a *Alert) {
 		return a != nil
 	})
 	return a
+}
+
+// Resolve 去掉待审批：等用户决定的事已经有结果了。「已完成」不动。
+func (s *Sessions) Resolve(sid int) {
+	s.change(func() bool {
+		x := s.find(sid)
+		if x == nil || x.Alert == nil || x.Alert.Kind != kindApproval {
+			return false
+		}
+		x.Alert = nil
+		return true
+	})
 }
 
 // Dismiss 只收起卡片，状态点还留着。
@@ -178,6 +225,7 @@ func (s *Sessions) List() []Session {
 	out := make([]Session, len(s.list))
 	for i, x := range s.list {
 		out[i] = *x
+		out[i].Run = x.running()
 		out[i].Card = x.Alert != nil && !x.dismissed && !(s.focused && s.active == x.Sid)
 	}
 	return out

@@ -24,14 +24,15 @@ const (
 )
 
 // oscScanner incrementally parses a terminal byte stream for OSC 9 and OSC 777 notifications,
-// and OSC 0 / 2 window titles (Claude Code puts the conversation topic there).
+// OSC 0 / 2 window titles (Claude Code puts the conversation topic there) and OSC 7501 program status.
 // It never modifies the stream and safely handles sequences split across arbitrary read chunks.
 type oscScanner struct {
 	state    oscState
 	buf      []byte
 	overflow bool
 	onNotify func(oscNotification)
-	onTitle  func(string) // optional; empty string = title cleared
+	onTitle  func(string)                   // optional; empty string = title cleared
+	onStatus func(state string, query bool) // optional; see parseOSCStatus
 }
 
 func newOSCScanner(onNotify func(oscNotification)) *oscScanner {
@@ -110,6 +111,12 @@ func (s *oscScanner) finish() {
 		}
 		return
 	}
+	if state, query, ok := parseOSCStatus(payload); ok {
+		if s.onStatus != nil {
+			s.onStatus(state, query)
+		}
+		return
+	}
 	if n, ok := parseOSCPayload(payload); ok && s.onNotify != nil {
 		s.onNotify(n)
 	}
@@ -176,6 +183,10 @@ func parseOSCPayload(payload string) (oscNotification, bool) {
 	}
 }
 
+// Claude Code 完成约 60 秒没人理时发的通知。不是审批，但会命中下面的 "waiting for"。
+const claudeIdleMessage = "Claude is waiting for your input"
+
+// 只在程序没有自己报状态（OSC 7501）时才靠关键词猜。
 var approvalKeywords = []string{
 	"approval",
 	"approve",

@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 )
 
@@ -16,6 +18,9 @@ type SelfTest struct {
 	auto     autoStartTest
 	next     func([]byte)
 }
+
+// revealNothing 不真的弹出资源管理器，把要运行的命令当成出错原因报给页面，由它核对。
+func revealNothing(path string, folder bool) error { return errors.New(revealCommand(path, folder)) }
 
 func (t *SelfTest) FromMain(line []byte) {
 	var r struct {
@@ -32,8 +37,10 @@ func (t *SelfTest) FromMain(line []byte) {
 	switch r.M {
 	case "test:report":
 		_ = os.WriteFile(t.path, r.Data, 0o600)
-	case "test:close": // 和点右上角的叉走同一条路
-		t.windows.main.Close()
+	case "test:drop": // 自测拖不了真文件，路径直接给
+		var files []string
+		_ = json.Unmarshal(r.Data, &files)
+		t.hub.Dropped(files)
 	case "test:dock": // 在入口页面里点按钮
 		t.windows.dock.window.ExecJS(r.JS)
 	case "test:explorer", "test:autostart":
@@ -50,7 +57,8 @@ func (t *SelfTest) FromMain(line []byte) {
 		fg := uintptr(windows.GetForegroundWindow())
 		js := mustJSON(map[string]any{
 			"t": "where", "main": t.windows.main.IsVisible(), "dock": t.windows.dock.window.IsVisible(),
-			"x": b.X, "y": b.Y, "w": b.Width, "h": b.Height,
+			"solid": w32.GetWindowLong(uintptr(t.windows.main.NativeWindow()), w32.GWL_EXSTYLE)&w32.WS_EX_LAYERED == 0, // 淡入完了
+			"x":     b.X, "y": b.Y, "w": b.Width, "h": b.Height,
 			"focus":       map[bool]string{true: "main"}[fg == uintptr(t.windows.main.NativeWindow())] + map[bool]string{true: "dock"}[fg == uintptr(t.windows.dock.window.NativeWindow())],
 			"movedByUser": t.windows.settings.Get().DockCorner != nil,
 		})

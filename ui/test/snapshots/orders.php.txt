@@ -1,0 +1,116 @@
+<?php
+    ▸ keyword[<?php]
+
+namespace App\Pages;
+    ▸ keyword[namespace] text[App] text[Pages]
+
+use App\Models\Order;
+    ▸ keyword[use] text[App] text[Models] type[Order]
+
+const PAGE_SIZE = 20;
+    ▸ keyword[const] literal[PAGE_SIZE] literal[20]
+
+/**
+    ▸ comment[/**]
+ * 订单列表。
+    ▸ comment[* 订单列表。]
+ *
+    ▸ comment[*]
+ * @param int $page 第几页
+    ▸ comment[*] keyword[@param] type[int] comment[$page 第几页]
+ * @return Order[]
+    ▸ comment[*] keyword[@return] type[Order] comment[[]]
+ */
+    ▸ comment[*/]
+function orders(int $page = 1, ?string $status = null): array
+    ▸ keyword[function] definition[orders] type[int] text[$page] literal[1] type[string] text[$status] literal[null] type[array]
+{
+    // 状态不填就全要
+    ▸ comment[// 状态不填就全要]
+    $query = Order::query()->where('deleted', false);
+    ▸ text[$query] type[Order] function[query] function[where] string['deleted'] literal[false]
+    if ($status !== null) {
+    ▸ flow[if] text[$status] literal[null]
+        $query->where("status", $status);
+    ▸ text[$query] function[where] string["status"] text[$status]
+    }
+    foreach ($query->get() as $i => $order) {
+    ▸ flow[foreach] text[$query] function[get] keyword[as] text[$i] text[$order]
+        $order->title = "第 {$i} 单：$order->name\n";
+    ▸ text[$order] property[title] string["第 {] text[$i] string[} 单：] text[$order] string[->] property[name] escape[\n] string["]
+    }
+    return $query->limit(PAGE_SIZE)->offset(($page - 1) * 20)->get();
+    ▸ flow[return] text[$query] function[limit] literal[PAGE_SIZE] function[offset] text[$page] literal[1] literal[20] function[get]
+}
+
+abstract class Page
+    ▸ keyword[abstract] keyword[class] definition[Page]
+{
+    private float $rate = 0.5;
+    ▸ keyword[private] type[float] text[$rate] literal[0.5]
+
+    public function __construct(protected string $title)
+    ▸ keyword[public] keyword[function] definition[__construct] keyword[protected] type[string] text[$title]
+    {
+        $this->title = trim($title);
+    ▸ keyword[$this] property[title] function[trim] text[$title]
+    }
+
+    public static function make(): static
+    ▸ keyword[public] keyword[static] keyword[function] definition[make] type[static]
+    {
+        return new static('订单');
+    ▸ flow[return] keyword[new] type[static] string['订单']
+    }
+}
+
+$list = orders((int) ($_GET['page'] ?? 1));
+    ▸ text[$list] function[orders] type[int] text[$_GET] string['page'] literal[1]
+?>
+    ▸ keyword[?>]
+<!DOCTYPE html>
+    ▸ keyword[<!DOCTYPE html]
+<html lang="zh">
+    ▸ type[html] property[lang] string["zh"]
+<head>
+    ▸ type[head]
+  <title><?= htmlspecialchars('订单') ?></title>
+    ▸ type[title] keyword[<?=] function[htmlspecialchars] string['订单'] keyword[?>] type[title]
+  <style>
+    ▸ type[style]
+    .order { color: #333; margin: 8px; }
+    ▸ type[.order] property[color] literal[#333] property[margin] literal[8px]
+  </style>
+    ▸ type[style]
+</head>
+    ▸ type[head]
+<body>
+    ▸ type[body]
+  <!-- 没有单子时的提示 -->
+    ▸ comment[<!-- 没有单子时的提示 -->]
+  <?php if (count($list) === 0): ?>
+    ▸ keyword[<?php] flow[if] function[count] text[$list] literal[0] keyword[?>]
+    <p class="empty">还没有订单</p>
+    ▸ type[p] property[class] string["empty"] text[还没有订单] type[p]
+  <?php else: ?>
+    ▸ keyword[<?php] flow[else] keyword[?>]
+    <?php foreach ($list as $order): ?>
+    ▸ keyword[<?php] flow[foreach] text[$list] keyword[as] text[$order] keyword[?>]
+      <div class="order" id="order-<?= $order->id ?>"><?php echo $order->title; ?></div>
+    ▸ type[div] property[class] string["order"] property[id] string["order-] keyword[<?=] text[$order] property[id] keyword[?>] string["] keyword[<?php] keyword[echo] text[$order] property[title] keyword[?>] type[div]
+    <?php endforeach; ?>
+    ▸ keyword[<?php] flow[endforeach] keyword[?>]
+  <?php endif; ?>
+    ▸ keyword[<?php] flow[endif] keyword[?>]
+  <script>
+    ▸ type[script]
+    const count = document.querySelectorAll('.order').length
+    ▸ keyword[const] text[count] keyword[document] function[querySelectorAll] string['.order'] property[length]
+    console.log(count)
+    ▸ keyword[console] function[log] text[count]
+  </script>
+    ▸ type[script]
+</body>
+    ▸ type[body]
+</html>
+    ▸ type[html]

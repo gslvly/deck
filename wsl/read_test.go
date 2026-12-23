@@ -58,6 +58,23 @@ func TestReadFileTruncatesOnRuneBoundary(t *testing.T) {
 	}
 }
 
+func TestReadFileDefaultMax(t *testing.T) {
+	home := t.TempDir()
+	p := filepath.Join(home, "big.txt")
+	for size, truncated := range map[int]bool{10 << 20: false, 10<<20 + 1: true} {
+		if err := os.WriteFile(p, []byte(strings.Repeat("a", size)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := readFile(home, p, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Truncated != truncated || len(res.Text) != 10<<20 {
+			t.Fatalf("size %d: truncated=%v len=%d", size, res.Truncated, len(res.Text))
+		}
+	}
+}
+
 func TestReadFileBinaryAndRaw(t *testing.T) {
 	home := t.TempDir()
 	p := filepath.Join(home, "img.png")

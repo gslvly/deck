@@ -1,0 +1,39 @@
+@import url("reset.css");
+    ▸ keyword[@import] function[url] string["reset.css"]
+@charset "utf-8";
+    ▸ keyword[@charset] string["utf-8"]
+
+/* 变量 */
+    ▸ comment[/* 变量 */]
+:root { --gap: 8px; --brand: #3a7bd5; }
+    ▸ type[:root] property[--gap] literal[8px] property[--brand] literal[#3a7bd5]
+
+* { box-sizing: border-box; }
+    ▸ type[*] property[box-sizing] literal[border-box]
+
+.panel > h2#title,
+    ▸ type[.panel] type[h2#title]
+.panel a:not(.plain):hover::before {
+    ▸ type[.panel] type[a:not] type[.plain] type[:hover::before]
+  margin: 0 auto calc(var(--gap) * 2);
+    ▸ property[margin] literal[0] literal[auto] function[calc] function[var] text[gap] literal[2]
+  color: rgba(0, 0, 0, 0.5) !important;
+    ▸ property[color] function[rgba] literal[0] literal[0] literal[0] literal[0.5] keyword[!important]
+  background: url(./bg.png) no-repeat, linear-gradient(to right, red, var(--brand, blue));
+    ▸ property[background] function[url] text[bg] text[png] literal[no-repeat] function[linear-gradient] literal[to] literal[right] literal[red] function[var] text[brand] literal[blue]
+  content: "\201C";
+    ▸ property[content] string["\201C"]
+  & .icon { width: 1.5rem; }
+    ▸ type[&] type[.icon] property[width] literal[1.5rem]
+}
+
+input[type="text"]:nth-child(2n + 1) { transition: opacity .3s ease-in-out; }
+    ▸ type[input] property[type] string["text"] type[:nth-child] literal[2n + 1] property[transition] literal[opacity] literal[.3s] literal[ease-in-out]
+
+@media screen and (max-width: 600px) { .panel { display: none; } }
+    ▸ keyword[@media] text[screen] keyword[and] property[max-width] literal[600px] type[.panel] property[display] literal[none]
+@supports (display: grid) { main { display: grid; grid-area: a / b; } }
+    ▸ keyword[@supports] property[display] literal[grid] type[main] property[display] literal[grid] property[grid-area] literal[a] literal[b]
+
+@keyframes spin { from { transform: rotate(0deg); } 60% { opacity: 1; } to { transform: rotate(1turn); } }
+    ▸ keyword[@keyframes] definition[spin] type[from] property[transform] function[rotate] literal[0deg] type[60] literal[%] property[opacity] literal[1] type[to] property[transform] function[rotate] literal[1turn]

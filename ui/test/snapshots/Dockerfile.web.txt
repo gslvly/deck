@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+    ▸ comment[# syntax=docker/dockerfile:1]
+ARG NODE_VERSION=22
+    ▸ flow[ARG] text[NODE_VERSION] text[22]
+FROM node:${NODE_VERSION}-alpine AS build
+    ▸ flow[FROM] text[node] text[$] text[NODE_VERSION] text[alpine] flow[AS] text[build]
+WORKDIR /app
+    ▸ flow[WORKDIR] text[app]
+COPY package.json package-lock.json ./
+    ▸ flow[COPY] text[package] text[json] text[package] text[lock] text[json]
+RUN npm ci --omit=dev \
+    ▸ flow[RUN] text[npm] text[ci] text[omit] text[dev]
+    # 顺手清缓存
+    ▸ comment[# 顺手清缓存]
+    && npm cache clean --force
+    ▸ text[npm] text[cache] text[clean] text[force]
+COPY . .
+    ▸ flow[COPY]
+RUN npm run build -- --mode "production"
+    ▸ flow[RUN] text[npm] text[run] text[build] text[mode] string["production"]
+
+FROM nginx:1.27-alpine
+    ▸ flow[FROM] text[nginx] text[1] text[27] text[alpine]
+LABEL maintainer="someone@example.com" version='1.0'
+    ▸ flow[LABEL] text[maintainer] string["someone@example.com"] text[version] string['1.0']
+ENV TZ=Asia/Shanghai GREETING="hello \"web\""
+    ▸ flow[ENV] text[TZ] text[Asia] text[Shanghai] text[GREETING] string["hello] escape[\"] string[web] escape[\"] string["]
+COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
+    ▸ flow[COPY] text[from] text[build] text[chown] text[nginx] text[nginx] text[app] text[dist] text[usr] text[share] text[nginx] text[html]
+EXPOSE 80 443
+    ▸ flow[EXPOSE] text[80] text[443]
+HEALTHCHECK --interval=30s CMD wget -qO- http://localhost/ || exit 1
+    ▸ flow[HEALTHCHECK] text[interval] text[30s] text[CMD] text[wget] text[qO] text[http] text[localhost] text[exit] text[1]
+USER nginx
+    ▸ flow[USER] text[nginx]
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
+    ▸ flow[ENTRYPOINT] string["nginx"] string["-g"] string["daemon off;"]

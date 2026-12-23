@@ -133,6 +133,7 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 
 	item.Busy = true
 	item.Title = s.TitleFor(tpgid)
+	item.Status, item.Keys = s.status.For(tpgid), s.ReadsKeys()
 	fgPID := tpgid
 	fg := "?"
 	if isProcMissingOrZombie(fgPID) {

@@ -1,0 +1,80 @@
+# 商店的接口
+    ▸ comment[# 商店的接口]
+schema {
+    ▸ keyword[schema]
+  query: Query
+    ▸ keyword[query] type[Query]
+  mutation: Mutation
+    ▸ keyword[mutation] type[Mutation]
+}
+
+"""
+    ▸ string["""]
+一件商品
+    ▸ string[一件商品]
+"""
+    ▸ string["""]
+type Product implements Node @key(fields: "id") {
+    ▸ keyword[type] definition[Product] keyword[implements] type[Node] property[@key] property[fields] string["id"]
+  id: ID!
+    ▸ property[id] type[ID]
+  name: String!
+    ▸ property[name] type[String]
+  price(currency: Currency = CNY): Float
+    ▸ property[price] property[currency] type[Currency] literal[CNY] type[Float]
+  tags: [String!]! @deprecated(reason: "用 labels")
+    ▸ property[tags] type[String] property[@deprecated] property[reason] string["用 labels"]
+}
+
+interface Node {
+    ▸ keyword[interface] definition[Node]
+  id: ID!
+    ▸ property[id] type[ID]
+}
+
+enum Currency {
+    ▸ keyword[enum] definition[Currency]
+  CNY
+    ▸ literal[CNY]
+  USD
+    ▸ literal[USD]
+}
+
+union Result = Product | Shop
+    ▸ keyword[union] definition[Result] type[Product] type[Shop]
+
+input ProductInput {
+    ▸ keyword[input] definition[ProductInput]
+  name: String!
+    ▸ property[name] type[String]
+  count: Int = 10
+    ▸ property[count] type[Int] literal[10]
+}
+
+directive @key(fields: String!) on OBJECT | INTERFACE
+    ▸ keyword[directive] type[@] definition[key] property[fields] type[String] keyword[on] type[OBJECT] type[INTERFACE]
+
+type Query {
+    ▸ keyword[type] definition[Query]
+  products(first: Int = 20, after: String): [Product!]!
+    ▸ property[products] property[first] type[Int] literal[20] property[after] type[String] type[Product]
+}
+
+query Search($first: Int = 5, $hot: Boolean!) {
+    ▸ keyword[query] definition[Search] text[$first] type[Int] literal[5] text[$hot] type[Boolean]
+  products(first: $first, after: "abc") {
+    ▸ property[products] property[first] text[$first] property[after] string["abc"]
+    ...ProductFields
+    ▸ text[ProductFields]
+    price(currency: USD) @include(if: $hot)
+    ▸ property[price] property[currency] literal[USD] property[@include] property[if] text[$hot]
+  }
+}
+
+fragment ProductFields on Product {
+    ▸ keyword[fragment] definition[ProductFields] keyword[on] type[Product]
+  id
+    ▸ property[id]
+  title: name
+    ▸ property[title] property[name]
+}

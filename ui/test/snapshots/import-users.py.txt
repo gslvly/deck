@@ -1,0 +1,91 @@
+"""把一批用户从 CSV 导进来。"""
+    ▸ string["""把一批用户从 CSV 导进来。"""]
+from __future__ import annotations
+    ▸ keyword[from] text[__future__] keyword[import] text[annotations]
+
+import csv
+    ▸ keyword[import] text[csv]
+import logging
+    ▸ keyword[import] text[logging]
+from dataclasses import dataclass, field
+    ▸ keyword[from] text[dataclasses] keyword[import] text[dataclass] text[field]
+from pathlib import Path
+    ▸ keyword[from] text[pathlib] keyword[import] type[Path]
+
+log = logging.getLogger(__name__)
+    ▸ text[log] text[logging] function[getLogger] text[__name__]
+BATCH_SIZE = 200
+    ▸ literal[BATCH_SIZE] literal[200]
+
+
+class ImportFailed(Exception):
+    ▸ keyword[class] definition[ImportFailed] type[Exception]
+    pass
+    ▸ flow[pass]
+
+
+@dataclass
+    ▸ property[@dataclass]
+class User:
+    ▸ keyword[class] definition[User]
+    name: str
+    ▸ text[name] type[str]
+    age: int = 0
+    ▸ text[age] type[int] literal[0]
+    tags: list[str] = field(default_factory=list)
+    ▸ text[tags] type[list] type[str] function[field] property[default_factory] text[list]
+
+    @property
+    ▸ property[@property]
+    def adult(self) -> bool:
+    ▸ keyword[def] definition[adult] keyword[self] type[bool]
+        return self.age >= 18 and self.name != ""
+    ▸ flow[return] keyword[self] property[age] literal[18] keyword[and] keyword[self] property[name] string[""]
+
+
+def read_users(path: Path, *, skip: int = 1, **options) -> list[User]:
+    ▸ keyword[def] definition[read_users] text[path] type[Path] text[skip] type[int] literal[1] text[options] type[list] type[User]
+    # 第一行是表头
+    ▸ comment[# 第一行是表头]
+    users = []
+    ▸ text[users]
+    with path.open(encoding="utf-8") as file:
+    ▸ flow[with] text[path] function[open] property[encoding] string["utf-8"] keyword[as] text[file]
+        for index, row in enumerate(csv.reader(file)):
+    ▸ flow[for] text[index] text[row] flow[in] function[enumerate] text[csv] function[reader] text[file]
+            if index < skip or not row:
+    ▸ flow[if] text[index] text[skip] keyword[or] keyword[not] text[row]
+                continue
+    ▸ flow[continue]
+            try:
+    ▸ flow[try]
+                users.append(User(row[0].strip(), int(row[1]), row[2:]))
+    ▸ text[users] function[append] type[User] text[row] literal[0] function[strip] function[int] text[row] literal[1] text[row] literal[2]
+            except (ValueError, IndexError) as error:
+    ▸ flow[except] type[ValueError] type[IndexError] keyword[as] text[error]
+                raise ImportFailed(f"第 {index + 1} 行不对：{row!r}\n") from error
+    ▸ flow[raise] type[ImportFailed] string[f"第] text[index] literal[1] string[行不对：] text[row] text[r] escape[\n] string["] keyword[from] text[error]
+    return users
+    ▸ flow[return] text[users]
+
+
+async def save(client, users):
+    ▸ keyword[async] keyword[def] definition[save] text[client] text[users]
+    for start in range(0, len(users), BATCH_SIZE):
+    ▸ flow[for] text[start] flow[in] function[range] literal[0] function[len] text[users] literal[BATCH_SIZE]
+        batch = [u for u in users[start:start + BATCH_SIZE] if u.adult]
+    ▸ text[batch] text[u] flow[for] text[u] flow[in] text[users] text[start] text[start] literal[BATCH_SIZE] flow[if] text[u] property[adult]
+        await client.post("/users", json=batch, timeout=2.5)
+    ▸ flow[await] text[client] function[post] string["/users"] property[json] text[batch] property[timeout] literal[2.5]
+        log.info("存了 %d 个", len(batch))
+    ▸ text[log] function[info] string["存了 %d 个"] function[len] text[batch]
+    return None
+    ▸ flow[return] literal[None]
+
+
+if __name__ == "__main__":
+    ▸ flow[if] text[__name__] string["__main__"]
+    pick = lambda user: user.age
+    ▸ text[pick] keyword[lambda] text[user] text[user] property[age]
+    print(sorted(read_users(Path("users.csv")), key=pick))
+    ▸ function[print] function[sorted] function[read_users] type[Path] string["users.csv"] property[key] text[pick]

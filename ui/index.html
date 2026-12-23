@@ -6,13 +6,11 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
+    <header id="top"><canvas></canvas><div id="sign" role="status"></div><nav id="tabs"></nav></header>
     <div id="body">
       <aside id="sidebar"><div id="trees"></div><div id="agents" hidden></div></aside>
-      <section>
-        <header id="tabs"></header>
-        <main id="terms"><div id="empty" hidden><p></p><button></button></div></main>
-      </section>
+      <main id="terms" class="screen"><div id="empty" hidden><canvas></canvas><div><p></p></div></div></main>
     </div>
-    <footer id="offline" hidden>WSL 连接已断开，终端都已结束。<button>重新连接</button></footer>
+    <footer id="offline" hidden>WSL 连接已断开，终端都已结束。<button class="key">重新连接</button></footer>
   </body>
 </html>

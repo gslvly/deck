@@ -1,0 +1,77 @@
+using System;
+    ▸ keyword[using] text[System]
+using System.Collections.Generic;
+    ▸ keyword[using] text[System] text[Collections] text[Generic]
+using System.Linq;
+    ▸ keyword[using] text[System] text[Linq]
+using System.Threading.Tasks;
+    ▸ keyword[using] text[System] text[Threading] text[Tasks]
+
+namespace Shop.Orders
+    ▸ keyword[namespace] text[Shop] text[Orders]
+{
+    /// <summary>
+    ▸ comment[/// <] keyword[summary] comment[>]
+    /// 下单和查单，见 <see cref="Order"/>。
+    ▸ comment[/// 下单和查单，见 <] keyword[see] property[cref] comment[=] string["Order"] comment[/>。]
+    /// </summary>
+    ▸ comment[/// </] keyword[summary] comment[>]
+    /// <param name="store">订单存在哪</param>
+    ▸ comment[/// <] keyword[param] property[name] comment[=] string["store"] comment[>订单存在哪</] keyword[param] comment[>]
+    public sealed class OrderService
+    ▸ keyword[public] keyword[sealed] keyword[class] definition[OrderService]
+    {
+        private const int MaxLines = 100;
+    ▸ keyword[private] keyword[const] type[int] property[MaxLines] literal[100]
+        private readonly Dictionary<int, Order> _orders = new();
+    ▸ keyword[private] keyword[readonly] type[Dictionary] type[int] type[Order] property[_orders] keyword[new]
+
+        public event EventHandler<Order>? Created;
+    ▸ keyword[public] keyword[event] type[EventHandler] type[Order] text[Created]
+
+        public int Count => _orders.Count;
+    ▸ keyword[public] type[int] property[Count] text[_orders] property[Count]
+
+        [Obsolete("用 AddAsync")]
+    ▸ property[Obsolete] string["用 AddAsync"]
+        public void Add(Order order) => _orders[order.Id] = order;
+    ▸ keyword[public] type[void] definition[Add] type[Order] text[order] text[_orders] text[order] property[Id] text[order]
+
+        // 超过上限就报错
+    ▸ comment[// 超过上限就报错]
+        public async Task<bool> AddAsync(Order order, string? note = null)
+    ▸ keyword[public] keyword[async] type[Task] type[bool] definition[AddAsync] type[Order] text[order] type[string] text[note] literal[null]
+        {
+            if (order.Lines.Count > MaxLines)
+    ▸ flow[if] text[order] property[Lines] property[Count] text[MaxLines]
+            {
+                throw new ArgumentException($"最多 {MaxLines} 行，现在 {order.Lines.Count}");
+    ▸ flow[throw] keyword[new] type[ArgumentException] string[$"最多] text[MaxLines] string[行，现在] text[order] property[Lines] property[Count] string["]
+            }
+            await Task.Delay(10);
+    ▸ flow[await] type[Task] function[Delay] literal[10]
+            foreach (var line in order.Lines.Where(l => l.Price > 1.5m))
+    ▸ flow[foreach] keyword[var] text[line] keyword[in] text[order] property[Lines] function[Where] text[l] text[l] property[Price] literal[1.5m]
+            {
+                Console.WriteLine("{0}\t{1}", line.Name, note ?? "无");
+    ▸ type[Console] function[WriteLine] string["{0}] escape[\t] string[{1}"] text[line] property[Name] text[note] string["无"]
+            }
+            Created?.Invoke(this, order);
+    ▸ text[Created] function[Invoke] keyword[this] text[order]
+            return true;
+    ▸ flow[return] literal[true]
+        }
+    }
+
+    public record Line(string Name, decimal Price);
+    ▸ keyword[public] keyword[record] definition[Line] type[string] text[Name] type[decimal] text[Price]
+
+    public class Order
+    ▸ keyword[public] keyword[class] definition[Order]
+    {
+        public int Id { get; set; }
+    ▸ keyword[public] type[int] property[Id] keyword[get] keyword[set]
+        public List<Line> Lines { get; } = new List<Line>();
+    ▸ keyword[public] type[List] type[Line] property[Lines] keyword[get] keyword[new] type[List] type[Line]
+    }
+}

@@ -1,7 +1,9 @@
 // 自测侧栏：上次的工作台还在，目录树跟着磁盘变，添加、切换、移除，断线重连后照常。目录由 scripts/verify.sh 备好
 import { getTransport, setTransport } from '@wailsio/runtime'
 import type { Bridge } from './bridge'
-import { sleep, text, until } from './selftest'
+import { dragTest } from './selftest-drag'
+import { dialog, sleep, text, until } from './selftest'
+import { vineTest } from './selftest-light'
 import type { Sessions } from './sessions'
 
 const ROOT = '/tmp/deck-web-folders'
@@ -9,8 +11,9 @@ const API = `${ROOT}/api`, OLD = `${ROOT}/old/web`, NEW = `${ROOT}/new/web`
 
 const $$ = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)]
 const row = (path: string) => $$('.row').find((r) => r.title === path)
-const visible = (path: string) => !!row(path)?.offsetParent
-const button = (path: string, name: string) => [...row(path)!.querySelectorAll('button')].find((b) => b.textContent === name)!
+/** 正在收起的不算看得见 */
+const visible = (path: string) => { const r = row(path); return !!r?.offsetParent && !r.closest('.kids:not(.out)') }
+const button = (path: string, name: string) => [...row(path)!.querySelectorAll('button')].find((b) => b.ariaLabel === name)!
 const names = () => $$('#tabs .name').map((n) => n.textContent).join(',')
 const current = () => $$('.row.current').map((r) => r.title).join(',')
 function check(what: string, ok: boolean) { if (!ok) throw new Error(what) }
@@ -28,6 +31,9 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   await until('根目录列出来', () => visible(`${API}/README.md`))
   out.order = $$('.workspace .row').filter((r) => r.offsetParent && r.title.startsWith(`${API}/`)).map((r) => r.title.slice(API.length + 1))
   check('顺序不对', String(out.order) === '.git,docs,src,带 空格,.env,file2.txt,file10.txt,go.mod,README.md')
+  const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+  $$('#body')[0]!.dispatchEvent(down)
+  check('按在机身上会抢走终端的焦点', down.defaultPrevented)
 
   // 磁盘变化。命令在终端里跑，和用户、AI 改文件一样
   const run = (cmd: string) => s.view.term.input(` ${cmd}\r`)
@@ -56,11 +62,14 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   row(`${API}/src`)!.click()
   await until('收起时的变化，展开后看得到', () => visible(`${API}/src/hidden`))
 
+  await vineTest(row(`${API}/src/again`)!)
+
   await menuTest(bridge, run)
   await createTest(run)
+  await dragTest(bridge, s, API)
 
   // 在指定目录开终端；+ 跟着当前终端所在的目录
-  button(`${API}/带 空格`, '>_').click()
+  button(`${API}/带 空格`, '在这里开终端').click()
   s = await ready(2)
   run('pwd > here')
   await until('在这个目录里', () => s.cwd === `${API}/带 空格` && names() === 'api,带 空格')
@@ -100,7 +109,7 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
 
   // 移除：终端跟着结束，换到旁边的
   const { sid } = s
-  button(OLD, '×').click()
+  button(OLD, '移除工作台，不删文件').click()
   await until('移除', () => !row(OLD) && current() === API && sessions.list.length === 4)
   await sleep(500)
   const [info] = await bridge.call<{ alive: boolean }[]>('info', { sids: [sid] })
@@ -123,6 +132,11 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   await ready(4)
   row(API)!.click()
 
+  await keysTest()
+  await until('光点收干净', () => !document.querySelector('.dust'), 3000)
+  const nameless = $$('button').filter((b) => !(b.ariaLabel || b.textContent!.trim()))
+  check(`只有图标的按钮没说是干什么的：${nameless.map((b) => b.outerHTML.slice(0, 80)).join()}`, !nameless.length)
+
   // 断线重连：标签各回各的工作台，目录树继续更新
   const { pid } = await bridge.call<{ pid: number }>('hello')
   const offline = document.getElementById('offline')!
@@ -137,6 +151,7 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   await sleep(1000)
   run(`touch ${API}/src/重连后`)
   await until('重连后继续更新', () => visible(`${API}/src/重连后`))
+  row(`${API}/README.md`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) // 亮着给截图看
   pick(`${API}/src`, '新建文件') // 开着给截图看
   naming()!.value = 'again'
   press('Enter')
@@ -195,7 +210,7 @@ async function createTest(run: (cmd: string) => void) {
   await until('提示不能有 /', () => /不能有 \//.test(error()))
   naming()!.value = 'note.md'
   press('Enter')
-  await until('文件建好并打开', () => !naming() && visible(`${API}/docs/note.md`) && document.activeElement instanceof HTMLTextAreaElement && !!document.activeElement.closest('.preview'))
+  await until('文件建好并打开', () => !naming() && visible(`${API}/docs/note.md`) && !!document.activeElement?.closest('.preview'))
   check('撤销没拦下', !undo(document.activeElement!))
   await until('撤销新建', () => !row(`${API}/docs/note.md`))
   document.querySelector<HTMLElement>('.preview .close')!.click()
@@ -226,20 +241,71 @@ async function createTest(run: (cmd: string) => void) {
   row(`${API}/docs`)!.click()
 }
 
-/** 右键：复制、粘贴、复制路径、删除和撤销。「新开为工作台」放在后面单独测。剪贴板是假的，不动用户的 */
+/** 点中的行亮着时，Ctrl+C / Ctrl+V / Ctrl+Z 归目录树；不亮就归终端 */
+async function keysTest() {
+  const click = (at: Element) => {
+    at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    if (at.isConnected) (at as HTMLElement).click()
+  }
+  const selected = () => $$('.row.selected').map((r) => r.title).join()
+  /** 返回按键有没有传到终端那边；传到了也拦下，不真的发 */
+  const ctrl = (key: string) => {
+    let passed = false
+    const block = (e: Event) => { passed = true; e.stopImmediatePropagation(); e.preventDefault() }
+    document.addEventListener('keydown', block, true)
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, bubbles: true, cancelable: true }))
+    document.removeEventListener('keydown', block, true)
+    return passed
+  }
+  const README = `${API}/README.md`, DOCS = `${API}/docs`, SPACE = `${API}/带 空格`
+  // 选中文件：粘贴到它旁边。紧接着按，不等复制完
+  click(row(README)!)
+  check(`点了没亮：${selected()}`, selected() === README)
+  check('Ctrl+C / Ctrl+V 传给了终端', !ctrl('c') && !ctrl('v'))
+  await until('文件粘贴到旁边', () => visible(`${API}/README - 副本.md`))
+  check('Ctrl+Z 传给了终端', !ctrl('z'))
+  await until('撤销粘贴文件', () => !row(`${API}/README - 副本.md`))
+  // 选中文件夹：放进里面；复制的就是它自己，放到旁边
+  click(row(DOCS)!)
+  check('文件夹上的 Ctrl+V 传给了终端', selected() === DOCS && !ctrl('v'))
+  await until('粘贴到文件夹里', () => visible(`${DOCS}/README.md`))
+  ctrl('z')
+  await until('撤销粘贴到文件夹', () => !row(`${DOCS}/README.md`))
+  click(row(SPACE)!)
+  ctrl('c'); ctrl('v')
+  await until('文件夹复制到自己旁边', () => visible(`${SPACE} - 副本`))
+  ctrl('z')
+  await until('撤销粘贴文件夹', () => !row(`${SPACE} - 副本`))
+  // 行上的按钮、点别处、按别的键、切工作台：都还给终端
+  row(DOCS)!.querySelector('button')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  check('点行上的按钮不该选中', !selected() && ctrl('v'))
+  click(row(DOCS)!)
+  clickAway()
+  check('点了终端还亮着，或按键没还给它', !selected() && ctrl('c') && ctrl('v'))
+  click(row(SPACE)!)
+  check('别的键没传给终端，或按完还亮着', ctrl('l') && !selected() && ctrl('c'))
+  click(row(NEW)!)
+  check('切了工作台，按键没归终端', current() === NEW && !selected() && ctrl('c'))
+  click(row(API)!)
+  document.querySelector<HTMLElement>('.preview .close')!.click()
+  await sleep(300)
+  check(`不该报错：${dialog.detail}`, !dialog.title)
+}
+
+/** 右键：复制、粘贴、复制路径、在资源管理器中打开、删除和撤销。「新开为工作台」放在后面单独测。剪贴板是假的，不动用户的 */
 async function menuTest(bridge: Bridge, run: (cmd: string) => void) {
-  const { alert, confirm } = window, transport = getTransport()
-  let said = '', asked = '', copied = '', answer = false
-  window.alert = (m) => { said = String(m) }
-  window.confirm = (m) => { asked = String(m); return answer }
+  const transport = getTransport()
+  let copied = ''
+  /** 等报错的小窗出来，再关掉 */
+  const told = async (what: string, re: RegExp) => { await until(what, () => re.test(dialog.detail)); dialog.press('知道了') }
   setTransport({ call: async (_o, _m, _w, args) => { copied = args.text } })
   try {
     rightClick(API)
-    check(`工作台的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴')
+    check(`工作台的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,在资源管理器中打开')
     rightClick(`${API}/README.md`)
-    check(`文件的菜单：${menu()}`, menu() === '复制,复制路径,删除')
+    check(`文件的菜单：${menu()}`, menu() === '复制,复制路径,在资源管理器中打开,删除')
     rightClick(`${API}/docs`)
-    check(`文件夹的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,新开为工作台,删除')
+    check(`文件夹的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,新开为工作台,在资源管理器中打开,删除')
     check('没标出点的是哪行', $$('.row.target').map((r) => r.title).join() === `${API}/docs`)
     // Esc 只收菜单，不能传给终端里的程序
     let leaked = false
@@ -253,9 +319,14 @@ async function menuTest(bridge: Bridge, run: (cmd: string) => void) {
     check('点别处没收起', !menu())
 
     pick(`${API}/docs`, '粘贴')
-    await until('没有文件时的提示', () => /没有文件/.test(said))
+    await told('没有文件时的提示', /没有文件/)
     pick(`${API}/docs`, '复制路径')
     await until('复制路径', () => copied === `${API}/docs`)
+    // 自测时不真的弹出来，要运行的命令会当成报错传回来
+    pick(`${API}/带 空格`, '在资源管理器中打开')
+    await told('打开文件夹', /^explorer\.exe "\\\\wsl\.localhost\\.+\\api\\带 空格"$/)
+    pick(`${API}/README.md`, '在资源管理器中打开')
+    await told('打开并选中文件', /^explorer\.exe \/select,"\\\\wsl\.localhost\\.+\\api\\README\.md"$/)
 
     const list = async (path: string) => (await bridge.call<{ entries: { n: string }[] }>('list', { path })).entries.map((e) => e.n).join()
     pick(`${API}/README.md`, '复制')
@@ -264,28 +335,44 @@ async function menuTest(bridge: Bridge, run: (cmd: string) => void) {
     await until('粘贴后展开，看得到文件', () => visible(`${API}/docs/README.md`))
     pick(`${API}/docs`, '粘贴')
     await until('重名的另起名字', () => visible(`${API}/docs/README - 副本.md`))
+    const undo = () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }))
+    // 链接的名字和原始文件不同：粘贴出来是链接的名字
+    run(`ln -s ../README.md '${API}/src/别名.md'`)
+    const closed = !row(`${API}/src`)!.classList.contains('open')
+    if (closed) row(`${API}/src`)!.click()
+    await until('看得到链接', () => visible(`${API}/src/别名.md`))
+    pick(`${API}/src/别名.md`, '复制')
+    pick(`${API}/src`, '粘贴')
+    await until('粘贴出来是链接的名字', () => visible(`${API}/src/别名 - 副本.md`))
+    undo()
+    run(`rm '${API}/src/别名.md'`)
+    await until('收拾掉', () => !row(`${API}/src/别名 - 副本.md`) && !row(`${API}/src/别名.md`))
+    if (closed) row(`${API}/src`)!.click()
+    pick(API, '复制')
+    pick(`${API}/docs`, '粘贴')
+    await told('不能粘贴到自己里面', /它自己里面/)
     pick(`${API}/带 空格`, '复制')
-    await sleep(200)
-    said = ''
-    pick(`${API}/带 空格`, '粘贴')
-    await until('不能粘贴到自己里面', () => /它自己里面/.test(said))
     pick(`${API}/docs`, '粘贴')
     await until('粘贴文件夹', () => visible(`${API}/docs/带 空格`))
 
     // 删除：先问；进临时目录，Ctrl+Z 一步步撤回，粘贴也能撤
     const pasted = 'README - 副本.md,README.md,带 空格'
     const docs = async () => (await list(`${API}/docs`)).split(',').toSorted().join()
-    const undo = () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }))
     const later = async (what: string, want: string) => { for (let i = 0; (await docs()) !== want; i++) { check(`${what}：${await docs()}`, i < 100); await sleep(50) } }
     row(`${API}/docs/带 空格`)!.click()
     await until('展开', () => visible(`${API}/docs/带 空格`) && row(`${API}/docs/带 空格`)!.classList.contains('open'))
     pick(`${API}/docs/带 空格`, '删除')
+    check(`问的不对：${dialog.title}`, dialog.title === '要删除「带 空格」和里面的所有内容吗？' && document.activeElement?.textContent === '删除')
+    check('小窗开着，Ctrl+Z 还能撤销', (undo(), await sleep(300), (await docs()) === pasted))
+    dialog.press('取消')
     await sleep(300)
-    check(`没问就删，或取消了还删：${asked}`, asked.includes('带 空格') && (await docs()) === pasted)
-    answer = true
+    check('取消了还删，或焦点没回终端', !dialog.title && (await docs()) === pasted && !!document.activeElement?.closest('#terms'))
     pick(`${API}/docs/带 空格`, '删除')
+    dialog.press('删除')
     await until('文件夹删掉', () => !row(`${API}/docs/带 空格`))
+    check('删掉的没化成光点', document.hidden || !!document.querySelector('.dust'))
     pick(`${API}/docs/README.md`, '删除')
+    dialog.press('删除')
     await until('删掉', () => !row(`${API}/docs/带 空格`) && !row(`${API}/docs/README.md`))
     check('撤销被终端拿走了', !undo())
     await until('撤销一步', () => visible(`${API}/docs/README.md`) && !row(`${API}/docs/带 空格`))
@@ -310,12 +397,10 @@ async function menuTest(bridge: Bridge, run: (cmd: string) => void) {
     undo(); undo(); undo()
     await later('撤销粘贴', '')
     check('多按的传给了终端', !undo())
-    said = ''
     await sleep(200)
-    check(`不该报错：${said}`, !said)
+    check(`不该报错：${dialog.detail}`, !dialog.title)
     row(`${API}/docs`)!.click()
   } finally {
-    Object.assign(window, { alert, confirm })
     setTransport(transport)
   }
 }

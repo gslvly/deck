@@ -1,7 +1,7 @@
 # Deck（Go + Web 重做版）
 
 Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite + xterm.js，不用前端框架）+ WSL 端 `deck bridge`。
-待办见 `docs/TODO.md`。旧 WPF 版已删：功能长什么样、踩过什么坑看 `docs/DESIGN-wpf.md`，源码在 GitHub `gslvly/deck`。
+旧 WPF 版已删：功能长什么样、踩过什么坑看 `docs/DESIGN-wpf.md`，源码在 GitHub `gslvly/deck`。
 
 ## 结构
 
@@ -12,6 +12,15 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。
 - 设置存在 `%APPDATA%\DeckWeb\settings.json`（`settings.go`）。
+- 颜色、字体、动法、状态灯都定在 `ui/src/base.css`，两个页面共用，别处用变量（编辑器里选中、查找那几种底色除外，在 `preview.css`）。颜色有固定的意思：冷光是在忙和你在哪，暖光是在等人，绿是已完成，红是出错和删除。
+- 光在 `ui/src/light/`，一个会话一束光丝：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。
+- 「运行中」只算真的在运行的，由 `running.go` 判断：智能体按它自己报的状态（OSC 7501，见 `wsl/status.go`），打开着没干活不算；普通程序没退出就算。
+- 没有动静就停下，不空转：有没有动静由 `activity.go` 记，5 秒没输出算安静，等人的一分钟，打字的回显不算。转圈的灯和光丝共用一个节拍（`light/loop.ts`），同一帧里画。
+- 图标是自己画的线条，在 `icons.ts`、`file-icons.ts`；只有图标的按钮用 `iconButton` 建，会带上名字。
+- 系统关了窗口动画时，页面会报「减少动态」。用户要动效，不跟着它。
+- 审批卡片上的话由 `wsl/ask.go` 写，页面照着显示。规矩：能在卡片上点「允许」的，必须看得清在批什么；看不清的（没有内容、提问、计划、几件事一起来）只给「查看」。
+- 主窗口从藏着到打开由 `entrance_windows.go` 淡入：先透明地显示，等页面（`ui/src/entrance.ts`）画好新的一帧。直接显示会先露出收起时的最后一帧，叉还是红的。
+- 主窗口没有系统标题栏，拖动、双击、三个按钮都由 `title-bar.ts`、`window-buttons.ts` 自己做；窗口底色在 `desktop_windows.go`，要和 `base.css` 里的机身一致。
 
 ## 代码规范
 

@@ -8,8 +8,8 @@ export class WidthHandle {
     this.el.onpointerdown = (e) => {
       e.preventDefault()
       this.el.setPointerCapture(e.pointerId)
-      const right = target.getBoundingClientRect().right
-      this.el.onpointermove = (m) => this.set(Math.max(1, right - m.clientX))
+      const { width: was } = target.getBoundingClientRect() // 按挪了多少算：把手不正好在边线上，一抓不能跳
+      this.el.onpointermove = (m) => this.set(Math.max(1, was + e.clientX - m.clientX))
       this.el.onlostpointercapture = () => {
         this.el.onpointermove = this.el.onlostpointercapture = null
         const { width } = target.getBoundingClientRect() // 太宽太窄的由 CSS 拦住

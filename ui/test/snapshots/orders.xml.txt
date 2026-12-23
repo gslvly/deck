@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+    ▸ keyword[xml] property[version] string["1.0"] property[encoding] string["UTF-8"]
+<!DOCTYPE mapper PUBLIC "-//example//DTD Mapper 1.0//EN" "http://example.com/mapper.dtd">
+    ▸ keyword[DOCTYPE] type[mapper] keyword[PUBLIC] string[-//example//DTD Mapper 1.0//EN] string[http://example.com/mapper.dtd]
+<!-- 订单查询 -->
+    ▸ comment[<!-- 订单查询 -->]
+<mapper namespace="demo.OrderMapper" xmlns:x="http://example.com/x">
+    ▸ type[mapper] property[namespace] string[demo.OrderMapper] property[xmlns:x] string[http://example.com/x]
+  <resultMap id="order" type="demo.Order">
+    ▸ type[resultMap] property[id] string[order] property[type] string[demo.Order]
+    <id property="id" column="order_id"/>
+    ▸ type[id] property[property] string[id] property[column] string[order_id]
+    <result property="total" column="total" x:scale='2'/>
+    ▸ type[result] property[property] string[total] property[column] string[total] property[x:scale] string[2]
+  </resultMap>
+    ▸ type[resultMap]
+  <select id="list" resultMap="order">
+    ▸ type[select] property[id] string[list] property[resultMap] string[order]
+    SELECT order_id, total FROM orders
+    ▸ text[SELECT] text[order_id] text[total] text[FROM] text[orders]
+    <where>
+    ▸ type[where]
+      <if test="user != null">AND user_id = #{user}</if>
+    ▸ type[if] property[test] string[user != null] text[AND] text[user_id] text[user] type[if]
+      <if test="min &gt; 0">AND total &gt;= #{min}</if>
+    ▸ type[if] property[test] string[min] escape[&gt;] string[0] text[AND] text[total] escape[&gt;] text[min] type[if]
+    </where>
+    ▸ type[where]
+  </select>
+    ▸ type[select]
+  <sql id="recent"><![CDATA[ created_at > now() - interval '7' day ]]></sql>
+    ▸ type[sql] property[id] string[recent] string[<![CDATA] string[created_at > now() - interval '7' day ]]>] type[sql]
+</mapper>
+    ▸ type[mapper]

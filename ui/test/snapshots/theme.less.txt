@@ -1,0 +1,58 @@
+// 主题变量
+    ▸ comment[// 主题变量]
+@import (reference) './base.less';
+    ▸ keyword[@import] keyword[reference] string['./base.less']
+@prefix: demo;
+    ▸ text[prefix] literal[demo]
+@primary: #1677ff;
+    ▸ text[primary] literal[#1677ff]
+@btn-cls: ~'@{prefix}-btn';
+    ▸ text[btn] text[cls] string[~'@{] text[prefix] string[}-btn']
+@radius: 4px;
+    ▸ text[radius] literal[4px]
+
+/* 一组尺寸 */
+    ▸ comment[/* 一组尺寸 */]
+.size(@height; @padding: 8px) {
+    ▸ definition[.size] text[height] text[padding] literal[8px]
+  height: @height;
+    ▸ property[height] text[height]
+  padding: 0 @padding;
+    ▸ property[padding] literal[0] text[padding]
+}
+
+.@{btn-cls} {
+    ▸ text[btn] text[cls]
+  .size(32px, 12px);
+    ▸ function[.size] literal[32px] literal[12px]
+  color: fade(@primary, 80%);
+    ▸ property[color] function[fade] text[primary] literal[80%]
+  border: 1px solid darken(@primary, 10%);
+    ▸ property[border] literal[1px] literal[solid] function[darken] text[primary] literal[10%]
+  border-radius: @radius * 2;
+    ▸ property[border-radius] text[radius] literal[2]
+  background: url('./bg.png') no-repeat;
+    ▸ property[background] function[url] string['./bg.png'] literal[no-repeat]
+  transition: all 0.3s ease-in-out;
+    ▸ property[transition] literal[all] literal[0.3s] literal[ease-in-out]
+
+  &:hover,
+    ▸ type[&:hover]
+  &-active { background-color: lighten(@primary, 5%) !important; }
+    ▸ type[&-active] property[background-color] function[lighten] text[primary] literal[5%] keyword[!important]
+
+  & when (@theme = dark) { color: #fff; }
+    ▸ type[&] keyword[when] text[theme] literal[dark] property[color] literal[#fff]
+  > .icon + span::before { content: '\201C'; margin-left: -(@radius / 2); }
+    ▸ type[.icon] type[span::before] property[content] string['] escape[\201C] string['] property[margin-left] text[radius] literal[2]
+  @media (min-width: 768px) and (max-width: 1024px) { display: none; }
+    ▸ keyword[@media] property[min-width] literal[768px] keyword[and] property[max-width] literal[1024px] property[display] literal[none]
+}
+
+@keyframes spin {
+    ▸ keyword[@keyframes] definition[spin]
+  from { transform: rotate(0deg); }
+    ▸ type[from] property[transform] function[rotate] literal[0deg]
+  100% { transform: rotate(360deg); }
+    ▸ type[100%] property[transform] function[rotate] literal[360deg]
+}

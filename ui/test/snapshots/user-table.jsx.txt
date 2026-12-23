@@ -1,0 +1,69 @@
+import React, { useState, useMemo } from 'react'
+    ▸ keyword[import] type[React] text[useState] text[useMemo] keyword[from] string['react']
+import PropTypes from 'prop-types'
+    ▸ keyword[import] type[PropTypes] keyword[from] string['prop-types']
+import { Pager } from './Pager'
+    ▸ keyword[import] type[Pager] keyword[from] string['./Pager']
+
+const PAGE_SIZE = 20
+    ▸ keyword[const] literal[PAGE_SIZE] literal[20]
+
+/**
+    ▸ comment[/**]
+ * 用户列表
+    ▸ comment[* 用户列表]
+ * @param {Object} props
+    ▸ comment[*] keyword[@param] type[{Object}] property[props]
+ * @returns {JSX.Element}
+    ▸ comment[*] keyword[@returns] type[{JSX.Element}]
+ */
+    ▸ comment[*/]
+export default function UserTable({ users, onPick, ...rest }) {
+    ▸ keyword[export] keyword[default] keyword[function] definition[UserTable] text[users] text[onPick] text[rest]
+  const [page, setPage] = useState(0)
+    ▸ keyword[const] text[page] text[setPage] function[useState] literal[0]
+  const [word, setWord] = useState('')
+    ▸ keyword[const] text[word] text[setWord] function[useState] string['']
+  const shown = useMemo(() => users.filter((u) => u.name.includes(word)), [users, word])
+    ▸ keyword[const] text[shown] function[useMemo] text[users] function[filter] text[u] text[u] property[name] function[includes] text[word] text[users] text[word]
+
+  // 换了词就回到第一页
+    ▸ comment[// 换了词就回到第一页]
+  const search = (event) => {
+    ▸ keyword[const] definition[search] text[event]
+    setWord(event.target.value.trim())
+    ▸ function[setWord] text[event] property[target] property[value] function[trim]
+    setPage(0)
+    ▸ function[setPage] literal[0]
+  }
+
+  if (!users.length) return <p className="empty">没有用户&nbsp;</p>
+    ▸ flow[if] text[users] property[length] flow[return] type[p] property[className] string["empty"] text[没有用户] escape[&nbsp;] type[p]
+  return (
+    ▸ flow[return]
+    <div className="table" style={{ padding: 8 }} {...rest}>
+    ▸ type[div] property[className] string["table"] property[style] property[padding] literal[8] text[rest]
+      <input value={word} onChange={search} placeholder="找人" autoFocus />
+    ▸ type[input] property[value] text[word] property[onChange] text[search] property[placeholder] string["找人"] property[autoFocus]
+      <ul>
+    ▸ type[ul]
+        {shown.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((user) => (
+    ▸ text[shown] function[slice] text[page] literal[PAGE_SIZE] text[page] literal[1] literal[PAGE_SIZE] function[map] text[user]
+          <li key={user.id} onClick={() => onPick?.(user)}>
+    ▸ type[li] property[key] text[user] property[id] property[onClick] function[onPick] text[user]
+            {user.admin ? <b>{user.name}</b> : `${user.name} (${user.age})`}
+    ▸ text[user] property[admin] type[b] text[user] property[name] type[b] string[`] text[user] property[name] string[(] text[user] property[age] string[)`]
+          </li>
+    ▸ type[li]
+        ))}
+      </ul>
+    ▸ type[ul]
+      <Pager.Bar page={page} total={Math.ceil(shown.length / PAGE_SIZE)} onChange={setPage} />
+    ▸ type[Pager] property[Bar] property[page] text[page] property[total] type[Math] function[ceil] text[shown] property[length] literal[PAGE_SIZE] property[onChange] text[setPage]
+    </div>
+    ▸ type[div]
+  )
+}
+
+UserTable.propTypes = { users: PropTypes.array.isRequired, onPick: PropTypes.func }
+    ▸ type[UserTable] property[propTypes] property[users] type[PropTypes] property[array] property[isRequired] property[onPick] type[PropTypes] property[func]

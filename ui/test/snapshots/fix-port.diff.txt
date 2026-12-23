@@ -1,0 +1,55 @@
+From 1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d Mon Sep 17 00:00:00 2001
+    ▸ text[From] text[1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d] text[Mon] text[Sep] text[17] text[00] text[00] text[00] text[2001]
+Subject: [PATCH] 端口可以配置
+    ▸ text[Subject] text[PATCH] text[端口可以配置]
+
+---
+    ▸ deleted[---]
+ server.go | 6 ++++--
+    ▸ text[server] text[go] text[6]
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+    ▸ text[1] text[file] text[changed] text[4] text[insertions] text[2] text[deletions]
+
+diff --git a/server.go b/server.go
+    ▸ definition[diff --git a/server.go b/server.go]
+index 3b18e51..a7c0f12 100644
+    ▸ text[index] text[3b18e51] text[a7c0f12] text[100644]
+--- a/server.go
+    ▸ keyword[--- a/server.go]
++++ b/server.go
+    ▸ keyword[+++ b/server.go]
+@@ -10,7 +10,9 @@ func main() {
+    ▸ keyword[@@ -10,7 +10,9 @@ func main() {]
+ 	mux := http.NewServeMux()
+    ▸ text[mux] text[http] text[NewServeMux]
+-	port := 8080
+    ▸ deleted[-	port := 8080]
+-	log.Fatal(http.ListenAndServe(":8080", mux))
+    ▸ deleted[-	log.Fatal(http.ListenAndServe(":8080", mux))]
++	port := os.Getenv("PORT")
+    ▸ inserted[+	port := os.Getenv("PORT")]
++	if port == "" {
+    ▸ inserted[+	if port == "" {]
++		port = "8080"
+    ▸ inserted[+		port = "8080"]
++	}
+    ▸ inserted[+	}]
++	log.Fatal(http.ListenAndServe(":"+port, mux))
+    ▸ inserted[+	log.Fatal(http.ListenAndServe(":"+port, mux))]
+ }
+diff --git a/old.txt b/old.txt
+    ▸ definition[diff --git a/old.txt b/old.txt]
+deleted file mode 100644
+    ▸ text[deleted] text[file] text[mode] text[100644]
+index 257cc56..0000000
+    ▸ text[index] text[257cc56] text[0000000]
+--- a/old.txt
+    ▸ keyword[--- a/old.txt]
++++ /dev/null
+    ▸ keyword[+++ /dev/null]
+@@ -1 +0,0 @@
+    ▸ keyword[@@ -1 +0,0 @@]
+-foo
+    ▸ deleted[-foo]
+\ No newline at end of file
+    ▸ text[No] text[newline] text[at] text[end] text[of] text[file]

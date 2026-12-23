@@ -29,12 +29,14 @@ rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$TR
 mkdir -p "$AUTOSTART" "$EXPLORER"/{last,"中文 目录"} "$DIR/explorer/冷 启动" "$DIR/explorer/盘 上"
 mkdir -p "$FOLDERS"/{old/web,api/{src/deep,docs,.git,'带 空格'},new/web/sub}
 touch "$FOLDERS"/api/{README.md,go.mod,.env,file2.txt,file10.txt}
-# 冒充智能体：把参数设成标题，之后每收到一行就当成一次 hook 事件
+# 冒充智能体：把参数设成标题，之后每收到一行就当成一次 hook 事件；state= 开头的是报自己的状态
 mkdir -p "$AGENTS"/{shop,blog/web,idle}
 cat > "$AGENTS/claude" <<EOF
 #!/bin/sh
 [ -z "\$1" ] || printf '\033]0;✳ %s\007' "\$1"
-while read -r e; do printf '%s' "\$e" | "$BRIDGE" hook; done
+while read -r e; do
+  case "\$e" in state=*) printf '\033]7501;%s\007' "\$e";; *) printf '%s' "\$e" | "$BRIDGE" hook;; esac
+done
 EOF
 chmod +x "$AGENTS/claude"
 cp "$AGENTS/claude" "$AGENTS/codex"
@@ -44,12 +46,23 @@ printf 'function add(a, b) {\n  return a + b\n}\n' > "$PREVIEW/a.js"
 printf '第一行\r\n第二行\n第三行\r\n' > "$PREVIEW/crlf.txt"
 printf '\xc4\xe3\xba\xc3\n' > "$PREVIEW/gbk.txt"
 printf 'a\0b' > "$PREVIEW/data.bin"
-seq -f "%040.0f" 1 30000 > "$PREVIEW/big.txt"
+seq -f "%040.0f" 1 270000 > "$PREVIEW/big.txt" # 超过 10 MB
 seq 1 500 > "$PREVIEW/long.txt"
 touch "$PREVIEW/empty.txt"
+printf 'package a\nfunc  f( ){}\n' > "$PREVIEW/main.go"
+seq 1 30000 | sed 's/.*/const n = &/' > "$PREVIEW/long.ts"
+printf '<script setup lang="ts">\nconst a: number = 1\n</script>\n\n<template>\n  <div :title="a">{{ a }}</div>\n</template>\n\n<style>\np { color: red }\n</style>\n' > "$PREVIEW/App.vue"
+printf 'const a = [")", f("(")]\nconst b = {\n  c: "}", // }\n}\n' > "$PREVIEW/pairs.ts"
+cp -r "$OLDPWD/ui/test/samples" "$PREVIEW/samples" # 每种语言一个
 cp "$OLDPWD/assets/icon.png" "$PREVIEW/icon.png"
 cp "$OLDPWD/assets/icon.png" "$MARKDOWN/docs/图 1.png"
 printf '# 指南\n\n%s\n## 安装\n\n[回去](../README.md)\n' "$(printf '说明\n\n%.0s' {1..60})" > "$MARKDOWN/docs/guide.md"
+# 接近 10 MB，各种东西都有，还有一个很长的列表和代码块
+{
+  echo '# 很大的文件'; seq 1 60000 | sed 's/.*/- 第 & 项/'; echo; echo '```'; seq 1 60000 | sed 's/.*/const n = &/'; echo '```'; echo
+  seq 1 90000 | sed 's/.*/## 第 & 节\n\n一段 **说明** 和 `代码`，见 [链接](a.md)。\n\n- 一\n- 二\n/'
+  printf '[回去](README.md) [到中间](#第-45000-节)\n'
+} > "$MARKDOWN/big.md"
 cat > "$MARKDOWN/README.md" <<'EOF2'
 # 示例项目
 

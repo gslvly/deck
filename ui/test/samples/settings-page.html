@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>设置 &middot; 示例</title>
+  <!-- 样式先写在页面里 -->
+  <style>
+    :root { --gap: 12px; }
+    .panel > h2, .panel a:hover { margin: 0 auto; color: #3a7bd5; padding: calc(var(--gap) * 2) 1.5rem; }
+    @media (max-width: 600px) { .panel { display: none !important; } }
+  </style>
+</head>
+<body>
+  <main id="app" class="panel wide" data-page="settings">
+    <h2>通知设置</h2>
+    <form action="/save" method="post">
+      <label for="email">邮箱</label>
+      <input id="email" type="email" name="email" placeholder="name@example.com" required>
+      <select name="level"><option value="1" selected>全部</option><option value="2">只看重要的</option></select>
+      <button type="submit" disabled>保存</button>
+    </form>
+    <img src="logo.png" alt="图标" width="64" height="64" />
+  </main>
+  <script type="module">
+    import { save } from './api.js'
+    // 改了才能点保存
+    const form = document.querySelector('form'), limit = 200
+    form.addEventListener('input', async (event) => {
+      if (event.target.value.length > limit) return
+      await save(`/draft/${form.id}`, { value: event.target.value, retry: true })
+    })
+  </script>
+</body>
+</html>

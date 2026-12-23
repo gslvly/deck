@@ -11,7 +11,7 @@ import (
 
 // 文件预览（Windows 端右侧抽屉）用：读文件开头一段。
 const (
-	defaultReadMax = 1 << 20  // 默认最多读 1 MiB
+	defaultReadMax = 10 << 20 // 默认最多读 10 MiB，再大编辑和保存就卡了
 	maxReadMax     = 32 << 20 // 调用方最多能要 32 MiB（图片）
 	binarySniffLen = 8000     // 和 git 一样，前 8000 字节里有 NUL 就当二进制
 )

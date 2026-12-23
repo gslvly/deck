@@ -1,9 +1,13 @@
 // 主窗口的会话和标签栏：开、关、切换，标签只列当前工作台的。标题、状态点由外壳推过来
 import type { Bridge, SessionState } from './bridge'
-import { dotClass, el, label } from './label'
+import { ask } from './dialog'
+import { label } from './label'
+import type { TabStrip } from './tab-strip'
 import { TerminalView } from './terminal'
 
 export interface Session extends Omit<SessionState, 'card'> { view: TerminalView }
+/** 刚打完字，这么快就来的输出是回显，不算动静 */
+const ECHO_MS = 150
 
 export class Sessions {
   readonly list: Session[] = []
@@ -16,11 +20,19 @@ export class Sessions {
   private opening = new Map<string, number>()
   onInput = (_s: Session, _data: string) => {}
   onActivate = (_s?: Session) => {}
+  /** 终端出了多少字，回显不算 */
+  onOutput = (_sid: number, _size: number) => {}
+  private typed = { sid: 0, at: 0 }
   /** spawn 的回应和第一段输出谁先到不一定，先存着 */
   private early = new Map<number, string[]>()
 
-  constructor(private bridge: Bridge, private bar: HTMLElement, private host: HTMLElement) {
+  constructor(private bridge: Bridge, private tabs: TabStrip, private host: HTMLElement) {
+    const on = (sid: number, fn: (s: Session) => void) => { const s = this.find(sid); if (s) fn(s) }
+    tabs.onPick = (sid) => on(sid, (s) => this.activate(s))
+    tabs.onClose = (sid) => on(sid, (s) => void this.close(s))
+    tabs.onAdd = () => void this.openHere()
     bridge.on('data', ({ sid, d }) => {
+      if (sid !== this.typed.sid || performance.now() - this.typed.at > ECHO_MS) this.onOutput(sid, d.length)
       const s = this.find(sid)
       if (s) s.view.term.write(d)
       else this.early.set(sid, [...(this.early.get(sid) ?? []), d])
@@ -86,12 +98,17 @@ export class Sessions {
     this.opening.set(ws, (this.opening.get(ws) ?? 0) + 1)
     let s: Session | undefined
     const view = new TerminalView(this.host,
-      (d) => { if (s) { this.bridge.send('write', { sid: s.sid, d }); this.onInput(s, d) } },
+      (d) => {
+        if (!s) return
+        this.bridge.send('write', { sid: s.sid, d })
+        if (!/[\r\n]/.test(d)) this.typed = { sid: s.sid, at: performance.now() }
+        this.onInput(s, d)
+      },
       (cols, rows) => { if (s) this.bridge.send('resize', { sid: s.sid, cols, rows }) })
     const { cols, rows } = view.term
     try {
       const r = await this.bridge.call<{ sid: number; cwd: string }>('spawn', { ws, cwd, cols, rows })
-      s = { sid: r.sid, ws, cwd: r.cwd, fg: '', title: '', busy: false, agent: false, view }
+      s = { sid: r.sid, ws, cwd: r.cwd, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, view }
     } catch (e) {
       view.dispose()
       this.opening.set(ws, this.opening.get(ws)! - 1)
@@ -124,8 +141,9 @@ export class Sessions {
     if (n && this.active) this.activate(tabs[(tabs.indexOf(this.active) + step + n) % n]!)
   }
 
-  close(s: Session) {
-    if (s.busy && !confirm(`还在运行 ${s.fg || '程序'}，确定关闭吗？`)) return
+  async close(s: Session) {
+    if (s.busy && !await ask({ title: `「${label(s)}」还在运行，要关闭吗？`, detail: `${s.fg || '里面的程序'} 会一起结束。`, yes: '关闭终端' })) return
+    if (!this.list.includes(s)) return // 问的时候它自己结束了
     this.bridge.send('kill', { sid: s.sid })
     this.remove(s)
   }
@@ -147,21 +165,7 @@ export class Sessions {
     }))
   }
 
-  render() {
-    const add = Object.assign(el('button', 'new', '+'), { title: '新终端（Ctrl+Shift+T）' })
-    add.onclick = () => void this.openHere()
-    add.hidden = !this.workspace
-    this.bar.replaceChildren(...this.visible.map((s) => this.tab(s)), add)
-  }
-
-  private tab(s: Session) {
-    const tab = Object.assign(el('div', `tab${s === this.active ? ' active' : ''}`), { title: s.cwd })
-    const x = el('button', 'close', '×')
-    x.onclick = (e) => { e.stopPropagation(); this.close(s) }
-    tab.onmousedown = (e) => { if (e.button === 0 && e.target !== x) { e.preventDefault(); this.activate(s) } }
-    tab.append(el('span', dotClass(s)), el('span', 'name', label(s)), x)
-    return tab
-  }
+  render() { this.tabs.show(this.visible, this.active?.sid, !!this.workspace) }
 
   private remove(s: Session) {
     const i = this.visible.indexOf(s)
@@ -179,9 +183,9 @@ export class Sessions {
   }
 
   private apply(states: SessionState[]) {
-    for (const { sid, cwd, fg, title, busy, agent, alert } of states) {
+    for (const { sid, cwd, fg, title, busy, agent, run, quiet, alert } of states) {
       const s = this.find(sid)
-      if (s) Object.assign(s, { cwd, fg, title, busy, agent, alert })
+      if (s) Object.assign(s, { cwd, fg, title, busy, agent, run, quiet, alert })
     }
     this.render()
   }

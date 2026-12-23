@@ -12,9 +12,10 @@ import (
 	"time"
 )
 
-type fakeDesktop struct{ shown, attention int }
+type fakeDesktop struct{ shown, attention, painted int }
 
 func (f *fakeDesktop) ShowMain()           { f.shown++ }
+func (f *fakeDesktop) MainPainted()        { f.painted++ }
 func (f *fakeDesktop) MainFocused() bool   { return false }
 func (f *fakeDesktop) Attention()          { f.attention++ }
 func (f *fakeDesktop) ResizeDock(_, _ int) {}
@@ -109,13 +110,24 @@ func TestSessionsCards(t *testing.T) {
 		t.Error("没看着的会话应该弹卡片")
 	}
 	s.Dismiss(2)
-	s.Signal(2, Alert{Kind: kindApproval, Message: "等待确认"})
-	if a := s.List()[1].Alert; card(1) || a.Detail != "ls" || a.Message != "等待确认" {
-		t.Errorf("同一次审批的第二条只该补充内容：%+v", a)
+	s.Signal(2, Alert{Kind: kindApproval, Subtype: "permission", Message: "Claude needs your permission"})
+	if a := s.List()[1].Alert; card(1) || a.Detail != "ls" || a.Message != "" {
+		t.Errorf("补来的笼统通知不该重新弹，也不该盖掉内容：%+v", a)
 	}
-	s.Signal(2, Alert{Kind: kindApproval, Tool: "Edit"})
-	if !card(1) {
-		t.Error("新的审批应该重新弹")
+	// 又来一条，前一条还没批：分不清终端里问的是哪条，列出来，不能在卡片上批
+	s.Signal(2, Alert{Kind: kindApproval, Tool: "Edit", Message: "要改 a.go", Detail: "- 1\n+ 2"})
+	if a := s.List()[1].Alert; !card(1) || a.Subtype != subtypeQuestion || a.Message != "有 2 件事一起在等你" || a.Detail != "ls\n要改 a.go" {
+		t.Errorf("同时在等两件事：%+v", a)
+	}
+	s.Signal(2, Alert{Kind: kindApproval, Tool: "Bash", Detail: "rm x\nrm y"})
+	if a := s.List()[1].Alert; a.Message != "有 3 件事一起在等你" || a.Detail != "ls\n要改 a.go\nrm x" {
+		t.Errorf("同时在等三件事：%+v", a)
+	}
+	// 批完了再来的，重新说清楚是什么
+	s.Resolve(2)
+	s.Signal(2, Alert{Kind: kindApproval, Tool: "Bash", Detail: "git push"})
+	if a := s.List()[1].Alert; !card(1) || a.Detail != "git push" || a.Subtype != "" {
+		t.Errorf("新的审批：%+v", a)
 	}
 	s.Signal(2, Alert{Kind: kindDone})
 	s.SetView(2, true)
@@ -125,6 +137,25 @@ func TestSessionsCards(t *testing.T) {
 	s.Update([]SessionInfo{{Sid: 2, Alive: true, Cwd: "/c", Fg: "claude", Title: "⠂ 修登录"}})
 	if x := s.List()[1]; x.Title != "修登录" || x.Cwd != "/c" {
 		t.Errorf("更新不对：%+v", x)
+	}
+}
+
+func TestHubResolved(t *testing.T) {
+	h := NewHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h.sessions.Add(7, "/w", "/a")
+	alert := func() *Alert { return h.sessions.List()[0].Alert }
+	h.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"approval","tool":"Bash"}`))
+	if a := alert(); a == nil || a.Kind != kindApproval {
+		t.Fatalf("应该是待审批：%+v", a)
+	}
+	h.fromBridge([]byte(`{"t":"resolved","sid":7}`))
+	if a := alert(); a != nil {
+		t.Fatalf("已经有结果了，不该还是待审批：%+v", a)
+	}
+	h.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"done"}`))
+	h.fromBridge([]byte(`{"t":"resolved","sid":7}`))
+	if a := alert(); a == nil || a.Kind != kindDone {
+		t.Fatalf("「已完成」不该被清掉：%+v", a)
 	}
 }
 
@@ -140,7 +171,7 @@ func TestAnswer(t *testing.T) {
 		{permission, "reply", "改一下", []string{"\x1b", "改一下", "\r"}},
 		{done, "reply", "继续", []string{"继续", "\r"}},
 		{done, "approve", "", nil},
-		{Alert{Kind: kindApproval, Subtype: "elicitation_dialog"}, "approve", "", nil},
+		{Alert{Kind: kindApproval, Subtype: "elicitation"}, "approve", "", nil},
 	} {
 		var got []string
 		answer(c.a, c.action, c.text, func(d string) { got = append(got, d) }, func(time.Duration) {})
@@ -190,5 +221,14 @@ func TestQuitWarning(t *testing.T) {
 	h.AttachMain(page, map[string]any{"t": "shell"}) // 页面刷新，修改已经没了
 	if w := h.QuitWarning(); strings.Contains(w, "保存") || !page.has(`"previewWidth":640`) {
 		t.Fatalf("页面重连后不对：%s %v", w, page.lines)
+	}
+}
+
+func TestPaintedReachesDesktop(t *testing.T) {
+	desk := &fakeDesktop{}
+	h := NewHub(nil, desk, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h.FromMain([]byte(`{"m":"shell:painted"}`))
+	if desk.painted != 1 {
+		t.Fatal("页面画好了，窗口却没收到，会白等一阵才淡入")
 	}
 }

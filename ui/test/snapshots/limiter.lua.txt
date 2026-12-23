@@ -1,0 +1,71 @@
+-- 限流：一段时间内最多放过多少次
+    ▸ comment[-- 限流：一段时间内最多放过多少次]
+local redis = require("resty.redis")
+    ▸ keyword[local] text[redis] function[require] string["resty.redis"]
+local floor = math.floor
+    ▸ keyword[local] text[floor] text[math] property[floor]
+
+local Limiter = { prefix = "limit:", window = 60 }
+    ▸ keyword[local] text[Limiter] property[prefix] string["limit:"] property[window] literal[60]
+Limiter.__index = Limiter
+    ▸ text[Limiter] property[__index] text[Limiter]
+
+---@class Options
+    ▸ comment[---] keyword[@class] type[Options]
+---@field max integer 最多几次
+    ▸ comment[---] keyword[@field] property[max] type[integer] text[最多几次]
+---@field window? number
+    ▸ comment[---] keyword[@field] property[window] type[number]
+
+---@param options Options
+    ▸ comment[---] keyword[@param] property[options] type[Options]
+---@return table
+    ▸ comment[---] keyword[@return] type[table]
+function Limiter.new(options)
+    ▸ keyword[function] text[Limiter] definition[new] text[options]
+  local self = setmetatable({}, Limiter)
+    ▸ keyword[local] keyword[self] function[setmetatable] text[Limiter]
+  self.max = options.max or 100
+    ▸ keyword[self] property[max] text[options] property[max] keyword[or] literal[100]
+  self.window = options.window
+    ▸ keyword[self] property[window] text[options] property[window]
+  return self
+    ▸ flow[return] keyword[self]
+end
+    ▸ keyword[end]
+
+--[[ 返回能不能过，
+    ▸ comment[--[[ 返回能不能过，]
+     以及还剩几次 ]]
+    ▸ comment[以及还剩几次 ]]]
+function Limiter:allow(key)
+    ▸ keyword[function] text[Limiter] definition[allow] text[key]
+  local client, err = redis:new()
+    ▸ keyword[local] text[client] text[err] text[redis] function[new]
+  if not client then
+    ▸ flow[if] keyword[not] text[client] flow[then]
+    return nil, "连不上：" .. err
+    ▸ flow[return] literal[nil] string["连不上："] text[err]
+  end
+    ▸ flow[end]
+  local count = client:incr(self.prefix .. key)
+    ▸ keyword[local] text[count] text[client] function[incr] keyword[self] property[prefix] text[key]
+  for _, name in ipairs({ "a", 'b' }) do
+    ▸ flow[for] text[_] text[name] keyword[in] function[ipairs] string["a"] string['b'] flow[do]
+    print(string.format("%s\t%d", name, floor(count / 2)))
+    ▸ function[print] text[string] function[format] string["%s] escape[\t] string[%d"] text[name] function[floor] text[count] literal[2]
+  end
+    ▸ flow[end]
+  while count > 1e3 do
+    ▸ flow[while] text[count] literal[1e3] flow[do]
+    count = count - 0x10
+    ▸ text[count] text[count] literal[0x10]
+  end
+    ▸ flow[end]
+  return count <= self.max, #key ~= 0 and self.max - count
+    ▸ flow[return] text[count] keyword[self] property[max] text[key] literal[0] keyword[and] keyword[self] property[max] text[count]
+end
+    ▸ keyword[end]
+
+return Limiter
+    ▸ flow[return] text[Limiter]

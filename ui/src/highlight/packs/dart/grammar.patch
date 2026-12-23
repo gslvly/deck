@@ -1,0 +1,12 @@
+把连着的 /// 行合成一个注释节点，跨行的代码块才染得对。在原仓库的 grammar.js 上改，再用 tools/build-own.sh 生成
+--- a/grammar.js
++++ b/grammar.js
+@@ -3236,7 +3236,7 @@
+         documentation_comment: $ =>
+             choice(
+                 $._documentation_block_comment,
+-                seq('///', /.*/),
++                token(seq('///', /[^\n]*/, repeat(seq(/\n[ \t]*/, '///', /[^\n]*/)))),
+             )
+         ,
+     }

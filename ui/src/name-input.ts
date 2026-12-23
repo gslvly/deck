@@ -1,4 +1,5 @@
 // 目录树里新建时填名字的那一行。回车或点别处就创建，留空或按 Esc 就算了
+import { fileIcon, folderIcon } from './file-icons'
 import { el } from './label'
 
 export class NameInput {
@@ -12,9 +13,16 @@ export class NameInput {
   constructor(folder: boolean, private create: (name: string, entered: boolean) => Promise<void>, private onClose: () => void) {
     this.input.placeholder = folder ? '文件夹名字，回车创建' : '文件名字，回车创建'
     const row = el('div', 'row')
-    row.append(el('span', folder ? 'arrow' : 'arrow none'), this.input)
+    let icon = folder ? folderIcon() : fileIcon('')
+    row.append(icon, this.input)
     this.el.append(row, this.error)
-    this.input.oninput = () => { this.error.textContent = '' }
+    this.input.oninput = () => {
+      this.error.textContent = ''
+      if (folder) return
+      const next = fileIcon(this.input.value.trim()) // 边打边换成那种文件的图标
+      icon.replaceWith(next)
+      icon = next
+    }
     this.input.onkeydown = (e) => this.key(e)
     // 切到别的窗口不算点别处，回来接着填
     this.input.onblur = () => { if (document.hasFocus()) void this.submit(false) }

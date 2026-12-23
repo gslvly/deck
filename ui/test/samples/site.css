@@ -1,0 +1,23 @@
+@import url("reset.css");
+@charset "utf-8";
+
+/* 变量 */
+:root { --gap: 8px; --brand: #3a7bd5; }
+
+* { box-sizing: border-box; }
+
+.panel > h2#title,
+.panel a:not(.plain):hover::before {
+  margin: 0 auto calc(var(--gap) * 2);
+  color: rgba(0, 0, 0, 0.5) !important;
+  background: url(./bg.png) no-repeat, linear-gradient(to right, red, var(--brand, blue));
+  content: "\201C";
+  & .icon { width: 1.5rem; }
+}
+
+input[type="text"]:nth-child(2n + 1) { transition: opacity .3s ease-in-out; }
+
+@media screen and (max-width: 600px) { .panel { display: none; } }
+@supports (display: grid) { main { display: grid; grid-area: a / b; } }
+
+@keyframes spin { from { transform: rotate(0deg); } 60% { opacity: 1; } to { transform: rotate(1turn); } }

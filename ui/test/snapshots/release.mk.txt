@@ -1,0 +1,60 @@
+# 编译和发布
+    ▸ comment[# 编译和发布]
+APP     := deck
+    ▸ property[APP] text[deck]
+VERSION ?= $(shell git describe --tags)
+    ▸ property[VERSION] text[$] function[shell] text[git] text[describe] text[tags]
+SOURCES  = $(wildcard cmd/*.go) $(patsubst %.in,%.go,$(TEMPLATES))
+    ▸ property[SOURCES] text[$] function[wildcard] text[cmd] text[go] text[$] function[patsubst] text[in] text[go] text[$] text[TEMPLATES]
+FLAGS   += -ldflags "-X main.version=$(VERSION)"
+    ▸ property[FLAGS] text[ldflags] text[X] text[main] text[version] text[$] text[VERSION]
+
+export CGO_ENABLED = 0
+    ▸ keyword[export] property[CGO_ENABLED] text[0]
+include common.mk
+    ▸ keyword[include] text[common] text[mk]
+
+ifeq ($(OS),Windows_NT)
+    ▸ flow[ifeq] text[$] text[OS] text[Windows_NT]
+  EXT = .exe
+    ▸ property[EXT] text[exe]
+else ifdef DEBUG
+    ▸ flow[else ifdef] text[DEBUG]
+  FLAGS += -race
+    ▸ property[FLAGS] text[race]
+endif
+    ▸ flow[endif]
+
+define usage
+    ▸ keyword[define] definition[usage]
+用法：make [build|test]
+    ▸ text[用法] text[make] text[build] text[test]
+版本 $(VERSION)
+    ▸ text[版本] text[$] text[VERSION]
+endef
+    ▸ keyword[endef]
+
+.PHONY: all test
+    ▸ definition[.PHONY] text[all] text[test]
+
+all: build test
+    ▸ definition[all] text[build] text[test]
+
+build: bin/$(APP)$(EXT)
+    ▸ definition[build] text[bin] text[$] text[APP] text[$] text[EXT]
+
+bin/%$(EXT): $(SOURCES) | bin
+    ▸ definition[bin/%] text[$] text[EXT] text[$] text[SOURCES] text[bin]
+	@echo "编译 $@"
+    ▸ keyword[@] text[echo] text[编译] literal[$@]
+	go build $(FLAGS) -o $@ ./cmd/$* \
+    ▸ text[go] text[build] text[$] text[FLAGS] text[o] literal[$@] text[cmd] literal[$*] escape[\]
+		&& ls -l $@
+    ▸ text[ls] text[l] literal[$@]
+
+test:
+    ▸ definition[test]
+	@for d in $$(go list ./...); do go test $$d || exit 1; done
+    ▸ keyword[@] text[for] text[d] text[in] literal[$$] text[go] text[list] text[do] text[go] text[test] literal[$$] text[d] text[exit] text[1] text[done]
+	-ls ${APP}.log
+    ▸ keyword[-] text[ls] text[$] text[APP] text[log]

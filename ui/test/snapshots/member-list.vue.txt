@@ -1,0 +1,77 @@
+<script setup lang="ts">
+    ▸ type[script] property[setup] property[lang] string["ts"]
+import { computed, ref } from 'vue'
+    ▸ keyword[import] text[computed] text[ref] keyword[from] string['vue']
+import type { Member } from './types'
+    ▸ keyword[import] keyword[type] type[Member] keyword[from] string['./types']
+
+const props = defineProps<{ members: Member[]; title?: string }>()
+    ▸ keyword[const] text[props] function[defineProps] property[members] type[Member] property[title] type[string]
+const emit = defineEmits<{ (e: 'pick', id: number): void }>()
+    ▸ keyword[const] text[emit] function[defineEmits] text[e] string['pick'] text[id] type[number] type[void]
+
+const keyword = ref('')
+    ▸ keyword[const] text[keyword] function[ref] string['']
+const LIMIT = 50
+    ▸ keyword[const] literal[LIMIT] literal[50]
+// 名字里带关键字的，最多 50 个
+    ▸ comment[// 名字里带关键字的，最多 50 个]
+const shown = computed(() => props.members.filter((m) => m.name.includes(keyword.value)).slice(0, LIMIT))
+    ▸ keyword[const] text[shown] function[computed] text[props] property[members] function[filter] text[m] text[m] property[name] function[includes] text[keyword] property[value] function[slice] literal[0] literal[LIMIT]
+
+async function pick(member: Member) {
+    ▸ keyword[async] keyword[function] definition[pick] text[member] type[Member]
+  if (member.disabled) return
+    ▸ flow[if] text[member] property[disabled] flow[return]
+  await save(`/api/members/${member.id}`)
+    ▸ flow[await] function[save] string[`/api/members/] text[member] property[id] string[`]
+  emit('pick', member.id)
+    ▸ function[emit] string['pick'] text[member] property[id]
+}
+</script>
+    ▸ type[script]
+
+<template>
+    ▸ type[template]
+  <!-- 成员列表 -->
+    ▸ comment[<!-- 成员列表 -->]
+  <section class="members" :class="{ 'is-empty': !shown.length, busy: loading }" style="margin: 0 8px">
+    ▸ type[section] property[class] string["members"] property[class] string['is-empty'] text[shown] property[length] property[busy] text[loading] property[style] string["] property[margin] literal[0] literal[8px] string["]
+    <h2 v-if="title">{{ title }}（{{ shown.length }}）</h2>
+    ▸ type[h2] flow[v-if] text[title] text[title] text[shown] property[length] type[h2]
+    <input v-model.trim="keyword" type="text" placeholder="找人" />
+    ▸ type[input] property[v-model] property[trim] text[keyword] property[type] string["text"] property[placeholder] string["找人"]
+    <ul>
+    ▸ type[ul]
+      <li v-for="(member, i) in shown" :key="member.id" @click.stop="pick(member); keyword = ''">
+    ▸ type[li] flow[v-for] text[member] text[i] keyword[in] text[shown] property[key] text[member] property[id] property[click] property[stop] function[pick] text[member] text[keyword] string['']
+        <slot name="item" :index="i + 1">{{ member.name || '没有名字' }}</slot>
+    ▸ type[slot] property[name] string["item"] property[index] text[i] literal[1] text[member] property[name] string['没有名字'] type[slot]
+      </li>
+    ▸ type[li]
+    </ul>
+    ▸ type[ul]
+    <Pager v-else #default="{ page }" :total="members.length">第 {{ page }} 页&nbsp;</Pager>
+    ▸ type[Pager] flow[v-else] property[default] text[page] property[total] text[members] property[length] text[第] text[page] text[页] text[nbsp] type[Pager]
+  </section>
+    ▸ type[section]
+</template>
+    ▸ type[template]
+
+<style scoped lang="scss">
+    ▸ type[style] property[scoped] property[lang] string["scss"]
+$gap: 8px;
+    ▸ text[$gap] literal[8px]
+.members {
+    ▸ type[.members]
+  display: flex;
+    ▸ property[display] literal[flex]
+  color: #d4d4d4; // 和正文一样
+    ▸ property[color] literal[#d4d4d4] comment[// 和正文一样]
+  &.is-empty { opacity: 0.5 !important; }
+    ▸ type[&.is-empty] property[opacity] literal[0.5] keyword[!important]
+  li:hover { background: rgba(255, 255, 255, 0.1); padding: $gap; }
+    ▸ type[li:hover] property[background] function[rgba] literal[255] literal[255] literal[255] literal[0.1] property[padding] text[$gap]
+}
+</style>
+    ▸ type[style]

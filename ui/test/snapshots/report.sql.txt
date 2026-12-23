@@ -1,0 +1,52 @@
+-- 建表
+    ▸ comment[-- 建表]
+CREATE TABLE IF NOT EXISTS orders (
+    ▸ flow[CREATE] keyword[TABLE] keyword[IF] keyword[NOT] keyword[EXISTS] definition[orders]
+  id BIGINT NOT NULL AUTO_INCREMENT,
+    ▸ text[id] type[BIGINT] keyword[NOT] literal[NULL] text[AUTO_INCREMENT]
+  user_id INT NOT NULL,
+    ▸ text[user_id] type[INT] keyword[NOT] literal[NULL]
+  total DECIMAL(10,2) DEFAULT 0,
+    ▸ text[total] type[DECIMAL] literal[10] literal[2] keyword[DEFAULT] literal[0]
+  status VARCHAR(20) NOT NULL DEFAULT 'new',
+    ▸ keyword[status] type[VARCHAR] literal[20] keyword[NOT] literal[NULL] keyword[DEFAULT] string['new']
+  created_at TIMESTAMP NOT NULL,
+    ▸ text[created_at] type[TIMESTAMP] keyword[NOT] literal[NULL]
+  PRIMARY KEY (id),
+    ▸ keyword[PRIMARY] keyword[KEY] text[id]
+  CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    ▸ keyword[CONSTRAINT] text[fk_user] keyword[FOREIGN] keyword[KEY] text[user_id] keyword[REFERENCES] text[users] text[id] keyword[ON] flow[DELETE] keyword[CASCADE]
+);
+
+create index idx_orders_user on orders (user_id);
+    ▸ flow[create] keyword[index] definition[idx_orders_user] keyword[on] text[orders] text[user_id]
+
+/* 每个用户最近一月
+    ▸ comment[/* 每个用户最近一月]
+   花了多少 */
+    ▸ comment[花了多少 */]
+SELECT u.name, count(*) AS times, sum(o.total) AS spent,
+    ▸ flow[SELECT] text[u] text[name] function[count] keyword[AS] keyword[times] function[sum] text[o] text[total] keyword[AS] text[spent]
+       row_number() OVER (PARTITION BY u.city ORDER BY sum(o.total) DESC) AS pos
+    ▸ function[row_number] keyword[OVER] keyword[PARTITION] keyword[BY] text[u] text[city] flow[ORDER] keyword[BY] function[sum] text[o] text[total] keyword[DESC] keyword[AS] text[pos]
+FROM users u
+    ▸ flow[FROM] text[users] text[u]
+LEFT JOIN orders o ON o.user_id = u.id AND o.status <> 'cancelled'
+    ▸ keyword[LEFT] flow[JOIN] text[orders] text[o] keyword[ON] text[o] text[user_id] text[u] text[id] keyword[AND] text[o] text[status] string['cancelled']
+WHERE u.created_at >= '2024-01-01' AND u.name LIKE '张%' AND coalesce(u.level, 0) > 3
+    ▸ flow[WHERE] text[u] text[created_at] string['2024-01-01'] keyword[AND] text[u] text[name] keyword[LIKE] string['张%'] keyword[AND] function[coalesce] text[u] text[level] literal[0] literal[3]
+GROUP BY u.name, u.city
+    ▸ flow[GROUP] keyword[BY] text[u] text[name] text[u] text[city]
+HAVING count(*) > 5
+    ▸ flow[HAVING] function[count] literal[5]
+ORDER BY spent DESC
+    ▸ flow[ORDER] keyword[BY] text[spent] keyword[DESC]
+LIMIT 100;
+    ▸ flow[LIMIT] literal[100]
+
+insert into `orders` (user_id, total) values (1, 9.5), (2, 20);
+    ▸ flow[insert] keyword[into] string[`orders`] text[user_id] text[total] flow[values] literal[1] literal[9.5] literal[2] literal[20]
+UPDATE orders SET status = 'done' WHERE id IN (1, 2, 3);
+    ▸ flow[UPDATE] text[orders] flow[SET] keyword[status] string['done'] flow[WHERE] text[id] keyword[IN] literal[1] literal[2] literal[3]
+DROP TABLE old_orders;
+    ▸ flow[DROP] keyword[TABLE] text[old_orders]

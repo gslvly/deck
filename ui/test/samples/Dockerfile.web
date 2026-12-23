@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+    # 顺手清缓存
+    && npm cache clean --force
+COPY . .
+RUN npm run build -- --mode "production"
+
+FROM nginx:1.27-alpine
+LABEL maintainer="someone@example.com" version='1.0'
+ENV TZ=Asia/Shanghai GREETING="hello \"web\""
+COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
+EXPOSE 80 443
+HEALTHCHECK --interval=30s CMD wget -qO- http://localhost/ || exit 1
+USER nginx
+ENTRYPOINT ["nginx", "-g", "daemon off;"]

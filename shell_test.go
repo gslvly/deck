@@ -40,6 +40,15 @@ func TestToWindowsPath(t *testing.T) {
 	}
 }
 
+func TestRevealCommand(t *testing.T) {
+	if got := revealCommand(`C:\a, b`, true); got != `explorer.exe "C:\a, b"` {
+		t.Error(got)
+	}
+	if got := revealCommand(`C:\a, b.txt`, false); got != `explorer.exe /select,"C:\a, b.txt"` {
+		t.Error(got)
+	}
+}
+
 func TestFolderToOpen(t *testing.T) {
 	for in, want := range map[string]string{
 		`D:"`:         "/mnt/d", // 盘的根目录：命令里的 "D:\\" 被当成转义的引号

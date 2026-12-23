@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -13,7 +14,7 @@ type FileClipboard interface {
 	Files() ([]string, error) // 剪贴板里不是文件时返回空
 }
 
-// Transfer 管目录树里的新建、复制、粘贴、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
+// Transfer 管目录树里的新建、复制、粘贴、拖入、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
 type Transfer struct {
 	clip     FileClipboard
 	distro   string
@@ -23,7 +24,12 @@ type Transfer struct {
 	mu    sync.Mutex // 一件一件做：前一件没完就按撤销，等它完了再撤
 	undos []undo
 	left  atomic.Int32 // len(undos)，不用等正在做的事就能看
+
+	copied atomic.Pointer[copied]
 }
+
+// copied 是最近一次复制：file 是放进剪贴板的 Windows 路径，path 是在目录树里点的那个，可能是链接。
+type copied struct{ file, path string }
 
 // undo 是一步可以撤销的操作：放回删掉的，或者拿走新建、粘贴出来的。
 type undo struct {
@@ -37,34 +43,80 @@ type trashed struct {
 	Trash string `json:"trash"`
 }
 
-// Copy 把一个文件或文件夹放进剪贴板。
+// Copy 把一个文件或文件夹放进剪贴板。Windows 程序读不了 WSL 里的符号链接，放哪个路径由 WSL 端定。
 func (t *Transfer) Copy(path string) error {
-	return t.clip.SetFiles([]string{toWindowsPath(path, t.distro)})
+	var real string
+	if err := t.call("clip", map[string]any{"path": path}, &real); err != nil {
+		return err
+	}
+	file := toWindowsPath(real, t.distro)
+	if err := t.clip.SetFiles([]string{file}); err != nil {
+		return err
+	}
+	t.copied.Store(&copied{file, path})
+	return nil
 }
 
-// Paste 把剪贴板里的文件复制到 dir 里，复制完才返回。
-func (t *Transfer) Paste(dir string) error {
+// Paste 把剪贴板里的文件复制到 dir 里，复制完才返回，返回实际放进了哪个文件夹。
+// 复制的就是 dir 自己时，放到 beside（它的上一级）里，在旁边多出一份副本；beside 为空就照样报错。
+func (t *Transfer) Paste(dir, beside string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	files, err := t.clip.Files()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(files) == 0 {
-		return errors.New("剪贴板里没有文件。先复制文件或文件夹，再粘贴")
+		return "", errors.New("剪贴板里没有文件。先复制文件或文件夹，再粘贴")
 	}
+	srcs, err := t.sources(files)
+	if err != nil {
+		return "", err
+	}
+	// 自己复制的链接，在自己这里粘贴时还当成那个链接，才认得出是不是粘贴到它自己上
+	if c := t.copied.Load(); c != nil && len(files) == 1 && files[0] == c.file {
+		srcs[0] = c.path
+	}
+	if beside != "" && slices.Contains(srcs, dir) {
+		dir = beside
+	}
+	_, err = t.copyInto(dir, srcs)
+	return dir, err
+}
+
+// Drop 把从资源管理器拖进来的文件复制到 dir 里，复制完才返回，返回复制出来的路径。
+func (t *Transfer) Drop(dir string, files []string) ([]string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(files) == 0 || slices.Contains(files, "") {
+		return nil, errors.New("拿不到拖进来的文件在哪。先存到磁盘上，再拖进来")
+	}
+	srcs, err := t.sources(files)
+	if err != nil {
+		return nil, err
+	}
+	return t.copyInto(dir, srcs)
+}
+
+// sources 把 Windows 路径都转成 WSL 路径，有一个转不了就报错。
+func (t *Transfer) sources(files []string) ([]string, error) {
 	srcs := make([]string, len(files))
 	for i, f := range files {
 		if srcs[i] = toWSLPath(f, t.distro); srcs[i] == "" {
-			return errors.New("粘贴不了 " + f + "：只支持当前 WSL 发行版和本机磁盘上的文件")
+			return nil, errors.New("粘贴不了 " + f + "：只支持当前 WSL 发行版和本机磁盘上的文件")
 		}
 	}
+	return srcs, nil
+}
+
+// copyInto 复制并记下可以撤销，返回复制出来的路径。
+func (t *Transfer) copyInto(dir string, srcs []string) ([]string, error) {
 	var made struct{ Paths []string }
 	if err := t.call("copy", map[string]any{"path": dir, "srcs": srcs}, &made); err != nil {
-		return err
+		return nil, err
 	}
 	t.remember(undo{made: made.Paths})
-	return nil
+	return made.Paths, nil
 }
 
 // Create 在 dir 里新建一个空文件或文件夹，返回它的路径。

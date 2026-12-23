@@ -1,0 +1,12 @@
+{
+  // 编辑器设置
+  "editor.fontSize": 14,
+  "editor.lineHeight": 1.5,
+  "editor.wordWrap": "on",
+  "files.exclude": { "**/node_modules": true, "**/*.log": false },
+  /* 没配就用默认的 */
+  "terminal.shell": null,
+  "path": "C:\\Users\\me\\\u0041",
+  "scale": -2.5e3,
+  "tags": ["a", "b", 1],
+}

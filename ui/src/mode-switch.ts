@@ -1,12 +1,13 @@
-// 侧栏顶部的「文件夹 / 智能体」切换。只管显示和报告点击
+// 侧栏顶部的「文件夹 / 智能体」切换：选中的那个带字，另一个只有图标，底块在两个之间滑。只管显示和报告点击
 import type { SessionState } from './bridge'
+import { iconButton } from './icons'
 import { el, urgent } from './label'
 
 export class ModeSwitch {
   readonly el = el('div', 'modes')
   onPick = (_agents: boolean) => {}
-  private folders = el('button', '', '文件夹')
-  private agents = el('button', '', '智能体')
+  private folders = iconButton('folders', '文件夹', { say: true })
+  private agents = iconButton('agents', '智能体', { say: true })
   private count = el('span', 'count')
 
   constructor() {
@@ -25,7 +26,7 @@ export class ModeSwitch {
   }
 
   /** 数字是在运行的智能体总数，颜色跟着其中最要紧的状态 */
-  mark(agents: Pick<SessionState, 'alert' | 'busy'>[]) {
+  mark(agents: Pick<SessionState, 'alert' | 'run' | 'quiet'>[]) {
     this.count.textContent = agents.length ? String(agents.length) : ''
     this.count.className = `count ${urgent(agents)}`
   }

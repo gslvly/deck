@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+    ▸ comment[#!/usr/bin/env bash]
+# 每天备份一次，只留最近几份
+    ▸ comment[# 每天备份一次，只留最近几份]
+set -euo pipefail
+    ▸ function[set] property[-euo] text[pipefail]
+
+KEEP=${KEEP:-7}
+    ▸ text[KEEP] text[$] text[KEEP] text[7]
+target="/var/backups/app"
+    ▸ text[target] string["/var/backups/app"]
+export LANG=C.UTF-8
+    ▸ keyword[export] text[LANG] text[C] text[UTF] text[8]
+
+log() {
+    ▸ definition[log]
+  local level="$1"; shift
+    ▸ keyword[local] text[level] string["] text[$1] string["] function[shift]
+  echo "[$(date +%F)] $level: $*" >&2
+    ▸ function[echo] string["[] text[$] function[date] text[F] string[]] text[$level] string[:] text[$] string["] literal[2]
+}
+
+backup() {
+    ▸ definition[backup]
+  local name="$target/$(date +%s).tar.gz"
+    ▸ keyword[local] text[name] string["] text[$target] string[/] text[$] function[date] text[s] string[.tar.gz"]
+  mkdir -p "$target"
+    ▸ function[mkdir] property[-p] string["] text[$target] string["]
+  if ! tar -czf "$name" --exclude='*.log' /srv/app; then
+    ▸ flow[if] function[tar] property[-czf] string["] text[$name] string["] property[--exclude=] string['*.log'] text[srv] text[app] flow[then]
+    log error "没打成包：$name"
+    ▸ function[log] text[error] string["没打成包：] text[$name] string["]
+    return 1
+    ▸ flow[return] literal[1]
+  fi
+    ▸ flow[fi]
+  log info "好了 $name"
+    ▸ function[log] text[info] string["好了] text[$name] string["]
+}
+
+for arg in "$@"; do
+    ▸ flow[for] text[arg] flow[in] string["] text[$] string["] flow[do]
+  case "$arg" in
+    ▸ flow[case] string["] text[$arg] string["] flow[in]
+    -h | --help) echo '用法：backup.sh [--list]'; exit 0 ;;
+    ▸ text[h] text[help] function[echo] string['用法：backup.sh [--list]'] flow[exit] literal[0]
+    --list) LIST=1 ;;
+    ▸ text[list] text[LIST] literal[1]
+    *) log warn "不认识 $arg" ;;
+    ▸ function[log] text[warn] string["不认识] text[$arg] string["]
+  esac
+    ▸ flow[esac]
+done
+    ▸ flow[done]
+
+backup
+    ▸ function[backup]
+if [[ -n "${LIST:-}" && $KEEP -gt 0 ]]; then
+    ▸ flow[if] property[-n] string["] text[$] text[LIST] string["] text[$KEEP] property[-gt] literal[0] flow[then]
+  ls -1t "$target" | head -n $((KEEP + 1)) | while read -r name; do
+    ▸ function[ls] property[-1t] string["] text[$target] string["] function[head] property[-n] text[$] text[KEEP] literal[1] flow[while] function[read] property[-r] text[name] flow[do]
+    echo "$target/$name"
+    ▸ function[echo] string["] text[$target] string[/] text[$name] string["]
+  done
+    ▸ flow[done]
+fi
+    ▸ flow[fi]
+
+cat <<EOF
+    ▸ function[cat] string[EOF]
+目录：$target
+    ▸ string[目录：] text[$target]
+EOF
+    ▸ string[EOF]

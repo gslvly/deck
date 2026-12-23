@@ -21,7 +21,7 @@ type Request struct {
 	Prefix string   `json:"prefix"`
 	Max    int      `json:"max"`    // read：最多读多少字节
 	Raw    bool     `json:"raw"`    // read：返回 base64 原始字节
-	Text   string   `json:"text"`   // save：要写入的全部内容
+	Text   string   `json:"text"`   // save：要写入的全部内容；format：要格式化的内容
 	Mtime  int64    `json:"mtime"`  // save：调用方读到的 mtime（Unix 毫秒）；> 0 时先核对，磁盘上变了就不写
 	Size   int64    `json:"size"`   // save：调用方读到的大小，和 mtime 一起核对
 	Srcs   []string `json:"srcs"`   // copy：要复制到 path 里的文件和文件夹；trash：要删的
@@ -97,6 +97,13 @@ type signalEvent struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+}
+
+// sidEvent 只说哪个会话有变化。
+// resolved：等用户决定的事已经有结果了（用户答了、超时了、程序退出了）；status：程序报的状态变了，该重新问 info 了。
+type sidEvent struct {
+	Type string `json:"t"`
+	Sid  int    `json:"sid"`
 }
 
 // Sender writes framed JSON lines ("\x02" + JSON + "\n") safely from multiple goroutines.

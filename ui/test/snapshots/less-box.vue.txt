@@ -1,0 +1,34 @@
+<template>
+    ▸ type[template]
+  <div class="box" @click="open = !open">{{ open ? '收起' : '展开' }}</div>
+    ▸ type[div] property[class] string["box"] property[click] text[open] text[open] text[open] string['收起'] string['展开'] type[div]
+</template>
+    ▸ type[template]
+
+<script setup lang="ts">
+    ▸ type[script] property[setup] property[lang] string["ts"]
+import { ref } from 'vue'
+    ▸ keyword[import] text[ref] keyword[from] string['vue']
+
+const open = ref<boolean>(false)
+    ▸ keyword[const] text[open] function[ref] type[boolean] literal[false]
+</script>
+    ▸ type[script]
+
+<style lang="less" scoped>
+    ▸ type[style] property[lang] string["less"] property[scoped]
+@gap: 8px;
+    ▸ text[gap] literal[8px]
+// 盒子
+    ▸ comment[// 盒子]
+.box {
+    ▸ type[.box]
+  padding: @gap * 2;
+    ▸ property[padding] text[gap] literal[2]
+  &:hover { color: fade(#1677ff, 80%); }
+    ▸ type[&:hover] property[color] function[fade] literal[#1677ff] literal[80%]
+  .icon { .size(16px); }
+    ▸ type[.icon] function[.size] literal[16px]
+}
+</style>
+    ▸ type[style]

@@ -1,0 +1,93 @@
+package com.example.player
+    ▸ keyword[package] text[com] text[example] text[player]
+
+import kotlinx.coroutines.delay
+    ▸ keyword[import] text[kotlinx] text[coroutines] text[delay]
+import kotlinx.coroutines.flow.MutableStateFlow
+    ▸ keyword[import] text[kotlinx] text[coroutines] text[flow] type[MutableStateFlow]
+
+/**
+    ▸ comment[/**]
+ * 播放列表，一首放完放下一首。
+    ▸ comment[* 播放列表，一首放完放下一首。]
+ *
+    ▸ comment[*]
+ * @param songs 要放的歌
+    ▸ comment[*] keyword[@param] property[songs] comment[要放的歌]
+ */
+    ▸ comment[*/]
+class Player(private val songs: List<Song>) {
+    ▸ keyword[class] definition[Player] keyword[private] keyword[val] property[songs] type[List] type[Song]
+    private val current = MutableStateFlow<Song?>(null)
+    ▸ keyword[private] keyword[val] property[current] type[MutableStateFlow] type[Song] literal[null]
+    var volume: Int = 50
+    ▸ keyword[var] property[volume] type[Int] literal[50]
+        private set
+    ▸ keyword[private] keyword[set]
+
+    // 放完一轮就停
+    ▸ comment[// 放完一轮就停]
+    suspend fun play(loop: Boolean = false): Int {
+    ▸ keyword[suspend] keyword[fun] definition[play] text[loop] type[Boolean] literal[false] type[Int]
+        var played = 0
+    ▸ keyword[var] text[played] literal[0]
+        do {
+    ▸ flow[do]
+            for (song in songs) {
+    ▸ flow[for] text[song] keyword[in] text[songs]
+                if (song.seconds <= 0) continue
+    ▸ flow[if] text[song] property[seconds] literal[0] flow[continue]
+                current.value = song
+    ▸ text[current] property[value] text[song]
+                println("正在放 ${song.title}，第 $played 首\n")
+    ▸ function[println] string["正在放] text[song] property[title] string[，第] text[played] string[首\n"]
+                delay(song.seconds * 1000L)
+    ▸ function[delay] text[song] property[seconds] literal[1000L]
+                played++
+    ▸ text[played]
+            }
+        } while (loop)
+    ▸ flow[while] text[loop]
+        return played
+    ▸ flow[return] text[played]
+    }
+
+    fun level(): String = when {
+    ▸ keyword[fun] definition[level] type[String] flow[when]
+        volume > 80 -> "loud"
+    ▸ text[volume] literal[80] string["loud"]
+        volume in 1..80 -> "normal"
+    ▸ text[volume] keyword[in] literal[1] literal[80] string["normal"]
+        else -> "mute"
+    ▸ flow[else] string["mute"]
+    }
+
+    companion object {
+    ▸ keyword[companion] keyword[object]
+        const val MAX_VOLUME = 100
+    ▸ keyword[const] keyword[val] literal[MAX_VOLUME] literal[100]
+        fun empty() = Player(emptyList())
+    ▸ keyword[fun] definition[empty] type[Player] function[emptyList]
+    }
+}
+
+data class Song(val title: String, val seconds: Int)
+    ▸ keyword[data] keyword[class] definition[Song] keyword[val] property[title] type[String] keyword[val] property[seconds] type[Int]
+
+@Deprecated("用 Player")
+    ▸ property[@Deprecated] string["用 Player"]
+object OldPlayer {
+    ▸ keyword[object] definition[OldPlayer]
+    fun stop() {
+    ▸ keyword[fun] definition[stop]
+        try {
+    ▸ flow[try]
+            OldPlayer.toString()
+    ▸ type[OldPlayer] function[toString]
+        } catch (e: IllegalStateException) {
+    ▸ flow[catch] text[e] type[IllegalStateException]
+            throw e
+    ▸ flow[throw] text[e]
+        }
+    }
+}

@@ -1,0 +1,74 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+    ▸ keyword[import] text[useEffect] text[useRef] keyword[type] type[ReactNode] keyword[from] string['react']
+
+interface Task { id: number; title: string; done?: boolean }
+    ▸ keyword[interface] definition[Task] property[id] type[number] property[title] type[string] property[done] type[boolean]
+type Props = { tasks: readonly Task[]; children?: ReactNode; onToggle(id: number): void }
+    ▸ keyword[type] definition[Props] property[tasks] keyword[readonly] type[Task] property[children] type[ReactNode] definition[onToggle] text[id] type[number] type[void]
+
+const COLORS = { done: '#6a9955', open: '#ce9178' } as const
+    ▸ keyword[const] literal[COLORS] property[done] string['#6a9955'] property[open] string['#ce9178'] keyword[as] keyword[const]
+
+function useTitle(count: number): void {
+    ▸ keyword[function] definition[useTitle] text[count] type[number] type[void]
+  useEffect(() => { document.title = `还有 ${count} 件` }, [count])
+    ▸ function[useEffect] keyword[document] property[title] string[`还有] text[count] string[件`] text[count]
+}
+
+export function pick<T extends { id: number }>(items: readonly T[], id: number): T | undefined {
+    ▸ keyword[export] keyword[function] definition[pick] type[T] keyword[extends] property[id] type[number] text[items] keyword[readonly] type[T] text[id] type[number] type[T] literal[undefined]
+  return items.find((item) => item.id === id)
+    ▸ flow[return] text[items] function[find] text[item] text[item] property[id] text[id]
+}
+
+export const TaskList = ({ tasks, children, onToggle }: Props) => {
+    ▸ keyword[export] keyword[const] definition[TaskList] text[tasks] text[children] text[onToggle] type[Props]
+  const box = useRef<HTMLUListElement>(null)
+    ▸ keyword[const] text[box] function[useRef] type[HTMLUListElement] literal[null]
+  const left = tasks.filter((t) => !t.done).length
+    ▸ keyword[const] text[left] text[tasks] function[filter] text[t] text[t] property[done] property[length]
+  useTitle(left)
+    ▸ function[useTitle] text[left]
+
+  // 有新的就滚到底
+    ▸ comment[// 有新的就滚到底]
+  useEffect(() => {
+    ▸ function[useEffect]
+    const last = box.current?.querySelector<HTMLElement>('li:last-child')
+    ▸ keyword[const] text[last] text[box] property[current] function[querySelector] type[HTMLElement] string['li:last-child']
+    if (last) last.scrollIntoView({ behavior: 'smooth' })
+    ▸ flow[if] text[last] text[last] function[scrollIntoView] property[behavior] string['smooth']
+  }, [tasks.length])
+    ▸ text[tasks] property[length]
+
+  return (
+    ▸ flow[return]
+    <>
+      <h3 className="title">任务（{left}）</h3>
+    ▸ type[h3] property[className] string["title"] text[任务] text[left] type[h3]
+      <ul ref={box}>
+    ▸ type[ul] property[ref] text[box]
+        {tasks.map((task: Task) => (
+    ▸ text[tasks] function[map] text[task] type[Task]
+          <li key={task.id} style={{ color: task.done ? COLORS.done : COLORS.open }}>
+    ▸ type[li] property[key] text[task] property[id] property[style] property[color] text[task] property[done] literal[COLORS] property[done] literal[COLORS] property[open]
+            <input type="checkbox" checked={!!task.done} onChange={() => onToggle(task.id)} />
+    ▸ type[input] property[type] string["checkbox"] property[checked] text[task] property[done] property[onChange] function[onToggle] text[task] property[id]
+            {task.title}
+    ▸ text[task] property[title]
+          </li>
+    ▸ type[li]
+        ))}
+      </ul>
+    ▸ type[ul]
+      {children ?? <Empty text="没了" size={12} />}
+    ▸ text[children] type[Empty] property[text] string["没了"] property[size] literal[12]
+    </>
+  )
+}
+
+function Empty({ text, size }: { text: string; size: number }) {
+    ▸ keyword[function] definition[Empty] text[text] text[size] property[text] type[string] property[size] type[number]
+  return <p style={{ fontSize: size }}>{text}</p>
+    ▸ flow[return] type[p] property[style] property[fontSize] text[size] text[text] type[p]
+}

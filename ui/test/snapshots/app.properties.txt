@@ -1,0 +1,20 @@
+# 应用设置
+    ▸ comment[# 应用设置]
+server.port=8080
+    ▸ property[server.port] literal[8080]
+spring.application.name = orders
+    ▸ property[spring.application.name] string[orders]
+spring.datasource.url=jdbc:mysql://localhost:3306/orders?useSSL=false
+    ▸ property[spring.datasource.url] string[jdbc:mysql://localhost:3306/orders?useSSL=false]
+spring.datasource.username=${DB_USER:orders}
+    ▸ property[spring.datasource.username] string[${DB_USER:orders}]
+! 开关
+    ▸ comment[! 开关]
+feature.new-checkout=true
+    ▸ property[feature.new-checkout] literal[true]
+banner.text=欢迎 \
+    ▸ property[banner.text] string[欢迎 \]
+    光临
+    ▸ string[光临]
+messages.title="订单"
+    ▸ property[messages.title] string["订单"]

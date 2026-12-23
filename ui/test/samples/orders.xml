@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//example//DTD Mapper 1.0//EN" "http://example.com/mapper.dtd">
+<!-- 订单查询 -->
+<mapper namespace="demo.OrderMapper" xmlns:x="http://example.com/x">
+  <resultMap id="order" type="demo.Order">
+    <id property="id" column="order_id"/>
+    <result property="total" column="total" x:scale='2'/>
+  </resultMap>
+  <select id="list" resultMap="order">
+    SELECT order_id, total FROM orders
+    <where>
+      <if test="user != null">AND user_id = #{user}</if>
+      <if test="min &gt; 0">AND total &gt;= #{min}</if>
+    </where>
+  </select>
+  <sql id="recent"><![CDATA[ created_at > now() - interval '7' day ]]></sql>
+</mapper>
