@@ -31,7 +31,7 @@ export class DirWatch {
     for (const fn of [...fns]) fn()
   }
 
-  /** WSL 重新连上后，新的 bridge 什么都不知道 */
+  /** 重新连上后，bridge 不记得以前登记过什么 */
   renewAll() {
     for (const path of [...this.dirs.keys()]) this.renew(path)
   }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -48,19 +47,29 @@ func main() {
 	opts.Windows.AdditionalBrowserArgs = []string{"--disable-background-timer-throttling", "--disable-renderer-backgrounding"}
 	guard := &FocusGuard{}
 	opts.Windows.WndProcInterceptor = guard.Intercept
-	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", "settings.json")
+	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", settingsName(o.SSH))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	place := func(folder string) string { // 命令行里给的文件夹，在那头叫什么
+		if o.SSH != "" {
+			return folder
+		}
+		return folderToOpen(folder, o.Distro)
+	}
 
 	var hub *Hub
 	var windows *Windows
 	opts.SingleInstance = &application.SingleInstanceOptions{
-		UniqueID: "deck",
+		UniqueID: "deck" + instanceSuffix(o.SSH),
 		OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 			if len(d.Args) > 1 {
 				if again, err := parseOptions(d.Args[1:]); err == nil {
 					if again.Hidden {
 						return // 自启碰上已经开着的，不用弹窗口
 					}
-					hub.Open(folderToOpen(again.Folder, o.Distro))
+					hub.Open(place(again.Folder))
 				}
 			}
 			windows.ShowMain()
@@ -69,7 +78,7 @@ func main() {
 	menuRoot, startRoot := explorerRoot, autoStartRoot
 	if o.Selftest == "" {
 		letFirstFocus()
-		setAppID("Deck.Desktop") // 任务栏上固定的图标也是这个，不然会多出一个按钮
+		setAppID("Deck.Desktop" + instanceSuffix(o.SSH)) // 任务栏上固定的图标也是这个，不然会多出一个按钮
 	} else {
 		opts.SingleInstance.UniqueID = "deck-web-selftest-" + o.Part // 不能转给用户正在用的
 		menuRoot, startRoot = explorerTestRoot, autoStartTestRoot
@@ -84,29 +93,38 @@ func main() {
 	settings := LoadSettings(settingsPath)
 	keepFocus()
 	app := application.New(opts)
-	windows = NewWindows(app, settings, guard, o.Background, o.Hidden)
+	windows = NewWindows(app, settings, guard, windowTitle(o.SSH), o.Background, o.Hidden)
+	remote, bundle := SSH{o.SSH, o.Bridge}, NewBundle(remoteFiles)
 	hub = NewHub(func() *exec.Cmd {
+		if o.SSH != "" {
+			return remote.Connect(bundle)
+		}
 		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
 		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
 			args = append(args, "--socket", fmt.Sprintf("/tmp/deck-web-%d.sock", os.Getpid()), "--trash=/tmp/deck-web-trash")
 		}
 		cmd := exec.Command("wsl.exe", args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+		hideConsole(cmd)
 		return cmd
 	}, windows, settings)
 	hub.files.site, hub.files.clip, hub.reveal = wslSite{o.Distro}, winClipboard{}, reveal
+	if o.SSH != "" {
+		useSSH(hub, remote, bundle, winClipboard{})
+	}
 	if o.Selftest != "" {
 		hub.files.clip, hub.reveal = &memClipboard{}, revealNothing
 	}
 	explorer := &ExplorerMenu{root: menuRoot, command: given.openCommand(exe), icon: exe}
-	auto := &AutoStart{root: startRoot, command: given.startCommand(exe)}
-	if err := explorer.Refresh(); err != nil {
-		log.Printf("更新右键菜单失败：%v", err)
+	auto := &AutoStart{root: startRoot, name: autoStartName + instanceSuffix(o.SSH), command: given.startCommand(exe)}
+	if o.SSH == "" {
+		if err := explorer.Refresh(); err != nil {
+			log.Printf("更新右键菜单失败：%v", err)
+		}
 	}
 	if err := auto.Refresh(); err != nil {
 		log.Printf("更新开机自启失败：%v", err)
 	}
-	windows.Connect(hub, explorer, auto)
+	windows.Connect(hub, explorer, auto, home)
 
 	fromMain := hub.FromMain
 	if o.Selftest != "" {
@@ -123,8 +141,8 @@ func main() {
 		receive(c, hub.FromDock)
 	})
 
-	hub.Open(folderToOpen(o.Folder, o.Distro))
-	if err := hub.bridge.Start(); err != nil {
+	hub.Open(place(o.Folder))
+	if err := hub.Connect(); err != nil && o.SSH == "" {
 		log.Fatal(err)
 	}
 	go hub.Run()

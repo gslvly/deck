@@ -81,6 +81,24 @@ scripts/build-mac.sh --install   # 再装到 ~/Applications，deck 命令放到 
 
 快捷键里的 Ctrl 换成 ⌘，管终端标签的不用按 Shift：⌘T、⌘W。切换终端仍是 Ctrl+Tab，Ctrl 的其他组合都归终端。没有「资源管理器右键菜单」，用 `deck open`。
 
+### 连 SSH 服务器
+
+终端、文件和智能体都在服务器上，这台电脑只管显示。服务器要是 Linux（x86-64 或 ARM64），智能体也要在那边装好、登录好。
+
+先在 `~/.ssh/config` 里写好主机，确认在终端里 `ssh 主机` 不用输密码就能进去，再从托盘（菜单栏）图标的「连接 SSH 主机」里选。也可以带参数启动：
+
+```sh
+open -n -a Deck --args --ssh 主机   # macOS
+Deck.exe --ssh 主机                 # Windows
+```
+
+- 每台主机一个窗口，工作台分开记，和本机的互不影响。
+- 第一次连上会把自带的 `deck` 装到服务器的 `~/.local/bin/deck`，以后版本不一样也会自动更新。
+- 断网、合上盖子、退出 Deck，终端和智能体都接着跑，再连上时标签、输出和提醒都会接回来。要结束就关掉标签。服务器重启后不在。
+- 同一台服务器同时只能在一个 Deck 里开着，后连的会把先连的顶下来。
+- 拖进来、粘贴的文件会传上去；在目录树里复制的会在后台下载，好了就能在别的程序里粘贴，最大 500 MB。
+- 在服务器的 Deck 终端里可以运行 `deck open [目录]`。
+
 ### 接上 Claude Code 的提醒
 
 ```sh
@@ -88,7 +106,7 @@ scripts/build-mac.sh --install   # 再装到 ~/Applications，deck 命令放到 
 ~/.local/bin/deck setup --uninstall  # 去掉这些 hooks
 ```
 
-不运行也能用，只是审批卡片上没有具体内容，提醒也可能不全。别的智能体不用设置，状态准不准看它自己报不报。
+连 SSH 服务器的，在服务器上运行。不运行也能用，只是审批卡片上没有具体内容，提醒也可能不全。别的智能体不用设置，状态准不准看它自己报不报。
 
 ## 用法
 
@@ -109,11 +127,11 @@ scripts/build-mac.sh --install   # 再装到 ~/Applications，deck 命令放到 
 
 编辑器里的其他按键和 VS Code 基本一样。
 
-删除的文件会移到 WSL 的 `~/.cache/deck/trash`，保留 30 天。
+删除的文件会移到 WSL（本机、服务器）的 `~/.cache/deck/trash`，保留 30 天。
 
 ## 开发
 
-Windows 外壳用 Go 和 [Wails v3](https://v3.wails.io/)，界面用 TypeScript 和 [xterm.js](https://xtermjs.org/)、[CodeMirror](https://codemirror.net/)，WSL 端是 `wsl/` 里单独的 Go 程序。结构和规范见 [AGENTS.md](AGENTS.md)。
+Windows 外壳用 Go 和 [Wails v3](https://v3.wails.io/)，界面用 TypeScript 和 [xterm.js](https://xtermjs.org/)、[CodeMirror](https://codemirror.net/)，跑终端的那头（WSL、本机、服务器）是 `wsl/` 里单独的 Go 程序。结构和规范见 [AGENTS.md](AGENTS.md)。
 
 ```sh
 go vet ./... && go test -race ./...

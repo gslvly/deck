@@ -8,16 +8,17 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-type fakeDesktop struct{ shown, attention, painted int }
+type fakeDesktop struct{ shown, attention, painted atomic.Int32 }
 
-func (f *fakeDesktop) ShowMain()           { f.shown++ }
-func (f *fakeDesktop) MainPainted()        { f.painted++ }
+func (f *fakeDesktop) ShowMain()           { f.shown.Add(1) }
+func (f *fakeDesktop) MainPainted()        { f.painted.Add(1) }
 func (f *fakeDesktop) MainFocused() bool   { return false }
-func (f *fakeDesktop) Attention()          { f.attention++ }
+func (f *fakeDesktop) Attention()          { f.attention.Add(1) }
 func (f *fakeDesktop) ResizeDock(_, _ int) {}
 func (f *fakeDesktop) FocusDock()          {}
 
@@ -77,8 +78,8 @@ func TestHubSpawnSignalAnswerReconnect(t *testing.T) {
 	if err != nil || !strings.Contains(string(line), `"d":"1"`) {
 		t.Fatalf("允许没有写进终端：%s %v", line, err)
 	}
-	if desk.shown != 1 || desk.attention != 1 || len(h.sessions.List()) != 0 {
-		t.Fatalf("shown=%d attention=%d 会话=%v", desk.shown, desk.attention, h.sessions.List())
+	if desk.shown.Load() != 1 || desk.attention.Load() != 1 || len(h.sessions.List()) != 0 {
+		t.Fatalf("shown=%d attention=%d 会话=%v", desk.shown.Load(), desk.attention.Load(), h.sessions.List())
 	}
 	if err := h.bridge.Call("info", nil, &struct{}{}); err != errBridgeDown {
 		t.Fatalf("断开后应该马上报错，得到 %v", err)
@@ -255,7 +256,7 @@ func TestPaintedReachesDesktop(t *testing.T) {
 	desk := &fakeDesktop{}
 	h := NewHub(nil, desk, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	h.FromMain([]byte(`{"m":"shell:painted"}`))
-	if desk.painted != 1 {
+	if desk.painted.Load() != 1 {
 		t.Fatal("页面画好了，窗口却没收到，会白等一阵才淡入")
 	}
 }

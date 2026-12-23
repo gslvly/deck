@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
+import type { Missed } from './bridge'
 import { command, MAC, tabCommand } from './platform'
 
 /** 底色就是 base.css 的 --screen；十六种颜色和代码配色同一套 */
@@ -22,6 +23,8 @@ export class TerminalView {
   })
   renderer = 'dom'
   private fit = new FitAddon()
+  /** 正在补几段输出。补的时候 xterm 的应答、改大小都不往外报 */
+  private replaying = 0
 
   constructor(parent: HTMLElement, private onInput: (d: string) => void, onResize: (cols: number, rows: number) => void) {
     this.el.className = 'term'
@@ -32,19 +35,28 @@ export class TerminalView {
     this.term.open(this.el)
     this.useWebgl()
     this.term.attachCustomKeyEventHandler((e) => this.key(e))
-    this.term.onData(onInput)
-    this.term.onResize(({ cols, rows }) => onResize(cols, rows))
+    this.term.onData((d) => { if (!this.replaying) onInput(d) })
+    this.term.onResize(({ cols, rows }) => { if (!this.replaying) onResize(cols, rows) })
     this.el.addEventListener('contextmenu', (e) => {
       e.preventDefault()
       if (!this.copy()) void this.paste()
     })
-    new ResizeObserver(() => this.fit.fit()).observe(this.el)
+    new ResizeObserver(() => { if (!this.replaying) this.fit.fit() }).observe(this.el)
     this.fit.fit()
   }
 
   show(on: boolean) {
     this.el.classList.toggle('active', on)
     if (on) this.term.focus()
+  }
+
+  /** 补上断线时错过的输出，画完才返回。里面的查询早就回答过了，xterm 这次的应答不能再发出去 */
+  async replay({ d, cols, rows, reset }: Missed) {
+    this.replaying++
+    if (reset) this.term.resize(cols, rows) // 按当时的大小画，画完再重排
+    await new Promise<void>((done) => this.term.write((reset ? '\x1bc' : '') + d, done))
+    if (this.replaying === 1) this.fit.fit()
+    this.replaying--
   }
 
   dispose() {

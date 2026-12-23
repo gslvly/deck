@@ -47,7 +47,7 @@ func (t Trash) ForClipboard(p string) (string, error) {
 
 // keepFor 是临时目录里的一个子目录要留多久。
 func keepFor(name string) time.Duration {
-	if strings.HasPrefix(name[len(trashStamp):], clipMark) {
+	if mark := name[len(trashStamp):]; strings.HasPrefix(mark, clipMark) || strings.HasPrefix(mark, stageMark) {
 		return clipKeep
 	}
 	return trashKeep

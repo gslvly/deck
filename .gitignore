@@ -2,5 +2,7 @@ node_modules/
 ui/dist/*
 !ui/dist/.gitkeep
 bin/
+remote/*
+!remote/.gitkeep
 ui/bench/shell/dist/*
 !ui/bench/shell/dist/.gitkeep

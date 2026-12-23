@@ -49,4 +49,5 @@ dialog .key { min-width: 80px; height: 32px; }
 .can-drop, .can-drop * { cursor: copy !important; }
 
 #offline { display: flex; flex: none; align-items: center; gap: 14px; margin: 0 8px 8px; padding: 7px 8px 7px 16px; border-radius: 14px; background: var(--warm-low); color: var(--warm-ink); }
-#offline .key { margin-left: auto; }
+#offline span { min-width: 0; overflow-wrap: anywhere; }
+#offline .key { flex: none; margin-left: auto; }

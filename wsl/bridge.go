@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -14,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -31,11 +31,13 @@ type bridgeConfig struct {
 	TrashDir        string
 	WatchDebounce   time.Duration
 	OSCDedupeWindow time.Duration
+	Keep            bool // 常驻：客户端断开后终端留着，见 serve.go
 }
 
 type Bridge struct {
 	cfg     bridgeConfig
-	sender  *Sender
+	run     string // 这次运行的编号，常驻时才有
+	events  outlet
 	watcher *dirWatcher
 	signals *signalServer
 	ptys    *ptyManager
@@ -44,12 +46,20 @@ type Bridge struct {
 	cancel   context.CancelFunc
 	stopOnce sync.Once
 	wg       sync.WaitGroup
+	busy     atomic.Int32  // 还有几件慢的没做完
+	changed  chan struct{} // 终端结束了，或者慢的做完了：常驻进程看看能不能退出
 }
 
 func runBridge(args []string) error {
-	var socketFlag, trashDir string
+	var socketFlag, trashDir, keepDir, serveDir string
 	for i := 0; i < len(args); i++ {
 		switch {
+		case args[i] == "--keep":
+			keepDir = defaultKeepDir()
+		case strings.HasPrefix(args[i], "--keep="):
+			keepDir = strings.TrimPrefix(args[i], "--keep=")
+		case strings.HasPrefix(args[i], serveFlag):
+			serveDir = strings.TrimPrefix(args[i], serveFlag)
 		case args[i] == "--socket" && i+1 < len(args):
 			socketFlag = args[i+1]
 			i++
@@ -58,6 +68,12 @@ func runBridge(args []string) error {
 		case strings.HasPrefix(args[i], "--trash="):
 			trashDir = strings.TrimPrefix(args[i], "--trash=")
 		}
+	}
+	switch {
+	case serveDir != "":
+		return runServe(serveDir, trashDir)
+	case keepDir != "":
+		return runRelay(keepDir, trashDir, os.Stdin, os.Stdout)
 	}
 	if socketFlag == "" {
 		socketFlag = strings.TrimSpace(os.Getenv("DECK_SOCKET"))
@@ -110,13 +126,17 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 		cfg.TrashDir = filepath.Join(cfg.Home, ".cache/deck/trash")
 	}
 
-	b := &Bridge{cfg: cfg, trash: Trash{cfg.Home, cfg.TrashDir}}
-	b.sender = NewSender(cfg.Stdout, func(error) {
-		b.stop()
-	})
+	b := &Bridge{cfg: cfg, trash: Trash{cfg.Home, cfg.TrashDir}, changed: make(chan struct{}, 1)}
+	if cfg.Keep {
+		b.run = newRunID()
+	} else {
+		b.events.to = NewSender(cfg.Stdout, func(error) {
+			b.stop()
+		})
+	}
 
 	watcher, err := newDirWatcher(cfg.WatchDebounce, func(dir string) {
-		_ = b.sender.Send(fsEvent{Type: "fs", Path: dir})
+		b.events.Send(fsEvent{Type: "fs", Path: dir})
 	})
 	if err != nil {
 		return nil, err
@@ -134,20 +154,21 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 		cfg.Home,
 		cfg.Shell,
 		func() string { return b.signals.Path() },
-		func(sid int, data string) {
-			_ = b.sender.Send(dataEvent{Type: "data", Sid: sid, Data: data})
-		},
 		func(sid int, code int, sig int) {
-			_ = b.sender.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig})
+			b.events.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig})
+			b.nudge()
 		},
 		b.handleOSCSignal,
 		func(sid int, resolved bool) {
 			if resolved {
-				_ = b.sender.Send(sidEvent{Type: "resolved", Sid: sid})
+				b.resolve(sid)
 			}
-			_ = b.sender.Send(sidEvent{Type: "status", Sid: sid})
+			b.events.Send(sidEvent{Type: "status", Sid: sid})
 		},
 	)
+	if cfg.Keep {
+		b.ptys.keep = keepOutput
+	}
 
 	return b, nil
 }
@@ -170,38 +191,15 @@ func (b *Bridge) Run(parentCtx context.Context) error {
 	defer cancel()
 
 	// Announce readiness immediately, matching ~/termhub/server/server.js.
-	h := b.hello()
-	_ = b.sender.Send(readyEvent{
-		Type:   "ready",
-		Home:   h.Home,
-		Shell:  h.Shell,
-		User:   h.User,
-		Distro: h.Distro,
-		PID:    h.PID,
-		Go:     h.Go,
-		Socket: h.Socket,
-	})
+	out := b.events.to
+	_ = out.Send(b.ready())
 
 	go b.trash.Clean(time.Now())
 
 	lines := make(chan []byte, 64)
-	readDone := make(chan struct{})
 	go func() {
-		defer close(readDone)
 		defer close(lines)
-		r := bufio.NewReader(b.cfg.Stdin)
-		for {
-			line, err := r.ReadBytes('\n')
-			if len(line) > 0 {
-				lines <- line
-			}
-			if err != nil {
-				if !errors.Is(err, io.EOF) {
-					return
-				}
-				return
-			}
-		}
+		eachLine(b.cfg.Stdin, func(line []byte) { lines <- line })
 	}()
 
 loop:
@@ -213,20 +211,43 @@ loop:
 			if !ok {
 				break loop
 			}
-			line := bytes.TrimSpace(raw)
-			if len(line) == 0 {
-				continue
-			}
-			var req Request
-			if err := json.Unmarshal(line, &req); err != nil {
-				continue
-			}
-			b.dispatch(ctx, req)
+			b.receive(ctx, out, raw)
 		}
 	}
 
 	b.shutdown()
 	return nil
+}
+
+// eachLine 逐行读到头，最后没有换行的也算一行。
+func eachLine(in io.Reader, fn func([]byte)) {
+	r := bufio.NewReader(in)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			fn(line)
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// receive 处理 out 那头发来的一行，回应也只给它。
+func (b *Bridge) receive(ctx context.Context, out *Sender, raw []byte) {
+	line := bytes.TrimSpace(raw)
+	var req Request
+	if len(line) == 0 || json.Unmarshal(line, &req) != nil {
+		return
+	}
+	b.dispatch(ctx, out, req)
+}
+
+func (b *Bridge) nudge() {
+	select {
+	case b.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (b *Bridge) shutdown() {
@@ -248,173 +269,30 @@ func (b *Bridge) hello() helloResult {
 	}
 }
 
-func (b *Bridge) dispatch(ctx context.Context, req Request) {
-	switch req.Method {
-	// Ordered fast methods run inline to preserve causality (spawn -> write -> resize -> kill, watch -> unwatch).
-	case "hello":
-		b.sender.SendResult(req.ID, b.hello())
-
-	case "watch":
-		dir := expandPath(b.cfg.Home, req.Path)
-		b.sender.SendResult(req.ID, b.watcher.Watch(dir))
-
-	case "unwatch":
-		dir := expandPath(b.cfg.Home, req.Path)
-		b.sender.SendResult(req.ID, b.watcher.Unwatch(dir))
-
-	case "spawn":
-		res, err := b.ptys.Spawn(req.Cwd, req.Cols, req.Rows)
-		if err != nil {
-			b.sender.SendError(req.ID, err.Error())
-			return
-		}
-		b.sender.SendResult(req.ID, res)
-
-	case "write":
-		b.sender.SendResult(req.ID, b.ptys.Write(req.Sid, req.Data))
-
-	case "resize":
-		b.sender.SendResult(req.ID, b.ptys.Resize(req.Sid, req.Cols, req.Rows))
-
-	case "kill":
-		b.sender.SendResult(req.ID, b.ptys.Kill(req.Sid))
-
-	// Potentially slow filesystem / /proc queries run concurrently so keystrokes never stall.
-	case "list":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := listDir(b.cfg.Home, r.Path, r.Hidden)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "stat":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			b.sender.SendResult(r.ID, statPath(b.cfg.Home, r.Path))
-		}(req)
-
-	case "read":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := readFile(b.cfg.Home, r.Path, r.Max, r.Raw)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "save":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := saveFile(b.cfg.Home, r.Path, r.Text, r.Mtime, r.Size)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "format":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := formatText(ctx, b.cfg.Home, r.Path, r.Text)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "create":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := createIn(b.cfg.Home, r.Path, r.Name, r.Folder)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "copy":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := copyInto(b.cfg.Home, r.Srcs, r.Path)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "clip":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := b.trash.ForClipboard(r.Path)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "trash":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := b.trash.Put(r.Srcs)
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "restore":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			res, err := b.trash.Restore(trashed{Path: r.Path, Trash: r.Trash})
-			if err != nil {
-				b.sender.SendError(r.ID, err.Error())
-				return
-			}
-			b.sender.SendResult(r.ID, res)
-		}(req)
-
-	case "complete":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			b.sender.SendResult(r.ID, completeDir(b.cfg.Home, r.Prefix))
-		}(req)
-
-	case "info":
-		b.wg.Add(1)
-		go func(r Request) {
-			defer b.wg.Done()
-			b.sender.SendResult(r.ID, b.ptys.Info(r.Sids))
-		}(req)
-
-	default:
-		b.sender.SendError(req.ID, "unknown method "+req.Method)
+func (b *Bridge) ready() readyEvent {
+	h := b.hello()
+	e := readyEvent{
+		Type:   "ready",
+		Home:   h.Home,
+		Shell:  h.Shell,
+		User:   h.User,
+		Distro: h.Distro,
+		PID:    h.PID,
+		Go:     h.Go,
+		Socket: h.Socket,
 	}
+	if b.cfg.Keep {
+		kept := b.ptys.Kept()
+		e.Keep, e.Run, e.Sessions = true, b.run, &kept
+	}
+	return e
 }
 
 func (b *Bridge) handleHookPacket(pkt hookPacket) {
+	if pkt.Kind == kindOpen {
+		pkt.reply(b.openInDeck(pkt.Path))
+		return
+	}
 	s := b.ptys.Get(pkt.Sid)
 	if s == nil {
 		return
@@ -424,7 +302,7 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 	if pkt.Kind == "done" && s.Status() == statusBlocked {
 		return
 	}
-	_ = b.sender.Send(signalEvent{
+	b.signal(s, signalEvent{
 		Type:    "signal",
 		Sid:     pkt.Sid,
 		Kind:    pkt.Kind,
@@ -460,7 +338,7 @@ func (b *Bridge) handleOSCSignal(sid int, n oscNotification) {
 	default:
 		n.Kind = "done"
 	}
-	_ = b.sender.Send(signalEvent{
+	b.signal(s, signalEvent{
 		Type:    "signal",
 		Sid:     sid,
 		Kind:    n.Kind,

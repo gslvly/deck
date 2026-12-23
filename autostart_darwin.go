@@ -16,10 +16,11 @@ const appID = "com.gslvly.deck"
 // 开没开以那个文件在不在为准，不另外记。
 type AutoStart struct {
 	dir     string
+	id      string   // 连不同主机的各有一份
 	command []string // 登录后运行什么
 }
 
-func (a *AutoStart) path() string { return filepath.Join(a.dir, appID+".plist") }
+func (a *AutoStart) path() string { return filepath.Join(a.dir, a.id+".plist") }
 
 func (a *AutoStart) Enabled() bool {
 	_, err := os.Stat(a.path())
@@ -59,7 +60,7 @@ func (a *AutoStart) write() error {
 	return os.WriteFile(a.path(), []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>`+appID+`</string>
+<key>Label</key><string>`+a.id+`</string>
 <key>ProgramArguments</key><array>`+args.String()+`</array>
 <key>RunAtLoad</key><true/>
 <key>ProcessType</key><string>Interactive</string>

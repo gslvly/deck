@@ -18,6 +18,14 @@ test('先说要人处理的：待审批、已完成、运行中', () => {
   assert.equal(summary([session(false, 'approval')], false).text, '未连接')
 })
 
+test('经 SSH 连的，说出是哪台；太长的截短', () => {
+  assert.equal(summary([], true, 'edy').text, 'edy')
+  assert.equal(summary([], false, 'edy').text, '未连接 edy')
+  assert.equal(summary([session(true)], true, 'edy').text, '1 运行中')
+  assert.equal(summary([], true, 'ssh://me@192.168.100.200:2222').text, '192.168.100.200')
+  assert.equal(summary([], true, 'me@build-01.internal.example.com').text, 'build-01.intern…')
+})
+
 test('几个会话合起来亮哪盏灯：最要紧的那种；这种的都没动静了才算安静', () => {
   const s = (kind: Kind | 'busy' | '', quiet = false): Parameters<typeof urgent>[0][number] => ({ run: kind === 'busy', quiet, alert: kind === 'approval' || kind === 'done' ? { kind } : undefined })
   assert.equal(urgent([]), '')

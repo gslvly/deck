@@ -40,8 +40,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `用法: deck <子命令> [参数]
 
 子命令:
-  bridge [--socket <path>]   启动 WSL 桥接进程（stdin/stdout JSON 协议）
+  bridge [--socket <path>]   启动桥接进程（stdin/stdout JSON 协议）
+  bridge --keep[=<目录>]     同上，但断开后终端留着，再连上接着用（经 SSH 连接时用）
   hook [event]               接收 Claude Code hook stdin 并转发信号到 bridge
-  open [dir]                 在 Windows 端 Deck 中打开指定目录（默认当前目录）
+  open [dir]                 在 Deck 中打开指定目录（默认当前目录）
   setup [--uninstall]        合并/卸载 Claude Code hooks 到 ~/.claude/settings.json`)
 }

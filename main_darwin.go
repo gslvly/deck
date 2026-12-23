@@ -26,7 +26,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if o.Bridge == "" { // Deck.app 里自带一份，两边版本总是一样
+	if o.Bridge == "" && o.SSH == "" { // Deck.app 里自带一份，两边版本总是一样
 		o.Bridge = filepath.Join(filepath.Dir(exe), "../Resources/bin/deck")
 	}
 	assets, err := fs.Sub(dist, "ui/dist")
@@ -45,7 +45,7 @@ func main() {
 			return warning == "" || confirmBox("确定退出 Deck 吗？", warning)
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: appID,
+			UniqueID: appID + instanceSuffix(o.SSH),
 			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 				if len(d.Args) > 1 {
 					if again, err := parseOptions(d.Args[1:]); err == nil {
@@ -59,15 +59,22 @@ func main() {
 			},
 		},
 	})
-	settings := LoadSettings(filepath.Join(home, "Library/Application Support/Deck/settings.json"))
-	windows = NewWindows(app, settings, o.Hidden)
-	hub = NewHub(func() *exec.Cmd { return localBridge(o.Bridge, home) }, windows, settings)
-	hub.files.site, hub.files.clip, hub.reveal = localSite{}, macClipboard{}, reveal
-	auto := &AutoStart{dir: filepath.Join(home, "Library/LaunchAgents"), command: []string{exe, "--hidden"}}
+	settings := LoadSettings(filepath.Join(home, "Library/Application Support/Deck", settingsName(o.SSH)))
+	windows = NewWindows(app, settings, windowTitle(o.SSH), o.Hidden)
+	auto := &AutoStart{dir: filepath.Join(home, "Library/LaunchAgents"), id: appID + instanceSuffix(o.SSH), command: []string{exe, "--hidden"}}
+	if o.SSH == "" {
+		hub = NewHub(func() *exec.Cmd { return localBridge(o.Bridge, home) }, windows, settings)
+		hub.files.site, hub.files.clip, hub.reveal = localSite{}, macClipboard{}, reveal
+	} else {
+		remote, bundle := SSH{o.SSH, o.Bridge}, NewBundle(remoteFiles)
+		hub = NewHub(func() *exec.Cmd { return remote.Connect(bundle) }, windows, settings)
+		useSSH(hub, remote, bundle, macClipboard{})
+		auto.command = []string{exe, "--ssh", o.SSH, "--hidden"}
+	}
 	if err := auto.Refresh(); err != nil {
 		log.Printf("更新登录时启动失败：%v", err)
 	}
-	windows.Connect(hub, auto)
+	windows.Connect(hub, auto, home)
 
 	app.HandleStream("main", func(c *application.StreamConn) {
 		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": "", "started": started.UnixMilli()})
@@ -81,7 +88,7 @@ func main() {
 	})
 
 	hub.Open(o.Folder)
-	if err := hub.bridge.Start(); err != nil {
+	if err := hub.Connect(); err != nil && o.SSH == "" {
 		log.Fatal(err)
 	}
 	go hub.Run()

@@ -1,0 +1,19 @@
+package main
+
+import (
+	"os"
+	"runtime"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "bridge" { // 测试程序自己冒充 deck，转接端要靠它起常驻进程
+		main()
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		// 默认的临时目录路径太长，放不下 socket（最多 104 字节），而且本身是个链接
+		_ = os.Setenv("TMPDIR", "/private/tmp")
+	}
+	os.Exit(m.Run())
+}

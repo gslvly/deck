@@ -27,8 +27,15 @@ func runOpen(args []string, getenv func(string) string) error {
 		return err
 	}
 
-	exe, err := findDeckExe(getenv)
-	if err != nil {
+	// 在经 SSH 开的终端里：Deck 在另一台电脑上，请常驻进程转告它
+	sock, exe := getenv("DECK_SOCKET"), ""
+	if getenv("DECK_EXE") == "" && filepath.Base(sock) == signalSock {
+		return askToOpen(sock, dir)
+	}
+	if exe, err = findDeckExe(getenv); err != nil {
+		if reply := askToOpen(filepath.Join(defaultKeepDir(), signalSock), dir); !errors.Is(reply, errNoKeeper) {
+			return reply
+		}
 		return err
 	}
 

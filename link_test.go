@@ -1,0 +1,139 @@
+package main
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// 冒充常驻在服务器上的那头：第几次连接就念第几份开场，之后把收到的请求记下来，收到 bye 就断开。
+const fakeKeep = `n=$(($(cat "$1/n" 2>/dev/null)+1)); echo $n > "$1/n"
+cat "$1/$n"
+while read -r l; do
+  echo "$n $l" >> "$1/log"
+  case $l in *bye*) echo "$l" | sed 's/.*bye//' >&2; exit;; esac
+done`
+
+func startKeep(t *testing.T, scripts ...string) (*Hub, *fakeConn, *fakeDesktop, func(string) bool) {
+	t.Helper()
+	dir := t.TempDir()
+	for i, s := range scripts {
+		writeFile(t, filepath.Join(dir, string(rune('1'+i))), strings.ReplaceAll(s, "@", "\x02"))
+	}
+	desk, main := &fakeDesktop{}, &fakeConn{}
+	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", fakeKeep, "sh", dir) }, desk, LoadSettings(filepath.Join(dir, "settings.json")))
+	h.link.Host = "edy"
+	h.AttachMain(main, map[string]any{"t": "shell"})
+	if err := h.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.link.Dial = func() {}; h.bridge.Send([]byte("bye")) })
+	return h, main, desk, func(s string) bool { return strings.Contains(readFile(filepath.Join(dir, "log")), s) }
+}
+
+func TestLinkReconnect(t *testing.T) {
+	h, main, desk, got := startKeep(t,
+		`@{"t":"ready","home":"/h","keep":true,"run":"A","sessions":[{"sid":1,"ws":"/w","cwd":"/w/a","alerts":[{"n":3,"kind":"approval","tool":"Bash","detail":"ls"}]},{"sid":2,"ws":"/w","cwd":"/w","alerts":[]},{"sid":4,"ws":"/w","cwd":"/w","alerts":[]}]}
+`,
+		// 断开时：1 的审批有了结果，2 又完成了，4 退出了；3 是关掉时没送到的
+		`@{"t":"ready","home":"/h","keep":true,"run":"A","sessions":[{"sid":1,"ws":"/w","cwd":"/w/a","alerts":[]},{"sid":2,"ws":"/w","cwd":"/w","alerts":[{"n":4,"kind":"done"}]},{"sid":3,"ws":"/w","cwd":"/w","alerts":[]}]}
+`,
+		`@{"t":"ready","home":"/h","keep":true,"run":"B","sessions":[]}
+`)
+	eventually(t, "接回会话", func() bool { return len(h.sessions.List()) == 3 })
+	if !h.workspaces.Has("/w") {
+		t.Fatal("会话的工作台没加进侧栏")
+	}
+	eventually(t, "页面的 ready", func() bool { return main.has(`"fresh":false`) && main.has(`{"sid":1,"ws":"/w","cwd":"/w/a"`) })
+	if l := h.sessions.List(); l[0].Alert == nil || !l[0].Card {
+		t.Fatalf("没补上待审批：%+v", l[0])
+	}
+	eventually(t, "闪一下图标", func() bool { return desk.attention.Load() == 1 })
+	if h.QuitWarning() != "" {
+		t.Fatal("退出后终端还在，不用提醒")
+	}
+	h.sessions.Add(3, "/w", "/w")
+	h.bridge.Send([]byte("bye"))
+	eventually(t, "断开", func() bool { return main.has("终端还在上面跑着，正在重新连接") })
+	if len(h.sessions.List()) != 4 {
+		t.Fatal("断开后会话不该没")
+	}
+	if s := string(h.state()); strings.Contains(s, `"card":true`) {
+		t.Fatal("断着的时候不能批，不该弹卡片", s)
+	}
+	h.FromDock([]byte(`{"m":"dock:answer","sid":1,"action":"approve"}`))
+	h.FromMain([]byte(`{"m":"shell:seen","sid":1}`))
+	if h.sessions.List()[0].Alert == nil {
+		t.Fatal("没批成，提醒却没了")
+	}
+	late := &fakeConn{}
+	h.AttachMain(late, map[string]any{"t": "shell"})
+	if !late.has("bridge-exit") {
+		t.Fatal("页面后连上，也该知道断着")
+	}
+	h.main.Attach(main)
+	h.FromMain([]byte(`{"m":"kill","sid":3}`))
+	eventually(t, "自动重连", h.connected)
+	eventually(t, "再送一次结束", func() bool { return got(`2 {"m":"kill","sid":3}`) })
+	eventually(t, "对上", func() bool { return len(h.sessions.List()) == 2 })
+	l := h.sessions.List()
+	if l[0].Alert != nil || l[1].Alert == nil || l[1].Alert.Kind != kindDone {
+		t.Fatalf("提醒没对上：%+v", l)
+	}
+	h.fromBridge([]byte(`{"t":"signal","sid":1,"n":4,"kind":"done"}`))
+	if h.sessions.List()[0].Alert != nil {
+		t.Fatal("收到过的提醒不该再弹")
+	}
+	h.bridge.Send([]byte("bye"))
+	eventually(t, "换了一个常驻进程", func() bool { return main.has(`"fresh":true`) })
+	if len(h.sessions.List()) != 0 {
+		t.Fatal("以前的终端都不在了")
+	}
+}
+
+func TestLinkGivesUp(t *testing.T) {
+	h, main, _, _ := startKeep(t, "", "")
+	h.bridge.Send([]byte("bye me@edy: Permission denied (publickey)."))
+	eventually(t, "说明原因", func() bool { return main.has("连不上 edy：登录不了") })
+	if h.link.redial.wait != 0 {
+		t.Fatal("登录不了还一直试，会被服务器封掉")
+	}
+}
+
+func TestLinkTaken(t *testing.T) {
+	h, main, _, _ := startKeep(t, `@{"t":"ready","keep":true,"run":"A","sessions":[]}
+@{"t":"taken"}
+`)
+	eventually(t, "连上", h.connected)
+	h.bridge.Send([]byte("bye"))
+	eventually(t, "说明被接走", func() bool { return main.has("别的窗口连上了 edy") })
+	if h.link.redial.wait != 0 {
+		t.Fatal("自动重连会互相顶来顶去")
+	}
+}
+
+func TestLinkInstalls(t *testing.T) {
+	ready := `@{"t":"ready","keep":true,"run":"A","sessions":[]}
+`
+	h, main, _, _ := startKeep(t, "@{\"t\":\"need\",\"arch\":\"x86_64\"}\n", ready)
+	arch := make(chan string, 1)
+	h.link.Install = func(a string) error { arch <- a; return nil }
+	h.bridge.Send([]byte("bye"))
+	if a := <-arch; a != "x86_64" {
+		t.Fatal(a)
+	}
+	eventually(t, "装完再连", h.connected)
+	if !main.has("正在往 edy 上装 deck") {
+		t.Fatal("没说在装")
+	}
+}
+
+func TestRemoteOpen(t *testing.T) {
+	h, main, desk, _ := startKeep(t, `@{"t":"ready","keep":true,"run":"A","sessions":[]}
+@{"t":"open","path":"/w/中"}
+`)
+	eventually(t, "打开", func() bool { return main.has(`{"path":"/w/中","t":"open"}`) })
+	eventually(t, "切到前台", func() bool { return desk.shown.Load() == 1 })
+	_ = h
+}

@@ -25,6 +25,7 @@ type Desktop interface {
 // 页面发来的请求里 `shell:` 开头的在这里处理，其余原样转给 bridge。
 type Hub struct {
 	bridge     *Bridge
+	link       *Link
 	sessions   *Sessions
 	workspaces *Workspaces
 	settings   *Settings
@@ -45,13 +46,30 @@ func NewHub(command func() *exec.Cmd, desktop Desktop, settings *Settings) *Hub 
 	h := &Hub{desktop: desktop, workspaces: &Workspaces{settings}, settings: settings, changed: make(chan struct{}, 1), stale: make(chan struct{}, 1)}
 	h.sessions = &Sessions{onChange: h.touch}
 	h.files = &Transfer{onChange: h.touch}
-	h.bridge = NewBridge(command, h.fromBridge, func() {
-		h.sessions.Reset()
-		h.main.Send([]byte(`{"t":"bridge-exit"}`))
-	})
+	h.bridge = NewBridge(command, h.fromBridge, h.lost)
+	h.link = NewLink(h.sessions, h.workspaces)
+	h.link.Dial = func() { _ = h.Connect() }
+	h.link.Kill = func(sid int) { h.bridge.Send(mustJSON(map[string]any{"m": "kill", "sid": sid})) }
+	h.link.OnText = func(event []byte) { h.main.Send(event) }
 	h.files.bridge = h.bridge
 	return h
 }
+
+// Connect 起 bridge。经 SSH 连的，起不来也只是显示在断线条上。
+func (h *Hub) Connect() error {
+	err := h.bridge.Start()
+	if err != nil {
+		h.lost(err.Error())
+	}
+	return err
+}
+
+func (h *Hub) lost(reason string) {
+	h.main.Send(h.link.Lost(reason))
+	h.touch()
+}
+
+func (h *Hub) connected() bool { return h.bridge.Ready() != nil }
 
 // Run 推送状态变化，并且每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。
 func (h *Hub) Run() {
@@ -97,7 +115,13 @@ func (h *Hub) state() []byte {
 	h.mu.Lock()
 	bar := !h.barOff
 	h.mu.Unlock()
-	return mustJSON(map[string]any{"t": "state", "sessions": h.sessions.List(), "connected": h.bridge.Ready() != nil, "bar": bar, "undo": h.files.CanUndo()})
+	sessions, connected := h.sessions.List(), h.connected()
+	if !connected { // 批了也送不过去，先不弹
+		for i := range sessions {
+			sessions[i].Card = false
+		}
+	}
+	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "connected": connected, "bar": bar, "undo": h.files.CanUndo(), "host": h.link.Host})
 }
 
 // SetBar 决定右下角入口平时显不显示；有卡片时总会弹出来。
@@ -133,7 +157,7 @@ func (h *Hub) QuitWarning() string {
 	if unsaved != "" {
 		lines = append(lines, path.Base(unsaved)+" 改了还没保存，退出后修改会丢掉。")
 	}
-	if busy > 0 {
+	if busy > 0 && !h.link.Keeps() {
 		lines = append(lines, fmt.Sprintf("还有 %d 个会话在运行，退出后会一起结束。", busy))
 	}
 	return strings.Join(lines, "\n")
@@ -162,14 +186,15 @@ func (h *Hub) AttachMain(c conn, hello map[string]any) {
 	hello["open"], h.pending = h.pending, nil
 	h.unsaved = "" // 页面重新打开过，没保存的已经不在了
 	h.mu.Unlock()
+	hello["host"] = h.link.Host
 	hello["workspace"] = h.workspaces.Current()
 	hello["agents"] = h.settings.Get().ShowAgents
 	hello["previewWidth"] = h.settings.Get().PreviewWidth
 	h.main.Attach(c)
 	h.main.Send(mustJSON(hello))
 	h.sendWorkspaces()
-	if r := h.bridge.Ready(); r != nil {
-		h.main.Send(r)
+	if line := h.link.Page(); line != nil {
+		h.main.Send(line)
 	}
 	h.main.Send(h.state())
 }
@@ -184,10 +209,28 @@ func (h *Hub) fromBridge(line []byte) {
 	case isEvent(line, "data"):
 		h.sessions.Heard(dataSid(line))
 	case isEvent(line, "ready"):
-		h.touch()
+		h.ready(line)
+		return
+	case isEvent(line, "need"):
+		var e struct{ Arch string }
+		if json.Unmarshal(line, &e) == nil {
+			h.link.Need(e.Arch)
+		}
+		return
+	case isEvent(line, "taken"):
+		h.link.Taken()
+		return
+	case isEvent(line, "open"): // 那头运行了 deck open
+		var e struct{ Path string }
+		if json.Unmarshal(line, &e) == nil {
+			h.Open(e.Path)
+			h.desktop.ShowMain()
+		}
+		return
 	case isEvent(line, "exit"):
 		var e struct{ Sid int }
 		if json.Unmarshal(line, &e) == nil {
+			h.link.Ended(e.Sid)
 			h.sessions.Remove(e.Sid)
 		}
 	case isEvent(line, "resolved"):
@@ -201,16 +244,33 @@ func (h *Hub) fromBridge(line []byte) {
 		return
 	case isEvent(line, "signal"):
 		var e struct {
-			Sid int
+			Sid, N int
 			Alert
 		}
 		h.CheckFocus()
-		if json.Unmarshal(line, &e) == nil && h.sessions.Signal(e.Sid, e.Alert) {
+		if json.Unmarshal(line, &e) == nil && h.link.New(e.N) && h.sessions.Signal(e.Sid, e.Alert) {
 			h.desktop.Attention()
 		}
 		return
 	}
 	h.main.Send(line)
+}
+
+// ready 先对上那头还在的终端，再告诉页面。
+func (h *Hub) ready(line []byte) {
+	h.CheckFocus()
+	page, unseen := h.link.Ready(line)
+	h.sendWorkspaces()
+	h.main.Send(page)
+	h.touch()
+	if unseen {
+		h.desktop.Attention()
+	}
+}
+
+// Tell 在主窗口里弹一条说明：后台做的事没做成。
+func (h *Hub) Tell(title, text string) {
+	h.main.Send(mustJSON(map[string]any{"t": "tell", "title": title, "text": text}))
 }
 
 type request struct {
@@ -293,11 +353,11 @@ func (h *Hub) FromMain(line []byte) {
 	case "shell:painted":
 		h.desktop.MainPainted()
 	case "shell:seen":
-		h.sessions.Take(r.Sid)
-	case "shell:reconnect":
-		if err := h.bridge.Start(); err != nil {
-			h.main.Send([]byte(`{"t":"bridge-exit"}`))
+		if h.connected() { // 断着的时候打的字没送到，还得等用户处理
+			h.sessions.Take(r.Sid)
 		}
+	case "shell:reconnect":
+		h.link.Retry()
 	default:
 		if r.Method == "write" {
 			h.sessions.Typed(r.Sid, r.D)
@@ -325,7 +385,7 @@ func (h *Hub) sendWorkspaces() {
 
 // addWorkspace 核对路径后加进侧栏，回应完整路径。先发新列表再回应，页面拿到回应时侧栏里已经有它了。
 func (h *Hub) addWorkspace(r request) {
-	if strings.HasPrefix(r.Path, `\\`) {
+	if h.link.Host == "" && strings.HasPrefix(r.Path, `\\`) {
 		h.reply(r.ID, nil, errors.New("打不开这个位置：只支持当前 WSL 发行版和本机磁盘上的文件夹"))
 		return
 	}
@@ -364,7 +424,7 @@ func (h *Hub) removeWorkspace(path string) {
 
 func (h *Hub) kill(sid int) {
 	h.sessions.Remove(sid)
-	h.bridge.Send(mustJSON(map[string]any{"m": "kill", "sid": sid}))
+	h.link.End(sid)
 }
 
 // FromDock 处理右下角入口发来的一行。
@@ -389,6 +449,9 @@ func (h *Hub) FromDock(line []byte) {
 		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
 		h.desktop.ShowMain()
 	case "dock:answer":
+		if !h.connected() {
+			return
+		}
 		if a := h.sessions.Take(r.Sid); a != nil {
 			write := func(d string) { h.bridge.Send(mustJSON(map[string]any{"m": "write", "sid": r.Sid, "d": d})) }
 			go answer(*a, r.Action, r.Text, write, time.Sleep)
@@ -397,7 +460,7 @@ func (h *Hub) FromDock(line []byte) {
 }
 
 func (h *Hub) spawn(r request) {
-	args := map[string]any{"cwd": r.Cwd, "cols": r.Cols, "rows": r.Rows}
+	args := map[string]any{"ws": r.Ws, "cwd": r.Cwd, "cols": r.Cols, "rows": r.Rows}
 	h.bridge.Request("spawn", args, func(result json.RawMessage, err error) {
 		var s struct {
 			Sid int

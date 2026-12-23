@@ -19,7 +19,7 @@ const root = $('dock'), list = $('list'), bar = $('bar')
 const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
 /** 处理完的卡片化成光点，飞进那个圈里 */
 const cards = new Cards($('cards'), () => { const r = bar.getBoundingClientRect(); light.glow(); return { x: r.left + MARK.x, y: r.top + MARK.y } })
-let sessions: SessionState[] = [], connected = false, showBar = true
+let sessions: SessionState[] = [], connected = false, showBar = true, host = ''
 let open = false // 列表开着
 let opening = false // 列表刚点开，这一次要逐行出现
 let closing: number | undefined // 列表正在淡出
@@ -38,7 +38,7 @@ function row(s: SessionState) {
 
 function render() {
   cards.sync(sessions)
-  const now = summary(sessions, connected)
+  const now = summary(sessions, connected, host)
   root.dataset.state = now.state
   root.classList.toggle('quiet', urgent(sessions).endsWith('quiet'))
   bar.hidden = !showBar
@@ -106,4 +106,4 @@ cards.onAction = (sid, a, text) => {
 cards.onReply = () => bridge.send('dock:focus')
 cards.onLayout = fit
 addEventListener('contextmenu', (e) => e.preventDefault())
-bridge.on('state', (s) => { sessions = s.sessions; connected = s.connected; showBar = s.bar; render() })
+bridge.on('state', (s) => { sessions = s.sessions; connected = s.connected; showBar = s.bar; host = s.host ?? ''; render() })

@@ -12,6 +12,7 @@ import (
 type FileClipboard interface {
 	SetFiles(paths []string) error
 	Files() ([]string, error) // 剪贴板里不是文件时返回空
+	Serial() int              // 剪贴板的编号，内容每变一次都不一样
 }
 
 // Transfer 管目录树里的新建、复制、粘贴、拖入、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
@@ -72,7 +73,7 @@ func (t *Transfer) Paste(dir, beside string) (string, error) {
 	if len(files) == 0 {
 		return "", errors.New("剪贴板里没有文件。先复制文件或文件夹，再粘贴")
 	}
-	srcs, err := t.sources(files)
+	srcs, err := t.site.FromDesktop(files)
 	if err != nil {
 		return "", err
 	}
@@ -94,23 +95,11 @@ func (t *Transfer) Drop(dir string, files []string) ([]string, error) {
 	if len(files) == 0 || slices.Contains(files, "") {
 		return nil, errors.New("拿不到拖进来的文件在哪。先存到磁盘上，再拖进来")
 	}
-	srcs, err := t.sources(files)
+	srcs, err := t.site.FromDesktop(files)
 	if err != nil {
 		return nil, err
 	}
 	return t.copyInto(dir, srcs)
-}
-
-// sources 把这台电脑上的路径都转成 bridge 那头的，有一个转不了就报错。
-func (t *Transfer) sources(files []string) ([]string, error) {
-	srcs := make([]string, len(files))
-	for i, f := range files {
-		var err error
-		if srcs[i], err = t.site.FromDesktop(f); err != nil {
-			return nil, err
-		}
-	}
-	return srcs, nil
 }
 
 // copyInto 复制并记下可以撤销，返回复制出来的路径。
@@ -196,14 +185,16 @@ func (t *Transfer) call(method string, args map[string]any, out any) error {
 
 // memClipboard 是自测用的假剪贴板，不动用户真正的那个。
 type memClipboard struct {
-	mu    sync.Mutex
-	files []string
+	mu     sync.Mutex
+	files  []string
+	serial int
 }
 
 func (c *memClipboard) SetFiles(paths []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.files = paths
+	c.serial++
 	return nil
 }
 
@@ -211,4 +202,10 @@ func (c *memClipboard) Files() ([]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.files, nil
+}
+
+func (c *memClipboard) Serial() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.serial
 }

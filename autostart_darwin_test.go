@@ -8,7 +8,7 @@ import (
 )
 
 func TestAutoStart(t *testing.T) {
-	a := &AutoStart{dir: filepath.Join(t.TempDir(), "LaunchAgents"), command: []string{"/Users/me/a & b/Deck", "--hidden"}}
+	a := &AutoStart{dir: filepath.Join(t.TempDir(), "LaunchAgents"), id: appID, command: []string{"/Users/me/a & b/Deck", "--hidden"}}
 	if err := a.Refresh(); err != nil || a.Enabled() {
 		t.Fatal("没开过，不该自己打开", err)
 	}

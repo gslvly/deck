@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APP=bin/Deck.app
 (cd ui && rm -rf dist/assets && npm run -s build)
+scripts/remote.sh
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 # 最低支持的 macOS，编译、链接和 Info.plist 都用它。Go 链接时默认写 11，不一致的话每个目标文件都要警告一次

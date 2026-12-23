@@ -83,4 +83,6 @@ char *deckFiles(int *length) {
 	return out;
 }
 
+int deckPasteboardSerial(void) { return (int)NSPasteboard.generalPasteboard.changeCount; }
+
 void deckFree(char *data) { free(data); }

@@ -3,5 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd ui && rm -rf dist/assets && npm run -s build)
+scripts/remote.sh
 GOOS=windows CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -H windowsgui' -o bin/DeckWeb.exe .
 ls -lh bin/DeckWeb.exe | awk '{print $5, $9}'

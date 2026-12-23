@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func writeFile(t *testing.T, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(name string) string {
+	b, _ := os.ReadFile(name)
+	return string(b)
+}
+
+func newCourier(t *testing.T) (*Courier, string) {
+	stage := t.TempDir()
+	return &Courier{
+		run:   func(s string) *exec.Cmd { return here(SSH{Host: "h"}.Command(s), "/") },
+		stage: func() (string, error) { return stage, nil },
+		dir:   filepath.Join(t.TempDir(), "下载"),
+	}, stage
+}
+
+func TestCourier(t *testing.T) {
+	c, stage := newCourier(t)
+	from := t.TempDir()
+	name := filepath.Join(from, "it's 中.txt")
+	writeFile(t, name, "你好")
+	there, err := c.Upload([]string{name})
+	if err != nil || len(there) != 1 || there[0] != filepath.Join(stage, "0/it's 中.txt") || readFile(there[0]) != "你好" {
+		t.Fatal(there, err)
+	}
+	if _, err := c.Upload([]string{filepath.Join(from, "没有")}); err == nil {
+		t.Fatal("没有的文件应该报错")
+	}
+	here, err := c.Fetch(context.Background(), name)
+	if err != nil || filepath.Base(here) != "it's 中.txt" || readFile(here) != "你好" {
+		t.Fatal(here, err)
+	}
+	if _, err := c.Fetch(context.Background(), from+"/没有"); err == nil {
+		t.Fatal("没有的文件应该报错")
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	_ = os.Chtimes(filepath.Dir(here), old, old)
+	c.clean()
+	if _, err := os.Stat(here); err == nil {
+		t.Fatal("一天前下载的该清掉")
+	}
+	c.run = func(string) *exec.Cmd { return exec.Command("sh", "-c", "echo 断了 >&2; exit 255") }
+	if _, err := c.Upload([]string{name}); err == nil || err.Error() != "没传上去：断了" {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHClipboard(t *testing.T) {
+	desktop := &memClipboard{}
+	_ = desktop.SetFiles([]string{"/桌面/旧的"})
+	uploaded := false
+	site := sshSite{"edy", func([]string) ([]string, error) { uploaded = true; return []string{"/stage/0/x"}, nil }}
+	hold, told := make(chan error), make(chan string, 1)
+	c := &sshClipboard{desktop: desktop, site: site, tell: func(title, _ string) { told <- title },
+		fetch: func(_ context.Context, p string) (string, error) { return "/下载" + p, <-hold }}
+	mark, _ := site.ToDesktop("/w/a")
+	copyIt := func() { _ = c.SetFiles([]string{mark}) }
+	paste := func() string {
+		f, _ := c.Files()
+		there, err := site.FromDesktop(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return there[0]
+	}
+
+	copyIt()
+	if paste() != "/w/a" || uploaded {
+		t.Fatal("还没下载完，在 Deck 里也该能粘贴")
+	}
+	hold <- nil
+	eventually(t, "放进系统剪贴板", func() bool { f, _ := desktop.Files(); return f[0] == "/下载/w/a" })
+	if paste() != "/w/a" || uploaded {
+		t.Fatal("下载完了，在 Deck 里粘贴不该再传回去")
+	}
+	copyIt()
+	_ = desktop.SetFiles([]string{"/桌面/新的"})
+	hold <- nil
+	if paste() != "/stage/0/x" || !uploaded {
+		t.Fatal("后来在别处复制了，该用新的")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if f, _ := desktop.Files(); f[0] != "/桌面/新的" {
+		t.Fatal("盖掉了用户后来复制的")
+	}
+	copyIt()
+	hold <- errors.New("断了")
+	if got := <-told; got != "没有下载到这台电脑" {
+		t.Fatal(got)
+	}
+	if paste() != "/w/a" {
+		t.Fatal("没下载成，在 Deck 里照样能粘贴")
+	}
+}

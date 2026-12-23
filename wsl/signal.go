@@ -34,6 +34,10 @@ type hookPacket struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`   // tool name from PermissionRequest, e.g. "Bash"
 	Detail  string `json:"detail,omitempty"` // what is about to happen, see describeAsk
+
+	// 只有 kindOpen 用：打开哪个文件夹，成没成要回一句
+	Path  string `json:"path,omitempty"`
+	reply func(error)
 }
 
 type claudeHookInput struct {
@@ -157,6 +161,11 @@ func (s *signalServer) handleConn(conn net.Conn) {
 
 	var pkt hookPacket
 	if err := json.Unmarshal(line, &pkt); err != nil {
+		return
+	}
+	if pkt.Kind == kindOpen && s.onPacket != nil {
+		pkt.reply = func(err error) { replyOpen(conn, err) }
+		s.onPacket(pkt)
 		return
 	}
 	if pkt.Sid <= 0 || (pkt.Kind != "approval" && pkt.Kind != "done") {

@@ -12,7 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var registerClipboardFormat = windows.NewLazySystemDLL("user32.dll").NewProc("RegisterClipboardFormatW")
+var (
+	registerClipboardFormat    = windows.NewLazySystemDLL("user32.dll").NewProc("RegisterClipboardFormatW")
+	getClipboardSequenceNumber = windows.NewLazySystemDLL("user32.dll").NewProc("GetClipboardSequenceNumber")
+)
 
 // winClipboard 是系统剪贴板里的文件列表（CF_HDROP），和资源管理器里 Ctrl+C / Ctrl+V 用的是同一种。
 type winClipboard struct{}
@@ -49,6 +52,11 @@ func (winClipboard) Files() (files []string, err error) {
 		return nil
 	})
 	return files, err
+}
+
+func (winClipboard) Serial() int {
+	n, _, _ := getClipboardSequenceNumber.Call()
+	return int(n)
 }
 
 // withClipboard 打开剪贴板做一件事。别的程序可能正占着，等一会儿；开和关必须在同一个线程。

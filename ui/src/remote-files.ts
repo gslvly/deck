@@ -1,4 +1,4 @@
-// 经 bridge 读写 WSL 里的文件
+// 经 bridge 读写它那头的文件
 import type { Bridge } from './bridge'
 import type { FormatIO } from './formatter'
 import type { FileIO, FileRead, Stamp } from './text-doc'

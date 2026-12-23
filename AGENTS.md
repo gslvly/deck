@@ -9,7 +9,12 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - `hub.go` 是中枢：会话、提醒、两个页面（主窗口 `ui/index.html`、右下角入口 `ui/dock.html`）都归它管。
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
 - 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
-- bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL 和本机两种。别处不要假设 bridge 和窗口在同一台机器上：以后要经 SSH 连远程 WSL，那时 `ToDesktop` 会报够不着。
+- bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL、本机和 SSH 三种。别处不要假设 bridge 和窗口在同一台机器上。
+- SSH：命令都由 `ssh.go` 起，用系统的 `ssh`；每台主机另开一个进程，名字和设置用 `instance.go` 分开；接线在 `hosts_menu.go` 的 `useSSH`。
+  - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `keep.go` 等），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
+  - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候 xterm 的自动应答不能发出去。
+  - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
+  - 传文件（`courier.go`、`tarball.go`）每次另开一条 ssh 跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
 - 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。

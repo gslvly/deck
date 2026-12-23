@@ -11,13 +11,14 @@ type Windows struct {
 	main     *application.WebviewWindow
 	dock     *Dock
 	settings *Settings
+	title    string
 	enter    func() // 告诉页面主窗口打开了
 }
 
-func NewWindows(app *application.App, settings *Settings, hidden bool) *Windows {
-	w := &Windows{app: app, settings: settings}
+func NewWindows(app *application.App, settings *Settings, title string, hidden bool) *Windows {
+	w := &Windows{app: app, settings: settings, title: title}
 	w.main = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "main", Title: "Deck", Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
+		Name: "main", Title: title, Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
 		BackgroundColour: bodyColour,
 		Mac: application.MacWindow{
 			TitleBar:                     application.MacTitleBarHiddenInset, // 标题栏是页面画的，只留系统的三个按钮
@@ -30,7 +31,7 @@ func NewWindows(app *application.App, settings *Settings, hidden bool) *Windows 
 }
 
 // Connect 接上 hub：关窗、菜单、全屏时让开。
-func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
+func (w *Windows) Connect(hub *Hub, auto *AutoStart, home string) {
 	w.enter = func() { hub.main.Send([]byte(`{"t":"enter"}`)) }
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
@@ -46,7 +47,7 @@ func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
 		w.ShowMain()
 	})
 
-	w.app.Menu.Set(w.appMenu())
+	w.app.Menu.Set(w.appMenu(hub, home))
 	menu := application.NewMenu()
 	menu.Add("打开 Deck").OnClick(func(*application.Context) { w.ShowMain() })
 	bar := menu.AddCheckbox("显示右下角入口", !w.settings.Get().HideDock)
@@ -62,11 +63,12 @@ func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
 			application.InvokeAsync(func() { errorBox("改不了「登录时启动」", err.Error()) })
 		}
 	})
+	addHosts(menu, hub, home, hub.link.Host)
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) { w.app.Quit() })
 	tray := w.app.SystemTray.New()
 	tray.SetIcon(iconPNG).SetMenu(menu)
-	tray.SetTooltip("Deck")
+	tray.SetTooltip(w.title)
 
 	hub.SetBar(!w.settings.Get().HideDock) // 程序还没跑起来，这时问不了有没有全屏
 	go w.dock.Watch(func() { w.updateBar(hub); hub.CheckFocus() })
@@ -74,13 +76,15 @@ func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
 
 // appMenu 是屏幕顶上的菜单。「编辑」不能省：没有它，网页里的 ⌘C / ⌘V 不起作用。
 // 不放「关闭窗口」，⌘W 是关终端的。
-func (w *Windows) appMenu() *application.Menu {
+func (w *Windows) appMenu(hub *Hub, home string) *application.Menu {
 	menu := application.NewMenu()
 	add := func(m *application.Menu, role application.Role, label string) {
 		m.AddRole(role)
 		m.FindByRole(role).SetLabel(label)
 	}
 	deck := menu.AddSubmenu("Deck")
+	addHosts(deck, hub, home, hub.link.Host)
+	deck.AddSeparator()
 	add(deck, application.Hide, "隐藏 Deck")
 	add(deck, application.HideOthers, "隐藏其他")
 	deck.AddSeparator()

@@ -107,6 +107,20 @@ func (s *Sessions) Reset() {
 	s.change(func() bool { s.list = nil; return true })
 }
 
+// Keep 换成那头还在的这些终端，原来就有的保留状态和提醒。
+func (s *Sessions) Keep(list []kept) {
+	s.change(func() bool {
+		next := make([]*Session, len(list))
+		for i, k := range list {
+			if next[i] = s.find(k.Sid); next[i] == nil {
+				next[i] = &Session{Sid: k.Sid, Ws: k.Ws, Cwd: k.Cwd}
+			}
+		}
+		s.list = next
+		return true
+	})
+}
+
 // SetView 记下主窗口正显示哪个会话、是不是在前台。看到了「已完成」就算处理过。
 func (s *Sessions) SetView(active int, focused bool) {
 	s.change(func() bool {

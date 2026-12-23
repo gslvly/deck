@@ -14,6 +14,11 @@ type copyResult struct {
 
 // copyInto 把 srcs（文件或文件夹）复制到 dir 里。从不覆盖：重名的另起名字，叫「名字 - 副本」。
 func copyInto(home string, srcs []string, dir string) (copyResult, error) {
+	return putInto(home, srcs, dir, copyTree)
+}
+
+// putInto 把 srcs 一个个放进 dir，怎么放由 put 定：to 是还没人占用的位置。
+func putInto(home string, srcs []string, dir string, put func(from, to string) error) (copyResult, error) {
 	res := copyResult{Paths: []string{}}
 	dir = expandPath(home, dir)
 	real, err := filepath.EvalSymlinks(dir)
@@ -41,7 +46,7 @@ func copyInto(home string, srcs []string, dir string) (copyResult, error) {
 	}
 	for i, src := range srcs {
 		dst := freeName(dir, filepath.Base(src), isDir[i])
-		if err := copyTree(src, dst); err != nil {
+		if err := put(src, dst); err != nil {
 			return res, fmt.Errorf("%s 没复制完：%w", filepath.Base(src), err)
 		}
 		res.Paths = append(res.Paths, dst)

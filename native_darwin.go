@@ -59,6 +59,10 @@ func (macClipboard) Files() ([]string, error) {
 	return strings.Split(all, "\x00"), nil
 }
 
+func (macClipboard) Serial() int {
+	return application.InvokeSyncWithResult(func() int { return int(C.deckPasteboardSerial()) })
+}
+
 // reveal 在访达中打开：文件夹是进到里面，文件是打开它所在的文件夹并选中它。
 func reveal(path string, folder bool) error {
 	if _, err := os.Lstat(path); err != nil {

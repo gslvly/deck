@@ -31,6 +31,8 @@ type Request struct {
 
 	// PTY params
 	Cwd  string `json:"cwd"`
+	Ws   string `json:"ws"` // spawn：属于哪个工作台，原样记着
+	At   int64  `json:"at"` // attach：输出收到哪了，见 record
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
 	Sid  int    `json:"sid"`
@@ -57,6 +59,19 @@ type readyEvent struct {
 	PID    int    `json:"pid"`
 	Go     string `json:"go"`
 	Socket string `json:"socket,omitempty"`
+
+	// 常驻时才有
+	Keep     bool           `json:"keep,omitempty"`
+	Run      string         `json:"run,omitempty"`      // 换了一次运行，以前的会话就都没了
+	Sessions *[]keptSession `json:"sessions,omitempty"` // 还开着的，按编号排
+}
+
+// keptSession 是常驻进程里还开着的一个会话。
+type keptSession struct {
+	Sid    int           `json:"sid"`
+	Ws     string        `json:"ws"`
+	Cwd    string        `json:"cwd"`
+	Alerts []signalEvent `json:"alerts"` // 还没处理的提醒
 }
 
 type helloResult struct {
@@ -73,6 +88,7 @@ type dataEvent struct {
 	Type string `json:"t"`
 	Sid  int    `json:"sid"`
 	Data string `json:"d"`
+	At   int64  `json:"at,omitempty"` // 常驻时才有：到这段末尾一共输出了多少字节
 }
 
 type exitEvent struct {
@@ -97,6 +113,13 @@ type signalEvent struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+	N       int64  `json:"n,omitempty"` // 常驻时才有：第几条提醒，重连后靠它认出收过的
+}
+
+// openEvent 是 `deck open` 要打开的文件夹。
+type openEvent struct {
+	Type string `json:"t"`
+	Path string `json:"path"`
 }
 
 // sidEvent 只说哪个会话有变化。
@@ -162,4 +185,13 @@ func hasID(raw json.RawMessage) bool {
 	default:
 		return true
 	}
+}
+
+// SendReply 回应结果；出错了就说明原因。
+func (s *Sender) SendReply(id json.RawMessage, r any, err error) {
+	if err != nil {
+		s.SendError(id, err.Error())
+		return
+	}
+	s.SendResult(id, r)
 }

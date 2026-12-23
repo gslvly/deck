@@ -1,20 +1,16 @@
 package main
 
 import (
-	"bytes"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/creack/pty"
-)
-
-const (
-	ptyFlushInterval = 4 * time.Millisecond
-	ptyFlushMaxBytes = 65536
 )
 
 type spawnResult struct {
@@ -49,6 +45,9 @@ type ptySession struct {
 	cmd        *exec.Cmd
 	ptmx       *os.File
 	shellName  string
+	ws         string
+	out        *record
+	alerts     pending
 
 	// Per-session ordered write queue so large pastes never block the bridge loop.
 	writeMu     sync.Mutex
@@ -70,7 +69,7 @@ type ptySession struct {
 	done chan struct{}
 }
 
-func newPTYSession(sid int, initialCwd string, cmd *exec.Cmd, ptmx *os.File, shellName string) *ptySession {
+func newPTYSession(sid int, initialCwd string, cmd *exec.Cmd, ptmx *os.File, shellName, ws string, out *record) *ptySession {
 	s := &ptySession{
 		sid:        sid,
 		pid:        cmd.Process.Pid,
@@ -78,6 +77,8 @@ func newPTYSession(sid int, initialCwd string, cmd *exec.Cmd, ptmx *os.File, she
 		cmd:        cmd,
 		ptmx:       ptmx,
 		shellName:  shellName,
+		ws:         ws,
+		out:        out,
 		done:       make(chan struct{}),
 	}
 	s.writeCond = sync.NewCond(&s.writeMu)
@@ -150,6 +151,12 @@ func (s *ptySession) Resize(cols, rows int) {
 	})
 }
 
+// Size 是终端现在的大小；已经结束的问不到。
+func (s *ptySession) Size() (cols, rows int, err error) {
+	rows, cols, err = pty.Getsize(s.ptmx)
+	return cols, rows, err
+}
+
 func (s *ptySession) Kill() {
 	// Send SIGHUP to the entire PTY process group first, then direct PID as fallback.
 	if err := syscall.Kill(-s.pid, syscall.SIGHUP); err != nil {
@@ -205,10 +212,10 @@ type ptyManager struct {
 	home       string
 	shell      string
 	socketPath func() string
-	onData     func(sid int, data string)
 	onExit     func(sid int, code int, signal int)
 	onOSC      func(sid int, n oscNotification)
 	onStatus   func(sid int, resolved bool) // 程序报的状态变了；resolved：刚才在等用户，现在不等了
+	keep       int                          // 每个会话留多少字节的输出，0 是不留
 
 	mu       sync.Mutex
 	nextSid  int
@@ -218,7 +225,6 @@ type ptyManager struct {
 func newPTYManager(
 	home, shell string,
 	socketPath func() string,
-	onData func(sid int, data string),
 	onExit func(sid int, code int, signal int),
 	onOSC func(sid int, n oscNotification),
 	onStatus func(sid int, resolved bool),
@@ -227,7 +233,6 @@ func newPTYManager(
 		home:       home,
 		shell:      shell,
 		socketPath: socketPath,
-		onData:     onData,
 		onExit:     onExit,
 		onOSC:      onOSC,
 		onStatus:   onStatus,
@@ -236,7 +241,8 @@ func newPTYManager(
 	}
 }
 
-func (m *ptyManager) Spawn(cwd string, cols, rows int) (spawnResult, error) {
+// Spawn 开一个终端，输出送给 to。
+func (m *ptyManager) Spawn(cwd, ws string, cols, rows int, to *Sender) (spawnResult, error) {
 	dir := expandPath(m.home, cwd)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		dir = m.home
@@ -271,7 +277,7 @@ func (m *ptyManager) Spawn(cwd string, cols, rows int) (spawnResult, error) {
 	}
 
 	shellName := filepath.Base(m.shell)
-	s := newPTYSession(sid, dir, cmd, ptmx, shellName)
+	s := newPTYSession(sid, dir, cmd, ptmx, shellName, ws, &record{sid: sid, keep: m.keep, to: to})
 
 	m.mu.Lock()
 	m.sessions[sid] = s
@@ -298,9 +304,6 @@ func (m *ptyManager) readLoop(s *ptySession) {
 	defer close(s.done)
 
 	var (
-		bufMu    sync.Mutex
-		outBuf   bytes.Buffer
-		flushTmr *time.Timer
 		utf8Tail []byte
 		rawBuf   = make([]byte, 16384)
 		osc      = newOSCScanner(func(n oscNotification) {
@@ -318,50 +321,7 @@ func (m *ptyManager) readLoop(s *ptySession) {
 		}
 	}
 
-	flush := func() {
-		bufMu.Lock()
-		if flushTmr != nil {
-			flushTmr.Stop()
-			flushTmr = nil
-		}
-		if outBuf.Len() == 0 {
-			bufMu.Unlock()
-			return
-		}
-		chunk := outBuf.String()
-		outBuf.Reset()
-		bufMu.Unlock()
-
-		if m.onData != nil {
-			m.onData(s.sid, chunk)
-		}
-	}
-
-	push := func(data []byte) {
-		if len(data) == 0 {
-			return
-		}
-		bufMu.Lock()
-		outBuf.Write(data)
-		needImmediate := outBuf.Len() > ptyFlushMaxBytes
-		if needImmediate {
-			if flushTmr != nil {
-				flushTmr.Stop()
-				flushTmr = nil
-			}
-			chunk := outBuf.String()
-			outBuf.Reset()
-			bufMu.Unlock()
-			if m.onData != nil {
-				m.onData(s.sid, chunk)
-			}
-			return
-		}
-		if flushTmr == nil {
-			flushTmr = time.AfterFunc(ptyFlushInterval, flush)
-		}
-		bufMu.Unlock()
-	}
+	out := newBatch(s.out.Add)
 
 	for {
 		n, err := s.ptmx.Read(rawBuf)
@@ -381,11 +341,11 @@ func (m *ptyManager) readLoop(s *ptySession) {
 			} else {
 				utf8Tail = utf8Tail[:0]
 			}
-			push(complete)
+			out.Push(complete)
 		}
 		if err != nil {
 			if len(utf8Tail) > 0 {
-				push(utf8Tail)
+				out.Push(utf8Tail)
 				utf8Tail = nil
 			}
 			break
@@ -396,7 +356,7 @@ func (m *ptyManager) readLoop(s *ptySession) {
 	waitErr := s.cmd.Wait()
 	s.closeWrites()
 	_ = s.ptmx.Close()
-	flush()
+	out.Flush()
 
 	code, sig := extractExitStatus(s.cmd.ProcessState, waitErr)
 
@@ -445,6 +405,28 @@ func (m *ptyManager) Get(sid int) *ptySession {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.sessions[sid]
+}
+
+// Count 是还开着几个终端。
+func (m *ptyManager) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+// Kept 列出还开着的会话，按编号排，也就是打开的先后。
+func (m *ptyManager) Kept() []keptSession {
+	m.mu.Lock()
+	list := slices.SortedFunc(maps.Values(m.sessions), func(a, b *ptySession) int { return a.sid - b.sid })
+	m.mu.Unlock()
+	kept := make([]keptSession, len(list))
+	for i, s := range list {
+		kept[i] = keptSession{Sid: s.sid, Ws: s.ws, Cwd: s.initialCwd, Alerts: s.alerts.List()}
+		if cwd := inspectSessionProc(s).Cwd; cwd != nil {
+			kept[i].Cwd = *cwd
+		}
+	}
+	return kept
 }
 
 func (m *ptyManager) Info(sids []int) []any {

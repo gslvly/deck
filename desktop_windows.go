@@ -12,13 +12,14 @@ type Windows struct {
 	dock     *Dock
 	entrance *Entrance
 	settings *Settings
+	title    string
 	quiet    bool // 自测：不抢焦点
 }
 
-func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, quiet, hidden bool) *Windows {
-	w := &Windows{app: app, settings: settings, quiet: quiet}
+func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, title string, quiet, hidden bool) *Windows {
+	w := &Windows{app: app, settings: settings, title: title, quiet: quiet}
 	opts := application.WebviewWindowOptions{
-		Name: "main", Title: "Deck", Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
+		Name: "main", Title: title, Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
 		Frameless:        true, // 标题栏是页面自己画的，见 ui/src/title-bar.ts
 		BackgroundColour: bodyColour,
 		Windows:          application.WindowsWindow{Theme: application.Dark},
@@ -35,7 +36,7 @@ func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, qui
 }
 
 // Connect 接上 hub：关窗、托盘菜单、全屏时让开。
-func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
+func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart, home string) {
 	w.entrance.Tell = func() bool { return hub.main.Send([]byte(`{"t":"enter"}`)) }
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
@@ -55,14 +56,17 @@ func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
 		w.updateBar(hub)
 	})
 	menu.Add("入口放回右下角").OnClick(func(*application.Context) { w.dock.Reset() })
-	addSwitch(menu, "资源管理器右键菜单", explorer)
+	if hub.link.Host == "" { // Windows 上的文件夹在 SSH 主机里打不开
+		addSwitch(menu, "资源管理器右键菜单", explorer)
+	}
 	addSwitch(menu, "开机自启", auto)
+	addHosts(menu, hub, home, hub.link.Host)
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) { go w.quit(hub) })
 
 	tray := w.app.SystemTray.New()
 	tray.SetIcon(iconPNG).SetMenu(menu)
-	tray.SetTooltip("Deck")
+	tray.SetTooltip(w.title)
 	tray.OnClick(w.ShowMain)
 
 	w.updateBar(hub)

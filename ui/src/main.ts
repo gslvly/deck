@@ -78,7 +78,7 @@ function activate(sid: number) {
 }
 
 function refresh() {
-  titleBar.show(connected || booted || !offline.hidden ? summary(sessions.list, connected) : BOOTING, sessions.list)
+  titleBar.show(connected || booted || !offline.hidden ? summary(sessions.list, connected, shell.host) : BOOTING, sessions.list)
   $('terms').classList.toggle('asking', sessions.active?.alert?.kind === 'approval')
   $('terms').classList.toggle('quiet', !!sessions.active?.quiet)
   sidebar.mark(sessions.workspace, sessions.list)
@@ -180,7 +180,7 @@ sidebar.onMenu = (node, root, e) => {
     [['copy', '复制', () => attempt(copy(path))], ['path', '复制路径', () => attempt(Clipboard.SetText(path))], ...(dir ? [['paste', '粘贴', () => attempt(paste(node))] as MenuItem] : [])],
     [
       ...(dir && !root ? [['workspace', '新开为工作台', () => attempt(addWorkspace(path))] as MenuItem] : []),
-      ['reveal', `在${FILE_MANAGER}中打开`, () => attempt(bridge.call('shell:reveal', { path, folder: dir }))],
+      ...(shell.host ? [] : [['reveal', `在${FILE_MANAGER}中打开`, () => attempt(bridge.call('shell:reveal', { path, folder: dir }))] as MenuItem]), // 别的机器上的，这台电脑打不开
     ],
     root ? [] : [['trash', '删除', () => attempt(remove(node)), true]],
   ], e, node.row)
@@ -208,8 +208,8 @@ addEventListener('keydown', (e) => {
   else if (tabCommand(e) && e.code === 'KeyW') run(() => sessions.active && void sessions.close(sessions.active))
 })
 
-let shell = { selftest: '', started: 0, workspace: '', agents: false, previewWidth: 0, open: undefined as string[] | null | undefined }
-bridge.on('shell', (e) => { shell = { ...shell, ...e }; setMode(shell.agents); preview.resize(shell.previewWidth) })
+let shell = { selftest: '', started: 0, workspace: '', agents: false, previewWidth: 0, open: undefined as string[] | null | undefined, host: '' }
+bridge.on('shell', (e) => { shell = { ...shell, ...e }; document.title = shell.host ? `Deck — ${shell.host}` : 'Deck'; setMode(shell.agents); preview.resize(shell.previewWidth) })
 bridge.on('workspaces', ({ list }) => {
   const at = workspaces.indexOf(sessions.workspace)
   workspaces = list
@@ -225,15 +225,26 @@ bridge.on('new', newTerminal)
 const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))
 bridge.on('enter', () => entrance.play())
 bridge.on('activate', ({ sid }) => activate(sid))
-bridge.on('bridge-exit', () => { connected = false; offline.hidden = false; refresh() })
+bridge.on('tell', ({ title, text }) => void tell(title, text))
+/** 第几次连上。又断了、又连上了，前一次没做完的就不做了 */
+let turn = 0
+const lost = offline.querySelector('span')!, ENDED = lost.textContent
+bridge.on('bridge-exit', ({ text }) => {
+  turn++
+  connected = false
+  lost.textContent = text || ENDED
+  offline.hidden = false
+  refresh()
+})
 offline.querySelector('button')!.onclick = () => bridge.send('shell:reconnect')
 
-bridge.on('ready', async () => {
+bridge.on('ready', async ({ keep, fresh, sessions: kept }) => {
+  const mine = ++turn
   offline.hidden = true
-  if (booted) {
-    watch.renewAll()
-    return sessions.reopen()
-  }
+  if (booted) watch.renewAll()
+  if (booted && (!keep || fresh)) return sessions.reopen()
+  if (keep) await sessions.adopt(kept ?? []) // 先接回来再切工作台，不然会以为里面没有终端，多开一个
+  if (booted || mine !== turn) return
   booted = true
   for (const dir of shell.open ?? []) await openPath(dir)
   const last = workspaces.includes(shell.workspace) ? shell.workspace : workspaces[0]

@@ -281,6 +281,19 @@ func (w *dirWatcher) Unwatch(dir string) bool {
 	return true
 }
 
+// Clear 一个也不盯了。
+func (w *dirWatcher) Clear() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for dir, rec := range w.entries {
+		_ = w.fsw.Remove(dir)
+		if rec.timer != nil {
+			rec.timer.Stop()
+		}
+		delete(w.entries, dir)
+	}
+}
+
 func (w *dirWatcher) Close() {
 	w.mu.Lock()
 	if w.closed {

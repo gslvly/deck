@@ -1,4 +1,4 @@
-// 格式化：先用项目自己的工具（在 WSL 里跑，配置都算数），项目没有就用自带的 prettier
+// 格式化：先用项目自己的工具（在 bridge 那头跑，配置都算数），项目没有就用自带的 prettier
 import { indentOf } from './indent'
 import { toEditor } from './text-doc'
 
