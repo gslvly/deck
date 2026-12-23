@@ -1,7 +1,7 @@
 # Deck（Go + Web 重做版）
 
 Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite + xterm.js，不用前端框架）+ WSL 端 `deck bridge`。
-旧 WPF 版已删：功能长什么样、踩过什么坑看 `docs/DESIGN-wpf.md`，源码在 GitHub `gslvly/deck`。
+旧 WPF 版已删：功能长什么样、踩过什么坑看 `docs/DESIGN-wpf.md`，源码在 `master` 分支，新版在 `main`。
 
 ## 结构
 
