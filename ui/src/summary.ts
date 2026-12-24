@@ -1,23 +1,26 @@
-// 一句话说清所有会话的状况，主窗口的标题栏和右下角入口都显示它
-import type { SessionState } from './bridge'
+// 一句话说清所有机器上的会话，主窗口的标题栏和右下角入口都显示它
+import type { Machine, SessionState } from './bridge'
 
 export interface Summary {
-  state: 'idle' | 'busy' | 'approval' | 'done' | 'off' | 'boot'
+  state: 'idle' | 'busy' | 'approval' | 'done' | 'joining' | 'off' | 'boot'
   text: string
 }
 type Known = Pick<SessionState, 'run' | 'alert'>
+type Here = Pick<Machine, 'label' | 'state'>
 
-/** 要人处理的排前面：待审批、已完成、运行中。host 是经 SSH 连的那台，本机和 WSL 是空的 */
-export function summary(sessions: Known[], connected: boolean, host = ''): Summary {
+/** 要人处理的排前面：待审批、已完成，再是正在用的那台没连上、运行中。
+ *  sessions 是连着的那些机器上的，数是合计；here 是正在用的那台；alone 是只有本机，不用说是哪台 */
+export function summary(sessions: Known[], here: Here, alone: boolean): Summary {
   const count = (kind: string) => sessions.filter((s) => s.alert?.kind === kind).length
-  if (!connected) return { state: 'off', text: `未连接 ${shorten(host)}`.trimEnd() }
+  const name = alone ? '' : shorten(here.label)
   if (count('approval')) return { state: 'approval', text: `${count('approval')} 待审批` }
   if (count('done')) return { state: 'done', text: `${count('done')} 已完成` }
+  if (here.state !== 'on') return { state: here.state, text: `${here.state === 'off' ? '未连接' : '正在连接'} ${name}`.trimEnd() }
   const busy = sessions.filter((s) => s.run).length
-  return busy ? { state: 'busy', text: `${busy} 运行中` } : { state: 'idle', text: shorten(host) || 'Deck' }
+  return busy ? { state: 'busy', text: `${busy} 运行中` } : { state: 'idle', text: name || 'Deck' }
 }
 
-/** 主机名短到标题栏放得下：去掉用户名、端口，再长就截断 */
+/** 名字短到标题栏放得下：去掉用户名、端口，再长就截断 */
 export function shorten(host: string) {
   const name = host.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, '')
   return name.length > 16 ? `${name.slice(0, 15)}…` : name

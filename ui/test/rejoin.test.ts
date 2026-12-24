@@ -51,3 +51,14 @@ test('开好时存着的也算写过；收掉的从头来', () => {
   box.drop(1)
   assert.equal(box.hold(1), 0)
 })
+
+test('一台的终端都没了：它那段编号的存货清掉，别的机器的不动', () => {
+  const box = new Inbox()
+  box.take(1, '本机')
+  box.take(1_000_001, '以前的')
+  box.take(1_000_002, '还没等到回应的')
+  box.forget(1_000_001)
+  assert.deepEqual(box.open(1_000_001), [])
+  assert.deepEqual(box.open(1_000_002), [])
+  assert.deepEqual(box.open(1), ['本机'])
+})

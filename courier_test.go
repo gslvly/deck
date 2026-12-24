@@ -35,11 +35,11 @@ func TestCourier(t *testing.T) {
 	from := t.TempDir()
 	name := filepath.Join(from, "it's 中.txt")
 	writeFile(t, name, "你好")
-	there, err := c.Upload([]string{name})
+	there, err := c.Upload(context.Background(), []string{name}, nil)
 	if err != nil || len(there) != 1 || there[0] != filepath.Join(stage, "0/it's 中.txt") || readFile(there[0]) != "你好" {
 		t.Fatal(there, err)
 	}
-	if _, err := c.Upload([]string{filepath.Join(from, "没有")}); err == nil {
+	if _, err := c.Upload(context.Background(), []string{filepath.Join(from, "没有")}, nil); err == nil {
 		t.Fatal("没有的文件应该报错")
 	}
 	here, err := c.Fetch(context.Background(), name)
@@ -56,13 +56,14 @@ func TestCourier(t *testing.T) {
 		t.Fatal("一天前下载的该清掉")
 	}
 	c.remote = broken{}
-	if _, err := c.Upload([]string{name}); err == nil || err.Error() != "没传上去：断了" {
+	if _, err := c.Upload(context.Background(), []string{name}, nil); err == nil || err.Error() != "没传上去：断了" {
 		t.Fatal(err)
 	}
 }
 
 func TestSSHClipboard(t *testing.T) {
-	desktop := &memClipboard{}
+	system := &memClipboard{}
+	desktop := &Clipboard{FileClipboard: system}
 	_ = desktop.SetFiles([]string{"/桌面/旧的"})
 	uploaded := false
 	site := sshSite{"edy", func([]string) ([]string, error) { uploaded = true; return []string{"/stage/0/x"}, nil }}
@@ -84,8 +85,14 @@ func TestSSHClipboard(t *testing.T) {
 	if paste() != "/w/a" || uploaded {
 		t.Fatal("还没下载完，在 Deck 里也该能粘贴")
 	}
+	other := &sshClipboard{desktop: desktop, site: sshSite{"别的", nil}}
+	for _, c := range []FileClipboard{desktop, other} {
+		if f, err := c.Files(); err == nil {
+			t.Fatal("还没下载完，别的机器上不能粘出以前的", f)
+		}
+	}
 	hold <- nil
-	eventually(t, "放进系统剪贴板", func() bool { f, _ := desktop.Files(); return f[0] == "/下载/w/a" })
+	eventually(t, "放进系统剪贴板", func() bool { f, err := desktop.Files(); return err == nil && f[0] == "/下载/w/a" })
 	if paste() != "/w/a" || uploaded {
 		t.Fatal("下载完了，在 Deck 里粘贴不该再传回去")
 	}

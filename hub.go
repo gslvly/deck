@@ -1,13 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Desktop 是 Hub 要用到的窗口操作。
@@ -20,84 +20,113 @@ type Desktop interface {
 	FocusDock()
 }
 
-// Hub 把 bridge、会话状态和两个页面（主窗口、右下角入口）接起来。
-// 页面发来的请求里 `shell:` 开头的在这里处理，其余原样转给 bridge。
+// Hub 把几台机器和两个页面（主窗口、右下角入口）接起来：请求分给对的机器，状态合起来推给页面。
+// 窗口自己的事（侧栏模式、预览宽度……）在这里处理，某一台的在 Machine。
 type Hub struct {
-	bridge     *Bridge
-	link       *Link
-	sessions   *Sessions
-	workspaces *Workspaces
+	fleet      *Fleet
 	settings   *Settings
 	desktop    Desktop
-	files      *Transfer
-	reveal     func(path string, folder bool) error // 在文件管理器中打开，路径是这台电脑上的
+	jobs       *Jobs
+	lifter     Lifter // 空的就是不能往窗口外面拖
 	main, dock Page
 	changed    chan struct{}
-	stale      chan struct{} // 程序报的状态变了，该马上问一次
+	pushing    sync.Mutex // 算状态和推出去连着做，不然旧的可能盖掉新的
 
 	mu      sync.Mutex
-	unsaved string   // 预览里改了还没保存的文件
-	pending []string // 主窗口的页面还没连上时要打开的目录
+	unsaved string       // 预览里改了还没保存的文件
+	pending []openFolder // 主窗口的页面还没连上时要打开的目录
 	barOff  bool
 }
 
-func NewHub(launch Launch, desktop Desktop, settings *Settings) *Hub {
-	h := &Hub{desktop: desktop, workspaces: &Workspaces{settings}, settings: settings, changed: make(chan struct{}, 1), stale: make(chan struct{}, 1)}
-	h.sessions = &Sessions{onChange: h.touch}
-	h.files = &Transfer{onChange: h.touch}
-	h.bridge = NewBridge(launch, h.fromBridge, h.lost)
-	h.link = NewLink(h.sessions, h.workspaces)
-	h.link.Dial = func() { _ = h.Connect() }
-	h.link.Kill = func(sid int) { h.bridge.Send(mustJSON(map[string]any{"m": "kill", "sid": sid})) }
-	h.link.OnText = func(event []byte) { h.main.Send(event) }
-	h.files.bridge = h.bridge
+type openFolder struct {
+	At   string `json:"at"`
+	Path string `json:"path"`
+}
+
+func NewHub(desktop Desktop, settings *Settings) *Hub {
+	h := &Hub{desktop: desktop, settings: settings, fleet: NewFleet(settings), changed: make(chan struct{}, 1)}
+	h.jobs = &Jobs{show: func(line []byte) { h.main.Send(line) }}
 	return h
 }
 
-// Connect 起 bridge。经 SSH 连的，起不来也只是显示在断线条上。
-func (h *Hub) Connect() error {
-	err := h.bridge.Start()
-	if err != nil {
-		h.lost(err.Error())
-	}
-	return err
+// NewMachine 造一台接在这个窗口上的机器，还没放进来，也没开始连。
+func (h *Hub) NewMachine(about About, launch Launch, settings *Settings) *Machine {
+	return NewMachine(about, h.fleet.Slot(about.ID), launch, settings, Outside{
+		Send: h.main.Send, Reply: h.reply, Changed: h.touch,
+		CheckFocus: h.CheckFocus, Alerted: h.desktop.Attention, Show: h.desktop.ShowMain,
+		Open: func(path string) { h.deliver(openFolder{about.ID, path}) },
+	})
 }
 
-func (h *Hub) lost(reason string) {
-	h.main.Send(h.link.Lost(reason))
-	h.touch()
-}
-
-func (h *Hub) connected() bool { return h.bridge.Ready() != nil }
-
-// Run 推送状态变化，并且每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。
+// Run 推送状态变化。
 func (h *Hub) Run() {
-	go h.poll()
+	if here := h.fleet.Find(""); here != nil {
+		go here.Watch()
+	}
 	for range h.changed {
-		state := h.state()
-		h.main.Send(state)
-		h.dock.Send(state)
+		h.push()
 	}
 }
 
-func (h *Hub) poll() {
-	for tick := time.Tick(1500 * time.Millisecond); ; {
-		select {
-		case <-tick:
-		case <-h.stale:
-		}
-		var sids []int
-		for _, s := range h.sessions.List() {
-			sids = append(sids, s.Sid)
-		}
-		if len(sids) == 0 {
-			continue
-		}
-		var infos []SessionInfo
-		if h.bridge.Call("info", map[string]any{"sids": sids}, &infos) == nil {
-			h.sessions.Update(infos)
-		}
+// Restore 把上次连着的服务器都连回来，各连各的，不等它们。
+func (h *Hub) Restore() {
+	for _, m := range h.fleet.Restore() {
+		h.start(m)
 	}
+}
+
+// Join 把一台服务器连进这个窗口，不等它连上。已经在了就什么也不做。
+func (h *Hub) Join(id string) {
+	if m, fresh := h.fleet.Join(id); fresh {
+		h.welcome(m)
+	}
+}
+
+// Leave 断开一台：从窗口里去掉，终端留在那头跑。
+func (h *Hub) Leave(id string) {
+	if h.fleet.Leave(id) {
+		h.push()
+	}
+}
+
+// Moved 是 old 的地址改成了 id，在原来的位置重新连。
+func (h *Hub) Moved(old, id string) {
+	h.pushing.Lock() // 换到一半的样子不能给页面看，不然它会先跳回本机
+	m, fresh := h.fleet.Replace(old, id)
+	h.pushing.Unlock()
+	if fresh {
+		h.welcome(m)
+		return
+	}
+	h.push()
+}
+
+// Visit 把一台连进来，并且让页面切过去。
+func (h *Hub) Visit(id string) {
+	h.Join(id)
+	h.fleet.SetCurrent(id)
+	h.main.Send(mustJSON(map[string]any{"t": "visit", "at": id})) // 页面还没连上的话，看 shell 里的 current
+}
+
+// Arrive 照命令行说的做：连上服务器，打开文件夹。here 把本机的文件夹换成 bridge 认得的写法。
+func (h *Hub) Arrive(o Options, here func(string) string) {
+	if o.SSH != "" {
+		h.Visit(o.SSH)
+		h.Open(o.SSH, o.Folder)
+		return
+	}
+	h.Open("", here(o.Folder))
+}
+
+func (h *Hub) welcome(m *Machine) {
+	h.push() // 页面先知道有这台，再收它的东西
+	m.Greet()
+	h.start(m)
+}
+
+func (h *Hub) start(m *Machine) {
+	go m.Watch()
+	go func() { _ = m.Connect() }()
 }
 
 // touch 记下「状态变了」；连着变几次只推最后一次。
@@ -110,17 +139,44 @@ func nudge(c chan struct{}) {
 	}
 }
 
+func (h *Hub) push() {
+	h.pushing.Lock()
+	defer h.pushing.Unlock()
+	state := h.state()
+	h.main.Send(state)
+	h.dock.Send(state)
+}
+
+type sessionState struct {
+	Session
+	At   string `json:"at"`
+	Look int    `json:"look"`
+}
+
+type machineState struct {
+	About
+	State  string `json:"state"` // on、joining、off，见 Link.Status
+	Text   string `json:"text"`
+	Undo   bool   `json:"undo"`
+	Folded bool   `json:"folded"`
+}
+
 func (h *Hub) state() []byte {
 	h.mu.Lock()
 	bar := !h.barOff
 	h.mu.Unlock()
-	sessions, connected := h.sessions.List(), h.connected()
-	if !connected { // 批了也送不过去，先不弹
-		for i := range sessions {
-			sessions[i].Card = false
+	sessions, machines := []sessionState{}, []machineState{}
+	for _, m := range h.fleet.List() {
+		about := m.About()
+		state, text := m.link.Status()
+		machines = append(machines, machineState{about, state, text, m.files.CanUndo(), h.fleet.Folded(about.ID)})
+		for _, s := range m.sessions.List() {
+			s.Sid = m.slot.out(s.Sid)
+			s.Card = s.Card && m.connected() // 断着时批了也送不过去，先不弹
+			sessions = append(sessions, sessionState{s, about.ID, about.Look})
 		}
 	}
-	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "connected": connected, "bar": bar, "undo": h.files.CanUndo(), "host": h.link.Host})
+	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar})
 }
 
 // SetBar 决定右下角入口平时显不显示；有卡片时总会弹出来。
@@ -137,39 +193,54 @@ func (h *Hub) SetBar(on bool) {
 // CheckFocus 按系统的说法纠正「主窗口在前台」：页面偶尔会误以为自己有焦点，那样会漏掉提醒。
 func (h *Hub) CheckFocus() {
 	if !h.desktop.MainFocused() {
-		h.sessions.Blur()
+		h.Blur()
 	}
 }
 
-// QuitWarning 说明现在退出会丢掉什么；没有就返回空。
+// Blur 记下主窗口不在前台了。
+func (h *Hub) Blur() {
+	for _, m := range h.fleet.List() {
+		m.sessions.Blur()
+	}
+}
+
+// QuitWarning 说明现在退出会丢掉什么；没有就返回空。服务器上的终端会接着跑，不算。
 func (h *Hub) QuitWarning() string {
 	h.mu.Lock()
 	unsaved := h.unsaved
 	h.mu.Unlock()
 	busy := 0
-	for _, s := range h.sessions.List() {
-		if s.Busy {
-			busy++
+	for _, m := range h.fleet.List() {
+		if m.link.Keeps() {
+			continue
+		}
+		for _, s := range m.sessions.List() {
+			if s.Busy {
+				busy++
+			}
 		}
 	}
 	var lines []string
 	if unsaved != "" {
 		lines = append(lines, path.Base(unsaved)+" 改了还没保存，退出后修改会丢掉。")
 	}
-	if busy > 0 && !h.link.Keeps() {
+	if busy > 0 {
 		lines = append(lines, fmt.Sprintf("还有 %d 个会话在运行，退出后会一起结束。", busy))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Open 把一个目录作为工作台打开（命令行参数、资源管理器右键、再次启动）。
-func (h *Hub) Open(dir string) {
-	if dir == "" {
-		return
+// Open 把 at 那台上的一个目录作为工作台打开（命令行参数、资源管理器右键、再次启动）。
+func (h *Hub) Open(at, dir string) {
+	if m := h.fleet.Find(at); m != nil && dir != "" {
+		m.Open(dir)
 	}
-	if !h.main.Send(mustJSON(map[string]any{"t": "open", "path": dir})) {
+}
+
+func (h *Hub) deliver(f openFolder) {
+	if !h.main.Send(mustJSON(map[string]any{"t": "open", "at": f.At, "path": f.Path})) {
 		h.mu.Lock()
-		h.pending = append(h.pending, dir)
+		h.pending = append(h.pending, f)
 		h.mu.Unlock()
 	}
 }
@@ -182,107 +253,62 @@ func (h *Hub) Dropped(files []string) {
 	h.main.Send(mustJSON(map[string]any{"t": "dropped", "files": files}))
 }
 
-// AttachMain 接上主窗口的页面，先补上它错过的东西。
-func (h *Hub) AttachMain(c conn, hello map[string]any) {
-	h.mu.Lock()
-	hello["open"], h.pending = h.pending, nil
-	h.unsaved = "" // 页面重新打开过，没保存的已经不在了
-	h.mu.Unlock()
-	hello["host"] = h.link.Host
-	hello["workspace"] = h.workspaces.Current()
-	hello["agents"] = h.settings.Get().ShowAgents
-	hello["previewWidth"] = h.settings.Get().PreviewWidth
-	h.main.Attach(c)
-	h.main.Send(mustJSON(hello))
-	h.sendWorkspaces()
-	if line := h.link.Page(); line != nil {
-		h.main.Send(line)
-	}
-	h.main.Send(h.state())
-}
-
-func (h *Hub) AttachDock(c conn) {
-	h.dock.Attach(c)
-	h.dock.Send(h.state())
-}
-
-func (h *Hub) fromBridge(line []byte) {
-	switch {
-	case isEvent(line, "data"):
-		h.sessions.Heard(dataSid(line))
-	case isEvent(line, "ready"):
-		h.ready(line)
-		return
-	case isEvent(line, "need"):
-		var e struct{ Arch string }
-		if json.Unmarshal(line, &e) == nil {
-			h.link.Need(e.Arch)
-		}
-		return
-	case isEvent(line, "taken"):
-		h.link.Taken()
-		return
-	case isEvent(line, "open"): // 那头运行了 deck open
-		var e struct{ Path string }
-		if json.Unmarshal(line, &e) == nil {
-			h.Open(e.Path)
-			h.desktop.ShowMain()
-		}
-		return
-	case isEvent(line, "exit"):
-		var e struct{ Sid int }
-		if json.Unmarshal(line, &e) == nil {
-			h.link.Ended(e.Sid)
-			h.sessions.Remove(e.Sid)
-		}
-	case isEvent(line, "resolved"):
-		var e struct{ Sid int }
-		if json.Unmarshal(line, &e) == nil {
-			h.sessions.Resolve(e.Sid)
-		}
-		return
-	case isEvent(line, "status"):
-		nudge(h.stale)
-		return
-	case isEvent(line, "signal"):
-		var e struct {
-			Sid, N int
-			Alert
-		}
-		h.CheckFocus()
-		if json.Unmarshal(line, &e) == nil && h.link.New(e.N) && h.sessions.Signal(e.Sid, e.Alert) {
-			h.desktop.Attention()
-		}
-		return
-	}
-	h.main.Send(line)
-}
-
-// ready 先对上那头还在的终端，再告诉页面。
-func (h *Hub) ready(line []byte) {
-	h.CheckFocus()
-	page, unseen := h.link.Ready(line)
-	h.sendWorkspaces()
-	h.main.Send(page)
-	h.touch()
-	if unseen {
-		h.desktop.Attention()
-	}
-}
-
 // Tell 在主窗口里弹一条说明：后台做的事没做成。
 func (h *Hub) Tell(title, text string) {
 	h.main.Send(mustJSON(map[string]any{"t": "tell", "title": title, "text": text}))
 }
 
+// AttachMain 接上主窗口的页面，先补上它错过的东西。
+func (h *Hub) AttachMain(c conn, hello map[string]any) {
+	h.mu.Lock()
+	h.unsaved = "" // 页面重新打开过，没保存的已经不在了
+	h.mu.Unlock()
+	hello["open"] = h.take()
+	hello["current"], hello["workspace"] = h.fleet.Current(), ""
+	if m := h.fleet.Find(h.fleet.Current()); m != nil {
+		hello["workspace"] = m.workspaces.Current()
+	}
+	hello["agents"] = h.settings.Get().ShowAgents
+	hello["previewWidth"] = h.settings.Get().PreviewWidth
+	_ = c.Send(mustJSON(hello)) // 接上之前先说，别的事才不会抢在前面
+	h.main.Attach(c)
+	h.push()
+	for _, m := range h.fleet.List() {
+		m.Greet()
+	}
+	h.push()
+	for _, f := range h.take() { // 刚才那一会儿里来的
+		h.deliver(f)
+	}
+}
+
+func (h *Hub) take() []openFolder {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	list := h.pending
+	h.pending = nil
+	return list
+}
+
+func (h *Hub) AttachDock(c conn) {
+	h.dock.Attach(c)
+	h.push()
+}
+
 type request struct {
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"m"`
+	At      machineAt       `json:"at"` // 哪台机器；带 sid 的按 sid 找
 	Sid     int             `json:"sid"`
+	Sids    []int           `json:"sids"`
 	Ws      string          `json:"ws"`
 	Path    string          `json:"path"`
 	Beside  string          `json:"beside"` // shell:paste：见 Transfer.Paste
 	Files   []string        `json:"files"`
+	From    machineAt       `json:"from"` // shell:carry：从哪台的 Src 来
+	Src     string          `json:"src"`
+	Copy    bool            `json:"copy"`
+	Job     int             `json:"job"`
 	Name    string          `json:"name"`
 	Folder  bool            `json:"folder"`
 	Cwd     string          `json:"cwd"`
@@ -290,6 +316,7 @@ type request struct {
 	Rows    int             `json:"rows"`
 	Focused bool            `json:"focused"`
 	Agents  bool            `json:"agents"`
+	Folded  bool            `json:"folded"`
 	Action  string          `json:"action"`
 	Text    string          `json:"text"`
 	D       string          `json:"d"` // write：打的字
@@ -304,46 +331,11 @@ func (h *Hub) FromMain(line []byte) {
 		return
 	}
 	switch r.Method {
-	case "spawn":
-		h.spawn(r)
-	case "kill":
-		h.kill(r.Sid)
-	case "shell:add":
-		h.addWorkspace(r)
-	case "shell:remove":
-		h.removeWorkspace(r.Path)
-	case "shell:copy": // 剪贴板可能要等别的程序让出来，不能挡住后面的按键
-		go func() { h.reply(r.ID, nil, h.files.Copy(r.Path)) }()
-	case "shell:paste":
-		go func() {
-			dir, err := h.files.Paste(r.Path, r.Beside)
-			h.reply(r.ID, dir, err)
-		}()
-	case "shell:drop":
-		go func() {
-			made, err := h.files.Drop(r.Path, r.Files)
-			h.reply(r.ID, made, err)
-		}()
-	case "shell:create":
-		go func() {
-			path, err := h.files.Create(r.Path, r.Name, r.Folder)
-			h.reply(r.ID, path, err)
-		}()
-	case "shell:delete":
-		go func() { h.reply(r.ID, nil, h.files.Delete(r.Path)) }()
-	case "shell:reveal": // 第一次访问 \\wsl.localhost 可能要等一会儿
-		go func() {
-			path, err := h.files.site.ToDesktop(r.Path)
-			if err == nil {
-				err = h.reveal(path, r.Folder)
-			}
-			h.reply(r.ID, nil, err)
-		}()
-	case "shell:undo":
-		go func() { h.reply(r.ID, nil, h.files.Undo()) }()
 	case "shell:view":
-		h.workspaces.SetCurrent(r.Ws)
-		h.sessions.SetView(r.Sid, r.Focused && h.desktop.MainFocused())
+		h.view(r)
+	case "shell:fold":
+		h.fleet.Fold(string(r.At), r.Folded)
+		h.touch()
 	case "shell:sidebar":
 		h.settings.Change(func(s *settingsData) { s.ShowAgents = r.Agents })
 	case "shell:preview":
@@ -352,81 +344,65 @@ func (h *Hub) FromMain(line []byte) {
 		h.mu.Lock()
 		h.unsaved = r.Path
 		h.mu.Unlock()
+	case "shell:carry":
+		h.carry(r)
+	case "shell:lift":
+		h.lift(r)
+	case "shell:lift-stop":
+		if h.lifter != nil {
+			h.lifter.Stop()
+		}
+	case "shell:job-stop":
+		h.jobs.Stop(r.Job)
 	case "shell:painted":
 		h.desktop.MainPainted()
-	case "shell:seen":
-		if h.connected() { // 断着的时候打的字没送到，还得等用户处理
-			h.sessions.Take(r.Sid)
-		}
-	case "shell:reconnect":
-		h.link.Retry()
 	default:
-		if r.Method == "write" {
-			h.sessions.Typed(r.Sid, r.D)
+		var m *Machine
+		switch {
+		case r.Sid != 0:
+			m, r.Sid = h.fleet.Whose(r.Sid)
+		case len(r.Sids) > 0:
+			m, _ = h.fleet.Whose(r.Sids[0])
+		default:
+			m = h.fleet.Find(string(r.At))
 		}
-		if !h.bridge.Send(line) {
+		if m == nil { // 刚断开
 			h.reply(r.ID, nil, errBridgeDown)
+			return
+		}
+		m.Handle(r, line)
+	}
+}
+
+// view 记下在看哪台的哪个会话。别的机器上的就都没在看了。
+func (h *Hub) view(r request) {
+	at, focused := h.fleet.Find(string(r.At)), r.Focused && h.desktop.MainFocused()
+	if at == nil {
+		return
+	}
+	h.fleet.SetCurrent(at.link.ID)
+	at.workspaces.SetCurrent(r.Ws)
+	whose, raw := h.fleet.Whose(r.Sid)
+	for _, m := range h.fleet.List() {
+		if m == whose {
+			m.sessions.SetView(raw, focused)
+		} else {
+			m.sessions.SetView(0, focused)
 		}
 	}
 }
 
-// reply 回应主窗口的一个请求；没带 id 的不用回。
+// reply 回应主窗口的一个请求；没带 id 的不用回。用户自己不要了的不算出错，回应空的。
 func (h *Hub) reply(id json.RawMessage, result any, err error) {
 	switch {
 	case len(id) == 0:
+	case errors.Is(err, context.Canceled):
+		h.main.Send(mustJSON(map[string]any{"id": id, "r": nil}))
 	case err != nil:
 		h.main.Send(mustJSON(map[string]any{"id": id, "e": err.Error()}))
 	default:
 		h.main.Send(mustJSON(map[string]any{"id": id, "r": result}))
 	}
-}
-
-func (h *Hub) sendWorkspaces() {
-	h.main.Send(mustJSON(map[string]any{"t": "workspaces", "list": h.workspaces.List()}))
-}
-
-// addWorkspace 核对路径后加进侧栏，回应完整路径。先发新列表再回应，页面拿到回应时侧栏里已经有它了。
-func (h *Hub) addWorkspace(r request) {
-	if h.link.Host == "" && strings.HasPrefix(r.Path, `\\`) {
-		h.reply(r.ID, nil, errors.New("打不开这个位置：只支持当前 WSL 发行版和本机磁盘上的文件夹"))
-		return
-	}
-	h.bridge.Request("stat", map[string]any{"path": r.Path}, func(result json.RawMessage, err error) {
-		var st struct {
-			Path        string
-			Exists, Dir bool
-		}
-		if err == nil {
-			err = json.Unmarshal(result, &st)
-		}
-		switch {
-		case err != nil:
-		case !st.Exists:
-			err = errors.New("没有这个文件夹：" + st.Path)
-		case !st.Dir:
-			err = errors.New("这不是文件夹：" + st.Path)
-		default:
-			h.workspaces.Add(st.Path)
-			h.sendWorkspaces()
-		}
-		h.reply(r.ID, st.Path, err)
-	})
-}
-
-// removeWorkspace 从侧栏去掉工作台，并结束它的终端；磁盘上的文件不动。
-func (h *Hub) removeWorkspace(path string) {
-	h.workspaces.Remove(path)
-	for _, s := range h.sessions.List() {
-		if s.Ws == path {
-			h.kill(s.Sid)
-		}
-	}
-	h.sendWorkspaces()
-}
-
-func (h *Hub) kill(sid int) {
-	h.sessions.Remove(sid)
-	h.link.End(sid)
 }
 
 // FromDock 处理右下角入口发来的一行。
@@ -445,40 +421,18 @@ func (h *Hub) FromDock(line []byte) {
 	case "dock:new":
 		h.desktop.ShowMain()
 		h.main.Send([]byte(`{"t":"new"}`))
-	case "dock:dismiss":
-		h.sessions.Dismiss(r.Sid)
 	case "dock:open":
 		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
 		h.desktop.ShowMain()
-	case "dock:answer":
-		if !h.connected() {
+	case "dock:dismiss", "dock:answer":
+		m, sid := h.fleet.Whose(r.Sid)
+		if m == nil {
 			return
 		}
-		if a := h.sessions.Take(r.Sid); a != nil {
-			write := func(d string) { h.bridge.Send(mustJSON(map[string]any{"m": "write", "sid": r.Sid, "d": d})) }
-			go answer(*a, r.Action, r.Text, write, time.Sleep)
+		if r.Sid = sid; r.Method == "dock:dismiss" {
+			m.sessions.Dismiss(sid)
+			return
 		}
+		m.answer(r)
 	}
-}
-
-func (h *Hub) spawn(r request) {
-	args := map[string]any{"ws": r.Ws, "cwd": r.Cwd, "cols": r.Cols, "rows": r.Rows}
-	h.bridge.Request("spawn", args, func(result json.RawMessage, err error) {
-		var s struct {
-			Sid int
-			Cwd string
-		}
-		if err == nil {
-			err = json.Unmarshal(result, &s)
-		}
-		if err == nil {
-			h.sessions.Add(s.Sid, r.Ws, s.Cwd)
-			// 开的过程中工作台被移除了。先登记再查，和 removeWorkspace 总有一边能收掉它
-			if !h.workspaces.Has(r.Ws) {
-				h.kill(s.Sid)
-				err = errors.New("工作台已移除")
-			}
-		}
-		h.reply(r.ID, result, err)
-	})
 }

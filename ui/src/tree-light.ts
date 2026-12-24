@@ -49,7 +49,10 @@ export class TreeLight {
     const fresh = !this.row
     this.row = row ?? undefined
     this.glide.classList.toggle('on', !!row)
-    if (row) this.place(fresh)
+    if (row) {
+      this.vine.setAttribute('data-look', row.closest<HTMLElement>('[data-look]')?.dataset.look ?? '0') // 光丝用那台机器的颜色
+      this.place(fresh)
+    }
     else this.reach.target = 0
     this.loop.wake()
   }

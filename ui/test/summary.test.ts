@@ -8,22 +8,29 @@ import { summary } from '../src/summary.ts'
 type Kind = 'approval' | 'done'
 const session = (run: boolean, kind?: Kind): Pick<SessionState, 'run' | 'alert'> => ({ run, alert: kind && { kind } })
 
+const here = { label: 'Ubuntu', state: 'on' } as const
+
 test('先说要人处理的：待审批、已完成、运行中', () => {
-  const say = (...list: Parameters<typeof summary>[0]) => { const { state, text } = summary(list, true); return `${state} ${text}` }
+  const say = (...list: Parameters<typeof summary>[0]) => { const { state, text } = summary(list, here, true); return `${state} ${text}` }
   assert.equal(say(), 'idle Deck')
   assert.equal(say(session(false), session(false)), 'idle Deck') // 停在提示符上的、打开着没干活的智能体，都不算
   assert.equal(say(session(false), session(true), session(true)), 'busy 2 运行中')
   assert.equal(say(session(false, 'done'), session(true)), 'done 1 已完成')
   assert.equal(say(session(false, 'done'), session(false, 'approval'), session(true, 'approval')), 'approval 2 待审批')
-  assert.equal(summary([session(false, 'approval')], false).text, '未连接')
+  assert.deepEqual(summary([], { ...here, state: 'off' }, true), { state: 'off', text: '未连接' })
 })
 
-test('经 SSH 连的，说出是哪台；太长的截短', () => {
-  assert.equal(summary([], true, 'edy').text, 'edy')
-  assert.equal(summary([], false, 'edy').text, '未连接 edy')
-  assert.equal(summary([session(true)], true, 'edy').text, '1 运行中')
-  assert.equal(summary([], true, 'ssh://me@192.168.100.200:2222').text, '192.168.100.200')
-  assert.equal(summary([], true, 'me@build-01.internal.example.com').text, 'build-01.intern…')
+test('有好几台机器时，说出正在用的是哪台；太长的截短', () => {
+  const say = (label: string, state: 'on' | 'joining' | 'off' = 'on', ...list: Parameters<typeof summary>[0]) => summary(list, { label, state }, false).text
+  assert.equal(say('edy'), 'edy')
+  assert.equal(say('edy', 'off'), '未连接 edy')
+  assert.equal(say('edy', 'joining'), '正在连接 edy')
+  assert.equal(say('edy', 'on', session(true)), '1 运行中')
+  assert.equal(say('ssh://me@192.168.100.200:2222'), '192.168.100.200')
+  assert.equal(say('me@build-01.internal.example.com'), 'build-01.intern…')
+  // 正在用的断了，别的机器上有事找人，还是先说那件事；只是在跑就不说了
+  assert.equal(say('edy', 'off', session(false, 'approval')), '1 待审批')
+  assert.equal(say('edy', 'off', session(true)), '未连接 edy')
 })
 
 test('几个会话合起来亮哪盏灯：最要紧的那种；这种的都没动静了才算安静', () => {

@@ -9,6 +9,10 @@ export function rejoin(have: number[], kept: Kept[]): { gone: number[]; all: Kep
   return { gone: have.filter((sid) => !alive.has(sid)), all: kept.toSorted((a, b) => a.sid - b.sid) }
 }
 
+/** 外壳给每台机器分一段编号，一段这么多个 */
+export const SLOT = 1_000_000
+const slot = (sid: number) => Math.floor(sid / SLOT)
+
 interface Piece { d: string; at: number }
 interface Line { at: number; /** 有值就是还没轮到显示，先存着 */ held?: Piece[] }
 
@@ -43,4 +47,9 @@ export class Inbox {
   }
 
   drop(sid: number) { this.lines.delete(sid) }
+
+  /** 一台机器的终端都没了，编号会从头来，以前存着的不能混进去。sid 是它的随便哪个终端 */
+  forget(sid: number) {
+    for (const x of [...this.lines.keys()]) if (slot(x) === slot(sid)) this.lines.delete(x)
+  }
 }

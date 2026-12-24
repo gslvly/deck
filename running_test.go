@@ -43,11 +43,11 @@ func TestRunning(t *testing.T) {
 
 // 程序报的状态一变就马上去问，不等下一次轮询；这条不用转给页面
 func TestHubAsksWhenStatusChanges(t *testing.T) {
-	h := NewHub(nil, &fakeDesktop{}, &Settings{})
-	h.fromBridge([]byte(`{"t":"status","sid":7}`))
-	h.fromBridge([]byte(`{"t":"status","sid":7}`)) // 连着来也不会卡住
+	_, m := newHub(nil, &fakeDesktop{}, &Settings{})
+	m.fromBridge([]byte(`{"t":"status","sid":7}`))
+	m.fromBridge([]byte(`{"t":"status","sid":7}`)) // 连着来也不会卡住
 	select {
-	case <-h.stale:
+	case <-m.stale:
 	default:
 		t.Fatal("没去问")
 	}

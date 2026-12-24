@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"strings"
 	"time"
 )
@@ -49,17 +48,4 @@ func (s *Sessions) Typed(sid int, text string) {
 		}
 		return false
 	})
-}
-
-// dataSid 从一行 data 事件的开头取出会话编号。输出可能很多，不整行解析。
-func dataSid(line []byte) int {
-	rest, _ := bytes.CutPrefix(line, []byte(`{"t":"data","sid":`))
-	sid := 0
-	for _, c := range rest {
-		if c < '0' || c > '9' {
-			break
-		}
-		sid = sid*10 + int(c-'0')
-	}
-	return sid
 }

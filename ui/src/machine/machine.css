@@ -1,0 +1,49 @@
+/* 每台机器自己的光。data-look 由 look.ts 设，图形和颜色也在那里，两边要一致。
+   里面凡是「在忙」「你在哪」用的 --cool 都换成这台的颜色；等人、完成、出错的颜色各台一样 */
+@property --m { syntax: '<color>'; inherits: true; initial-value: #7db8ff; }
+@property --m2 { syntax: '<color>'; inherits: true; initial-value: #996bff; }
+[data-look] { --cool: var(--m); --aqua: color-mix(in srgb, var(--m), #fff 30%); --violet: color-mix(in srgb, var(--m), var(--m2)); transition: --m .6s var(--out), --m2 .6s var(--out); }
+[data-look="0"] { --m: #7db8ff; --m2: #996bff; --aqua: #5fd3ee; --violet: #a99bff; }
+[data-look="6"] { --m: #7db8ff; --m2: #996bff; }
+:is([data-look="1"], [data-look="7"]) { --m: #ff8cc3; --m2: #b45cff; }
+:is([data-look="2"], [data-look="8"]) { --m: #55e2dd; --m2: #2f7dff; }
+:is([data-look="3"], [data-look="9"]) { --m: #e2e9f7; --m2: #7f93c2; }
+:is([data-look="4"], [data-look="10"]) { --m: #b49bff; --m2: #5b4dff; }
+:is([data-look="5"], [data-look="11"]) { --m: #cdea62; --m2: #2fc4a4; }
+
+.emblem { display: block; flex: none; pointer-events: none; }
+
+/* 组头：光丝从徽记里抽出来，从名字底下过去 */
+.machine-head { position: relative; height: 46px; margin: 0 5px 2px 0; }
+.machine-head > .emblem { position: absolute; inset: 0; }
+.machine-head .fold { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 12px 4px 48px; border-radius: 12px; outline-offset: -3px; text-align: left; }
+.machine-head .name { min-width: 0; overflow: hidden; color: color-mix(in srgb, var(--m) 22%, var(--ink)); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; transition: color .25s; }
+.machine-head:is(.current, :hover) .name { color: color-mix(in srgb, var(--m) 24%, var(--bright)); }
+.machine-head .note-line { flex: none; color: var(--dim); font-size: 12px; }
+.machine-head:not([data-state=on]) .name { color: var(--dim); }
+.machine-head[data-state=off] .note-line { color: var(--bad); }
+.machine-head .dot { margin-left: auto; }
+.machine-head .act { top: 9px; right: 7px; }
+.machine-head:is(:hover, :focus-within) .act, .machine-head[data-state=off] .act { opacity: 1; }
+.machine-head:hover .dot { opacity: 0; }
+.machine-head:hover .fold { padding-right: 36px; }
+
+/* 正在用的那台，徽记的光散开一片 */
+.machine-head .fold::before { content: ''; position: absolute; z-index: -1; inset: -10px 0 -4px; background: radial-gradient(170px 29px at 25px 31px, color-mix(in srgb, var(--m) 24%, transparent), transparent); opacity: 0; transition: opacity .4s; pointer-events: none; }
+.machine-head.current .fold::before { opacity: 1; }
+
+.look-dialog .looks { margin-top: 18px; }
+
+/* 标明是哪台的 */
+.machine-tag { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: color-mix(in srgb, var(--m) 62%, var(--ink)); font-size: 12px; font-weight: 600; }
+.machine-tag .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 挑外观 */
+.looks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 6px; border-radius: 14px; background: var(--screen); }
+.looks button { position: relative; display: grid; place-items: center; height: 46px; border-radius: 11px; transition: background .2s; }
+.looks button:hover { background: #ffffff0d; }
+.looks .emblem { opacity: .8; transition: opacity .2s, scale .4s var(--spring); }
+.looks button:is(:hover, [aria-pressed=true]) .emblem { opacity: 1; }
+.looks [aria-pressed=true] { background: color-mix(in srgb, var(--m) 16%, transparent); }
+.looks [aria-pressed=true] .emblem { scale: 1.1; }
+.looks .taken:not([aria-pressed=true]) .emblem { opacity: .28; }

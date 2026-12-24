@@ -49,16 +49,16 @@ done`
 func TestHubWorkspaces(t *testing.T) {
 	main := &fakeConn{}
 	settings := LoadSettings(filepath.Join(t.TempDir(), "settings.json"))
-	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", fakeBridge) }), &fakeDesktop{}, settings)
+	h, m := newHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", fakeBridge) }), &fakeDesktop{}, settings)
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	h.FromMain([]byte(`{"id":1,"m":"list","path":"/x"}`))
 	if !main.has(`{"e":"连接已断开","id":1}`) {
 		t.Fatal("没连上时请求应该马上报错，不能一直等")
 	}
-	if err := h.bridge.Start(); err != nil {
+	if err := m.bridge.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer h.bridge.Send([]byte("结束"))
+	defer m.bridge.Send([]byte("结束"))
 	wait := func(s string) { t.Helper(); eventually(t, s, func() bool { return main.has(s) }) }
 
 	h.FromMain([]byte(`{"id":2,"m":"shell:add","path":"/none"}`))
@@ -68,15 +68,15 @@ func TestHubWorkspaces(t *testing.T) {
 	h.FromMain([]byte(`{"id":9,"m":"shell:add","path":"\\\\nas\\share"}`))
 	wait(`"e":"打不开这个位置`)
 	h.FromMain([]byte(`{"id":4,"m":"shell:add","path":"~/work/"}`))
-	wait("{\"list\":[\"/work\"],\"t\":\"workspaces\"}\n{\"id\":4,\"r\":\"/work\"}")
+	wait("{\"at\":\"\",\"current\":\"\",\"list\":[\"/work\"],\"t\":\"workspaces\"}\n{\"id\":4,\"r\":\"/work\"}")
 
 	h.FromMain([]byte(`{"m":"shell:view","ws":"/work"}`))
-	if h.workspaces.Current() != "/work" {
+	if m.workspaces.Current() != "/work" {
 		t.Fatal("没记住当前工作台")
 	}
 	h.FromMain([]byte(`{"id":5,"m":"spawn","ws":"/work","cwd":"/work"}`))
 	wait(`"id":5,"r"`)
-	if l := h.sessions.List(); len(l) != 1 || l[0].Ws != "/work" {
+	if l := m.sessions.List(); len(l) != 1 || l[0].Ws != "/work" {
 		t.Fatalf("终端没归到工作台：%+v", l)
 	}
 	h.FromMain([]byte(`{"m":"shell:remove","path":"/work"}`))
@@ -84,7 +84,7 @@ func TestHubWorkspaces(t *testing.T) {
 	h.FromMain([]byte(`{"id":6,"m":"spawn","ws":"/work","cwd":"/work"}`)) // 移除时还没开好的
 	wait(`"e":"工作台已移除","id":6`)
 	wait(`killed 2`)
-	if len(h.sessions.List()) != 0 || h.workspaces.Has("/work") {
+	if len(m.sessions.List()) != 0 || m.workspaces.Has("/work") {
 		t.Fatal("移除后还留着终端或工作台")
 	}
 }

@@ -28,25 +28,11 @@ func (s SSH) command(script string) *exec.Cmd {
 func inShell(script string) string { return "exec sh -c " + shQuote(script) }
 
 // connectScript 起那头的 bridge。自带的和那头的不一样时不起，回一条 need 事件，装好再来。
-// bridge 指定用那头的哪个 deck；空的就用自带的。
-func connectScript(bridge string, b *Bundle) string {
-	if bridge != "" {
-		return loginRun(remotePath(bridge))
-	}
-	return b.check() + loginRun(deckPath)
-}
+func connectScript(b *Bundle) string { return b.check() + loginRun(deckPath) }
 
 // loginRun 经登录 shell 起 bridge，格式化时才找得到 node、gofmt。
 func loginRun(deck string) string {
 	return `exec "${SHELL:-/bin/sh}" -lc ` + shQuote("exec "+deck+" bridge --keep")
-}
-
-// remotePath 把 ~/ 开头的路径写成 shell 认得的样子，其余的整个引起来。
-func remotePath(p string) string {
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		return `"$HOME"/` + shQuote(rest)
-	}
-	return shQuote(p)
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -30,8 +30,7 @@ func (t Trash) Put(paths []string) ([]trashed, error) {
 	done := []trashed{}
 	for _, p := range paths {
 		full := expandPath(t.home, p)
-		// 这些不可能是想删的：根目录、家目录和它的上级、整个 Windows 盘
-		if strings.HasPrefix(t.home+"/", strings.TrimRight(full, "/")+"/") || full == "/mnt" || (onWindowsDisk(full) && len(full) == len("/mnt/c")) {
+		if precious(t.home, full) {
 			return done, fmt.Errorf("不能删除 %s", full)
 		}
 		if _, err := os.Lstat(full); err != nil {

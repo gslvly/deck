@@ -8,27 +8,29 @@ class Input {}
 const heard: Record<string, (e: any) => void> = {}
 Object.assign(globalThis, { HTMLInputElement: Input, addEventListener: (type: string, fn: (e: any) => void) => { heard[type] = fn } })
 
-/** 点的地方：inside 是在目录树里，within 是在哪种元素里 */
-const spot = (inside: boolean, within = '') => ({ inside, closest: (sel: string) => (sel === within ? {} : null) })
+/** 点的地方：inside 是在目录树里，within 是在哪种元素里，machine 是在哪台机器的那一组 */
+const spot = (inside: boolean, within = '', machine = '') => ({ inside, machine, closest: (sel: string) => (sel === within ? {} : null) })
 
 function setup() {
   const did: string[] = []
   const lit = new Set<string>()
-  const node = (name: string) => ({
-    path: name,
+  const undoable = new Set<string>()
+  const node = (name: string, machine = '') => ({
+    path: name, machine,
     row: { isConnected: true, classList: { add: () => lit.add(name), remove: () => lit.delete(name) } },
   }) as unknown as TreeNode
   const keys = new TreeKeys({ contains: (at: { inside?: boolean }) => !!at.inside } as unknown as HTMLElement, {
-    copy: (n) => did.push(`复制 ${n.path}`), paste: (n) => did.push(`粘贴 ${n.path}`), undo: () => did.push('撤销'),
+    copy: (n) => did.push(`复制 ${n.path}`), paste: (n) => did.push(`粘贴 ${n.path}`), undo: (m) => did.push(`撤销${m && ` ${m}`}`),
+    owner: (at) => (at as unknown as { machine?: string }).machine ?? '', undoable: (m) => undoable.has(m),
   })
-  const click = (n: TreeNode) => { heard.mousedown!({ target: spot(true) }); keys.select(n) }
+  const click = (n: TreeNode) => { heard.mousedown!({ target: spot(true, '', n.machine) }); keys.select(n) }
   /** 按 Ctrl+某键，返回有没有拦下 */
   const ctrl = (code: string, more: object = {}) => {
     let stopped = false
     heard.keydown!({ key: code.at(-1), code, ctrlKey: true, target: {}, preventDefault() {}, stopImmediatePropagation() { stopped = true }, ...more })
     return stopped
   }
-  return { keys, did, lit, node, click, ctrl }
+  return { keys, did, lit, node, click, ctrl, undoable }
 }
 
 test('点中的行亮着，按键归它', () => {
@@ -43,7 +45,7 @@ test('点中的行亮着，按键归它', () => {
 })
 
 test('点别处、按别的键，按键还回去', () => {
-  const { keys, did, lit, node, click, ctrl } = setup()
+  const { keys, did, lit, node, click, ctrl, undoable } = setup()
   const a = node('a')
   const leave: [string, () => void][] = [
     ['点终端', () => heard.mousedown!({ target: spot(false) })],
@@ -52,7 +54,7 @@ test('点别处、按别的键，按键还回去', () => {
     ['Ctrl+Shift+C', () => ctrl('KeyC', { shiftKey: true })],
     ['切工作台', () => keys.release()],
   ]
-  keys.available = true
+  undoable.add('')
   for (const [what, go] of leave) {
     click(a)
     go()
@@ -80,4 +82,16 @@ test('在输入框里打字，按键归输入框', () => {
   assert.ok(!ctrl('KeyC', { target: naming }) && !ctrl('KeyV', { target: naming }))
   assert.deepEqual(did, [])
   assert.ok(ctrl('KeyC')) // 填完名字还亮着
+})
+
+test('有好几台机器时，撤销归最后点的那台', () => {
+  const { keys, did, node, click, ctrl, undoable } = setup()
+  undoable.add('far')
+  click(node('a'))
+  assert.equal(ctrl('KeyZ'), false) // 本机没有可以撤销的
+  click(node('b', 'far'))
+  assert.ok(ctrl('KeyZ'))
+  keys.arm('') // 刚在本机粘贴过
+  assert.ok(ctrl('KeyZ'))
+  assert.deepEqual(did, ['撤销 far', '撤销'])
 })

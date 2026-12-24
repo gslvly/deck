@@ -34,9 +34,16 @@ func toWSLPath(p, distro string) string {
 	return ""
 }
 
+// onWindowsDisk 报告 WSL 路径是不是在 /mnt/c 这样的 Windows 盘上。
+func onWindowsDisk(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/mnt/")
+	return ok && rest != "" && (len(rest) == 1 || rest[1] == '/')
+}
+
 // toWindowsPath 把 WSL 路径转成 Windows 程序认得的：/mnt/c/... 是 C:\...，其余从 \\wsl.localhost 进去。
 func toWindowsPath(p, distro string) string {
-	if rest, ok := strings.CutPrefix(p, "/mnt/"); ok && rest != "" && (len(rest) == 1 || rest[1] == '/') {
+	if onWindowsDisk(p) {
+		rest := strings.TrimPrefix(p, "/mnt/")
 		return strings.ToUpper(rest[:1]) + `:\` + strings.ReplaceAll(strings.TrimPrefix(rest[1:], "/"), "/", `\`)
 	}
 	return `\\wsl.localhost\` + distro + strings.ReplaceAll(p, "/", `\`)

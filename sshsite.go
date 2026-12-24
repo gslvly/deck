@@ -18,6 +18,8 @@ func (s sshSite) mark() string { return "ssh://" + strings.TrimPrefix(s.host, "s
 
 func (s sshSite) ToDesktop(p string) (string, error) { return s.mark() + p, nil }
 
+func (sshSite) Modes(string) bool { return true }
+
 func (s sshSite) FromDesktop(files []string) ([]string, error) {
 	there := make([]string, len(files))
 	for i, f := range files {
@@ -31,9 +33,9 @@ func (s sshSite) FromDesktop(files []string) ([]string, error) {
 }
 
 // sshClipboard 复制服务器上的文件时先记下是哪个，在 Deck 里粘贴不用传；同时在后台下载，
-// 下载好了再放进系统剪贴板，别的程序也能粘贴。
+// 下载好了再放进系统剪贴板，别的程序、别的机器也能粘贴。
 type sshClipboard struct {
-	desktop FileClipboard
+	desktop *Clipboard
 	site    sshSite
 	fetch   func(ctx context.Context, path string) (string, error)
 	tell    func(title, text string)
@@ -41,18 +43,17 @@ type sshClipboard struct {
 	mu     sync.Mutex
 	held   []string
 	serial int // 复制时剪贴板的编号，变了就是用户又复制了别的
-	cancel context.CancelFunc
 }
 
 func (c *sshClipboard) SetFiles(paths []string) error {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, done := c.desktop.Hold(c)
 	c.mu.Lock()
-	if c.cancel != nil {
-		c.cancel()
-	}
-	c.held, c.serial, c.cancel = paths, c.desktop.Serial(), cancel
+	c.held, c.serial = paths, c.desktop.Serial()
 	c.mu.Unlock()
-	go c.bring(ctx, paths)
+	go func() {
+		defer done()
+		c.bring(ctx, paths)
+	}()
 	return nil
 }
 
@@ -83,7 +84,7 @@ func (c *sshClipboard) bring(ctx context.Context, paths []string) {
 
 func (c *sshClipboard) Files() ([]string, error) {
 	c.mu.Lock()
-	held, mine := c.held, c.held != nil && c.desktop.Serial() == c.serial
+	held, mine := c.held, c.held != nil && c.desktop.HeldBy(c) && c.desktop.Serial() == c.serial
 	c.mu.Unlock()
 	if mine {
 		return held, nil

@@ -10,18 +10,22 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 var errTooBig = errors.New("太大了")
 
 // pack 把这台电脑上的文件和文件夹打成一个 tar 流。第几个就放在叫几的文件夹里，重名也不会混。
 // 选中的是链接就传它指向的内容，里面的链接照样是链接；套接字、设备之类的跳过。
-func pack(w io.Writer, files []string) error {
+func pack(w io.Writer, files []string, job *Job) error {
 	t := tar.NewWriter(w)
 	for i, f := range files {
 		real, err := filepath.EvalSymlinks(f)
 		if err != nil {
 			return fmt.Errorf("找不到 %s", f)
+		}
+		if st, err := os.Stat(real); err == nil && len(files) == 1 && st.Mode().IsRegular() {
+			job.expect(st.Size())
 		}
 		top := path.Join(strconv.Itoa(i), filepath.Base(f))
 		err = filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
@@ -32,7 +36,7 @@ func pack(w io.Writer, files []string) error {
 			if err != nil {
 				return err
 			}
-			return packOne(t, p, path.Join(top, filepath.ToSlash(rel)), d)
+			return packOne(t, p, path.Join(top, filepath.ToSlash(rel)), d, job)
 		})
 		if err != nil {
 			return err
@@ -41,7 +45,7 @@ func pack(w io.Writer, files []string) error {
 	return t.Close()
 }
 
-func packOne(t *tar.Writer, file, name string, d fs.DirEntry) error {
+func packOne(t *tar.Writer, file, name string, d fs.DirEntry, job *Job) error {
 	st, err := d.Info()
 	if err != nil {
 		return err
@@ -71,7 +75,7 @@ func packOne(t *tar.Writer, file, name string, d fs.DirEntry) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := io.CopyN(t, f, h.Size); err != nil { // 传的时候又变长了，多的不要
+	if _, err := io.CopyN(io.MultiWriter(t, job), f, h.Size); err != nil { // 传的时候又变长了，多的不要
 		return fmt.Errorf("读 %s 失败：%w", file, err)
 	}
 	return nil
@@ -79,13 +83,14 @@ func packOne(t *tar.Writer, file, name string, d fs.DirEntry) error {
 
 // unpack 把服务器传来的 tar 流解到 dir 里，加起来超过 limit 字节就停下。
 // 名字是那头给的，不能信：os.Root 保证写不到 dir 外面去。
-func unpack(r io.Reader, dir string, limit int64) error {
+func unpack(r io.Reader, dir string, limit int64, job *Job) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	for t := tar.NewReader(r); ; {
+	first := true
+	for t := tar.NewReader(r); ; first = false {
 		h, err := t.Next()
 		if err == io.EOF {
 			return nil
@@ -96,13 +101,16 @@ func unpack(r io.Reader, dir string, limit int64) error {
 		if limit -= h.Size; limit < 0 {
 			return errTooBig
 		}
-		if err := unpackOne(root, t, h); err != nil {
+		if first && h.Typeflag == tar.TypeReg {
+			job.expect(h.Size)
+		}
+		if err := unpackOne(root, t, h, job); err != nil {
 			return err
 		}
 	}
 }
 
-func unpackOne(root *os.Root, t *tar.Reader, h *tar.Header) error {
+func unpackOne(root *os.Root, t *tar.Reader, h *tar.Header, job *Job) error {
 	name := filepath.FromSlash(path.Clean(h.Name))
 	mode := h.FileInfo().Mode().Perm()
 	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
@@ -124,9 +132,73 @@ func unpackOne(root *os.Root, t *tar.Reader, h *tar.Header) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, t)
+	_, err = io.Copy(io.MultiWriter(f, job), t)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
 	return root.Chtimes(name, h.ModTime, h.ModTime)
+}
+
+// relay 把一台机器打的 tar 流转给另一台去解。名字是那头给的，不能信：只放行 base 自己和它里面的，
+// 写到链接里面去的也不行。链接本身照原样传。
+func relay(w io.Writer, r io.Reader, base string, modes bool, job *Job) error {
+	in, out := tar.NewReader(r), tar.NewWriter(w)
+	links := map[string]bool{}
+	inside := func(name string) (string, error) {
+		clean := path.Clean(name)
+		if clean != base && !strings.HasPrefix(clean, base+"/") {
+			return "", fmt.Errorf("那头给的名字不对：%q", name)
+		}
+		for up := clean; up != "."; up = path.Dir(up) {
+			if links[up] {
+				return "", fmt.Errorf("那头给的名字不对：%q", name)
+			}
+		}
+		return clean, nil
+	}
+	for first := true; ; first = false {
+		h, err := in.Next()
+		if err == io.EOF {
+			return out.Close()
+		}
+		if err != nil {
+			return err
+		}
+		name, err := inside(h.Name)
+		if err != nil {
+			return err
+		}
+		to := tar.Header{Typeflag: h.Typeflag, Name: "./" + name, Mode: h.Mode & 0o777, ModTime: h.ModTime, Format: tar.FormatPAX}
+		switch h.Typeflag {
+		case tar.TypeReg:
+			if to.Size = h.Size; first {
+				job.expect(h.Size)
+			}
+		case tar.TypeDir:
+			to.Name += "/"
+		case tar.TypeSymlink:
+			to.Linkname = h.Linkname
+			links[name] = true
+		case tar.TypeLink:
+			target, err := inside(h.Linkname)
+			if err != nil {
+				return err
+			}
+			to.Linkname = "./" + target
+		default: // 套接字、设备之类的跳过
+			continue
+		}
+		if !modes {
+			to.Mode = 0o644
+			if h.Typeflag == tar.TypeDir {
+				to.Mode = 0o755
+			}
+		}
+		if err := out.WriteHeader(&to); err != nil {
+			return err
+		}
+		if _, err := io.Copy(io.MultiWriter(out, job), in); err != nil {
+			return err
+		}
+	}
 }

@@ -6,26 +6,38 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 ## 结构
 
 - `bridge.go` 连 WSL 端；WSL 端是 `wsl/`，单独的 Go 模块，请求和事件的定义在里面的 `bridge.go`、`protocol.go`。
-- `hub.go` 是中枢：会话、提醒、两个页面（主窗口 `ui/index.html`、右下角入口 `ui/dock.html`）都归它管。
+- 只有一个进程、一个窗口，本机和多台 SSH 服务器都在里面。每台是一个 `Machine`（`machine.go`）：自己的连接、会话、工作台、文件，一台断了不影响别的。
+  - `hub.go` 是中枢：把请求分给对的那台，把各台的状态合起来推给两个页面（主窗口 `ui/index.html`、右下角入口 `ui/dock.html`），窗口自己的事也归它。有哪些机器、连进来、断开归 `fleet.go`。
+  - 和页面说话时，机器用 `at`（本机是空字符串，永远在、排第一）。`attach` 和 `data` 里的 `at` 是数字，说的是输出到哪了，不是机器。
+  - 各台 bridge 的会话编号会重，给页面的是「槽 × 1000000 + 原编号」，进出页面时在 `sid.go` 里换；`Machine` 里面用的都是原编号。输出是最热的路，不要整行解析。
+  - 外观编号由 `looks.go` 分，分好就存住；颜色和图形在 `ui/src/machine/look.ts`。
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
 - 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
 - bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL、本机和 SSH 三种。别处不要假设 bridge 和窗口在同一台机器上。
-- SSH：每台主机另开一个进程，名字和设置用 `instance.go` 分开；连哪台、怎么接线在 `remote.go`。
+- SSH：连哪台、怎么接线在 `remote.go`。每台的工作台各存一个文件，名字在 `instance.go`；连着哪些、在看哪台记在 `settings.json`，下次启动自动连回来。
   - 在 Deck 里添加的服务器由 Deck 自己连（`direct.go`、`dial.go`），`~/.ssh/config` 里的用系统的 `ssh`（`ssh.go`），两种都是 `Remote`（`proc.go`）。
-  - 添加、修改、切换归 `places.go`，列表存在设置旁边的 `servers.json`；密码和口令只放系统的凭据库（`vault.go`），不写文件、不进日志。
+  - 添加、修改、连进来、断开归 `places.go`，列表存在设置旁边的 `servers.json`；密码和口令只放系统的凭据库（`vault.go`），不写文件、不进日志。
   - 主机公钥没认过或变了就不登录，由用户在连接窗口里确认，不能悄悄放行。
   - `sshtest/` 是测试用的服务器，家目录是临时的，单测和 `verify.sh places` 都用它。
+  - 本机起不来程序就退出；服务器起不来只在它那一组里说，不能挡住窗口出现，也不能让程序退出。
   - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `keep.go` 等），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
   - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候 xterm 的自动应答不能发出去。
   - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
   - 传文件（`courier.go`、`tarball.go`）用另一条连接跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
+- 目录树里的拖动（`ui/src/row-drag.ts`，放哪儿算什么在 `put.ts`）是页面自己用指针事件画的，不用浏览器的拖放：那样终端会丢焦点。
+  - 鼠标到了别的窗口上，`dragout_windows.go` 换成系统的拖放（`shelldrag_windows.go`），回来再还给页面，手不用松开。下一步怎么办由 `dragout.go` 的 `judge` 定。macOS 上还没做，`Hub.lifter` 是空的。
+  - 系统的拖放只在有鼠标消息时才来问，所以要推它一下（`nudgeDrag`）。**自测里不能让它「放下」**：会放到用户鼠标真的指着的地方。
+  - 服务器上的文件先占个位置给系统看，出了窗口才下载，下完换上去（`Courier.Promise`）；松手时没下完就等着。
+  - 两台机器之间由 `ferry.go` 把两头的 `tar` 直接接起来，不在 Windows 盘上落地，不然权限、链接会丢。中间过一遍 `relay`，名字不对的拦下。
+  - 正在传的都登记在 `jobs.go`，侧栏底下（`ui/src/jobs.ts`）显示进度，能停。
 - 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。
 - 设置存在 `%APPDATA%\DeckWeb\settings.json`（`settings.go`）。
-- 颜色、字体、动法、状态灯都定在 `ui/src/base.css`，两个页面共用，别处用变量（编辑器里选中、查找那几种底色除外，在 `preview.css`）。颜色有固定的意思：冷光是在忙和你在哪，暖光是在等人，绿是已完成，红是出错和删除。
-- 光在 `ui/src/light/`，一个会话一束光丝：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。
+- 颜色、字体、动法、状态灯都定在 `ui/src/base.css`，两个页面共用，别处用变量（编辑器里选中、查找那几种底色除外，在 `preview.css`）。颜色有固定的意思：暖光是在等人，绿是已完成，红是出错和删除，各台机器都一样；在忙和你在哪用那台机器自己的颜色。
+- 每台机器有自己的颜色和徽记，都在 `ui/src/machine/`：`look.ts` 定图形和颜色（和 `machine.css` 对着），`glow.ts` 画，`head.ts` 是侧栏组头。要染成哪台的颜色，在元素上用 `setLook`，里面照常用 `--cool`；本机固定是 0，不给服务器用同样的颜色。
+- 光在 `ui/src/light/`，一个会话一束光丝，颜色随它所在的机器：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。
 - 「运行中」只算真的在运行的，由 `running.go` 判断：智能体按它自己报的状态（OSC 7501，见 `wsl/status.go`），打开着没干活不算；普通程序没退出就算。
 - 没有动静就停下，不空转：有没有动静由 `activity.go` 记，5 秒没输出算安静，等人的一分钟，打字的回显不算。转圈的灯和光丝共用一个节拍（`light/loop.ts`），同一帧里画。
 - 图标是自己画的线条，在 `icons.ts`、`file-icons.ts`；只有图标的按钮用 `iconButton` 建，会带上名字。
@@ -33,6 +45,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 审批卡片上的话由 `wsl/ask.go` 写，页面照着显示。规矩：能在卡片上点「允许」的，必须看得清在批什么；看不清的（没有内容、提问、计划、几件事一起来）只给「查看」。
 - 主窗口从藏着到打开由 `entrance_windows.go` 淡入：先透明地显示，等页面（`ui/src/entrance.ts`）画好新的一帧。直接显示会先露出收起时的最后一帧，叉还是红的。
 - 入口窗口是一块不变大小的透明画布（`dock_windows.go`），面板展开收起由 `ui/src/unfold.ts` 在页面里做，Go 只把面板以外裁掉（`clip_windows.go`）。不能改窗口大小来展开：页面慢一帧才跟上，小条会跳一下。
+- 拖入口不走系统的拖动（`dockmove_windows.go`）：系统关了「拖动时显示窗口内容」时会沿整块画布画一个满屏高的框。
 - 主窗口没有系统标题栏，拖动、双击、三个按钮都由 `title-bar.ts`、`window-buttons.ts` 自己做；窗口底色在 `pages.go`，要和 `base.css` 里的机身一致。
 
 ## 代码规范

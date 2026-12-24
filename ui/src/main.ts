@@ -1,258 +1,248 @@
 import '@xterm/xterm/css/xterm.css'
-import { Browser, Clipboard } from '@wailsio/runtime'
+import { Browser } from '@wailsio/runtime'
 import './base.css'
 import './top.css'
 import './style.css'
 import './sidebar.css'
 import './preview.css'
 import './places.css'
-import { AddWorkspace } from './add-workspace'
-import { AgentList } from './agent-list'
+import './machine/machine.css'
+import { AddWorkspace, type Target } from './add-workspace'
 import { Bridge } from './bridge'
-import { ContextMenu, type MenuItem } from './context-menu'
+import type { MenuItem } from './context-menu'
 import { ask, tell } from './dialog'
 import { Entrance } from './entrance'
 import { EmptyScreen } from './empty'
-import { base, el } from './label'
-import { FileDrop } from './file-drop'
-import { NameInput } from './name-input'
-import { ModeSwitch } from './mode-switch'
-import { runSelfTest } from './selftest'
+import { FileOps } from './file-ops'
 import { FilePreview } from './file-preview'
-import { FILE_MANAGER, keyName, MAC, tabCommand } from './platform'
-import { PathDrag } from './path-drag'
+import { Fleet } from './fleet'
+import { Jobs } from './jobs'
+import { base, el } from './label'
+import { setLook } from './machine/look'
+import { machineTag } from './machine/tag'
+import { ModeSwitch } from './mode-switch'
+import { MAC, tabCommand } from './platform'
 import { Places } from './places'
-import { Sessions } from './sessions'
-import { quote, relative } from './shell-path'
-import { Sidebar } from './sidebar'
-import type { Entry, TreeNode } from './tree'
-import { remoteFiles } from './remote-files'
+import { runSelfTest } from './selftest'
+import type { Station } from './station'
 import { BOOTING, summary } from './summary'
 import { TabStrip } from './tab-strip'
 import { TitleBar } from './title-bar'
-import { TreeKeys } from './tree-keys'
 import { TreeLight } from './tree-light'
-import { DirWatch } from './watch'
 
 const $ = (id: string) => document.getElementById(id)!
 document.documentElement.classList.toggle('mac', MAC)
 const bridge = new Bridge('main')
-const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, $('terms'))
-const sessions = new Sessions(bridge, tabs, $('terms'))
-sessions.onOutput = (sid, size) => titleBar.feed(sid, size)
-const watch = new DirWatch(bridge)
-const sidebar = new Sidebar($('trees'), watch, async (path) => (await bridge.call<{ entries: Entry[] }>('list', { path, hidden: true })).entries)
-const adder = new AddWorkspace((prefix) => bridge.call('complete', { prefix }), addWorkspace, () => sessions.active?.view.term.focus())
-const agentList = new AgentList($('agents')), modes = new ModeSwitch(), head = el('div', 'head')
+const terms = $('terms'), offline = $('offline')
+const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, terms)
+const trees = el('div'), agents = el('div')
+$('trees').append(trees)
+$('agents').append(agents)
+const fleet: Fleet = new Fleet(bridge, { trees, agents, terms, tabs }, (f) => {
+  f.onCreate = wire
+  f.onBoot = async (s) => { for (const o of wanting.filter((o) => (o.at ?? '') === s.id)) { wanting.splice(wanting.indexOf(o), 1); await openPath(s, o.path) } }
+  f.onReady = (s) => { if (shell.selftest && !s.id) void runSelfTest(shell.selftest, bridge, fleet, shell.started, (path) => addWorkspace(s, path)) }
+  f.onChange = () => refresh()
+  f.onOutput = (sid, size) => titleBar.feed(sid, size)
+  f.onGone = (s) => { ops.keys.release(); preview.lost(s.id); adder.lost(s.id) }
+})
+const preview = new FilePreview((url) => void Browser.OpenURL(url))
+$('body').append(preview.el)
+const ops = new FileOps(bridge, fleet, $('trees'), terms)
+const jobs = new Jobs(bridge, { name: (id) => fleet.get(id)?.machine.label || '本机', look: (id) => fleet.get(id)?.machine.look ?? 0 })
+$('place').before(jobs.el)
+const places = new Places($('place'), bridge, fleet)
+const adder = new AddWorkspace(() => target(fleet.current), () => fleet.focus())
+const modes = new ModeSwitch(), head = el('div', 'head')
 head.append(modes.el, adder.el)
 $('sidebar').prepend(head)
 new TreeLight($('trees'))
-new Places($('place'), bridge)
-const preview = new FilePreview(remoteFiles(bridge), watch, (url) => void Browser.OpenURL(url))
-$('body').append(preview.el)
-const offline = $('offline'), empty = new EmptyScreen($('empty'), () => newTerminal())
-let workspaces: string[] = [], booted = false, connected = false, showAgents = false
+const empty = new EmptyScreen($('empty'), () => newTerminal())
+const lonely = el('p', '', '没有正在运行的智能体。在终端里运行 claude、codex 等，就会列在这里。')
+let shell = { selftest: '', started: 0 }, showAgents = false
+/** 从外面打开的文件夹，那台还没连上，先留着 */
+const wanting: { at?: string; path: string }[] = []
 
-/** 切到一个工作台并展开 */
-function show(ws: string) {
-  treeKeys.release()
-  sessions.show(ws)
-  sidebar.expand(ws)
-}
+/** 往一台上添加工作台要用到的 */
+const target = (s: Station): Target => ({
+  id: s.id,
+  complete: (prefix) => s.reach.line.call('complete', { prefix }),
+  add: (path) => addWorkspace(s, path),
+  tag: () => (fleet.alone ? undefined : machineTag(s.machine)),
+})
 
-async function addWorkspace(path: string) {
-  show(await bridge.call<string>('shell:add', { path }))
+async function addWorkspace(s: Station, path: string) {
+  const ws = await s.reach.line.call<string>('shell:add', { path })
+  fleet.fold(s, false)
+  show(s, ws)
 }
 
 /** 从外面打开的（命令行、再次启动）：打不开时在添加框里说明原因 */
-const openPath = (path: string) => addWorkspace(path).catch((e: Error) => adder.open(path, e.message))
+const openPath = (s: Station, path: string) => addWorkspace(s, path).catch((e: Error) => adder.open(target(s), path, e.message))
 
-const newTerminal = () => {
-  treeKeys.release()
-  if (sessions.workspace) void sessions.openHere()
-  else adder.open()
+/** 切到一个工作台并展开 */
+function show(s: Station, ws: string) {
+  ops.keys.release()
+  fleet.show(s, ws)
+}
+
+function newTerminal() {
+  ops.keys.release()
+  const { current } = fleet
+  if (current.sessions.workspace) void current.sessions.openHere()
+  else adder.open(target(current))
 }
 
 function activate(sid: number) {
-  const s = sessions.find(sid)
-  if (!s) return
-  treeKeys.release()
-  sessions.activate(s)
+  ops.keys.release()
+  fleet.activate(sid)
 }
 
+/** 接上一台机器的侧栏、会话 */
+function wire(s: Station) {
+  const { sessions, sidebar, agentList } = s
+  sessions.onActivate = () => { view(); refresh() }
+  // 终端自己发的应答（焦点、光标位置）以 ESC [ 开头，不算用户操作
+  sessions.onInput = (x, d) => { if (x.alert && !/^\x1b[[\]P]/.test(d)) { x.alert = undefined; bridge.send('shell:seen', { sid: x.sid }) } }
+  agentList.onAgent = activate
+  agentList.onWorkspace = (ws) => show(s, ws)
+  sidebar.onSwitch = (ws, root) => {
+    fleet.show(s, ws)
+    if (root) ops.keys.release() // 切工作台多半是要用它的终端
+  }
+  sidebar.onTerminal = (ws, dir) => void fleet.openIn(s, ws, dir)
+  sidebar.onFile = (path) => void preview.open(s.reach, path)
+  sidebar.onSelect = (node) => ops.keys.select(node)
+  sidebar.onMenu = (node, root, e) => ops.open(s, node, root, e)
+  sidebar.onRemove = async (ws) => {
+    const busy = sessions.list.filter((x) => x.ws === ws && x.busy).length
+    const detail = `里面还有 ${busy} 个终端在运行程序，会一起结束。文件夹不会删。`
+    if (!busy || await ask({ title: `要移除工作台「${base(ws)}」吗？`, detail, yes: '移除' })) s.reach.line.send('shell:remove', { path: ws })
+  }
+  for (const h of s.heads) {
+    h.onToggle = () => fleet.fold(s, !s.folded)
+    h.onAdd = () => adder.open(target(s))
+    h.onRetry = () => reconnect(s)
+    h.onMenu = (e) => ops.openHead(headMenu(s), e, h.el)
+  }
+}
+
+const reconnect = (s: Station) => bridge.send('shell:reconnect', { at: s.id })
+const headMenu = (s: Station): MenuItem[][] => [
+  [s.on ? ['add', '添加工作台', () => adder.open(target(s))] : ['retry', '重新连接', () => reconnect(s)]],
+  s.id ? [
+    ...(places.editable(s.id) ? [['edit', '编辑', () => void places.edit(s.id)] as MenuItem] : [['render', '换外观', () => void places.restyle(s.id)] as MenuItem]),
+    ['close', '断开', () => places.leave(s.id)],
+  ] : [],
+]
+
+ops.onWorkspace = addWorkspace
+ops.onCreated = (s, path) => void preview.open(s.reach, path, '', true)
+places.onLeave = (id, then) => preview.release(id, then)
+preview.onClose = () => fleet.focus()
+preview.onUnsaved = (path, at) => bridge.send('shell:unsaved', { path, at }) // 退出前外壳要问
+preview.onWidth = (w) => bridge.send('shell:preview', { w })
+preview.onSource = () => { dressed = ''; refresh() }
+tabs.onPick = activate
+tabs.onClose = (sid) => { const { sessions } = fleet.current, s = sessions.find(sid); if (s) void sessions.close(s) }
+tabs.onAdd = () => void fleet.current.sessions.openHere()
+
 function refresh() {
-  titleBar.show(connected || booted || !offline.hidden ? summary(sessions.list, connected, shell.host) : BOOTING, sessions.list)
-  $('terms').classList.toggle('asking', sessions.active?.alert?.kind === 'approval')
-  $('terms').classList.toggle('quiet', !!sessions.active?.quiet)
-  sidebar.mark(sessions.workspace, sessions.list)
-  const agents = sessions.list.filter((s) => s.agent)
-  modes.mark(agents)
-  if (showAgents) agentList.render(workspaces, sessions.workspace, agents, sessions.active?.sid)
-  if (!booted || !sessions.empty) empty.hide()
+  const { current, alone, live } = fleet, { sessions, machine } = current
+  const booting = !current.id && !current.booted && machine.state === 'joining'
+  titleBar.show(booting ? BOOTING : summary(live, machine, alone), live, alone ? undefined : machine.look)
+  terms.classList.toggle('dyed', !alone)
+  terms.classList.toggle('asking', sessions.active?.alert?.kind === 'approval')
+  terms.classList.toggle('quiet', !!sessions.active?.quiet)
+  for (const s of fleet.stations) s.render(s === current, alone, showAgents)
+  const running = fleet.stations.flatMap((s) => s.sessions.list).filter((s) => s.agent)
+  modes.mark(running)
+  if (running.length) lonely.remove()
+  else if (!lonely.isConnected) $('agents').append(lonely)
+  // 断线条只说正在用的那台，别的看组头。第一次在连的，空着的屏上会说
+  offline.hidden = machine.state === 'on' || (machine.state === 'joining' && !current.booted)
+  offline.querySelector('span')!.textContent = lost(current)
+  places.mark()
+  dress()
+  if (!sessions.empty || (!current.booted && (current.on || !current.id))) empty.hide()
+  else if (machine.state === 'joining') empty.show((!current.booted && machine.text) || `正在连接 ${machine.label}`)
+  else if (machine.state === 'off') empty.show(`没连上 ${machine.label}`)
   else if (sessions.workspace) empty.show('这个工作台里没有打开的终端', '新终端')
-  else empty.show('还没有工作台，先添加一个文件夹', '添加工作台')
+  else empty.show(`${alone ? '' : `${machine.label} 上`}还没有工作台，先添加一个文件夹`, '添加工作台')
+}
+
+function lost({ machine: { label, text } }: Station) {
+  const why = text || '连接已断开，终端都已结束。'
+  return fleet.alone || why.includes(label) ? why : `${label}：${why}`
+}
+
+/** 机器的颜色和标记。没变就不碰，免得一直重画 */
+let dressed = ''
+function dress() {
+  const { current, alone, shown } = fleet
+  const now = JSON.stringify([current.id, ...shown.map(({ machine: m }) => [m.id, m.label, m.look, m.state])])
+  if (now === dressed) return
+  dressed = now
+  const { look } = current.machine, file = preview.machine === undefined ? undefined : fleet.get(preview.machine)
+  setLook(terms, look)
+  setLook($('tabs'), look)
+  empty.look = look
+  setLook(preview.el, file?.machine.look ?? 0)
+  preview.mark(file && !alone ? machineTag(file.machine) : undefined)
+  adder.mark()
 }
 
 /** 侧栏切到「智能体」或「文件夹」 */
-function setMode(agents: boolean) {
-  showAgents = agents
-  modes.show(agents)
-  $('agents').hidden = !agents
-  $('trees').hidden = agents
-  if (!agents) sidebar.reveal()
+function setMode(on: boolean) {
+  showAgents = on
+  modes.show(on)
+  $('agents').hidden = !on
+  $('trees').hidden = on
   refresh()
+  if (!on) fleet.current.sidebar.reveal()
 }
-modes.onPick = (agents) => { setMode(agents); bridge.send('shell:sidebar', { agents }) }
-agentList.onAgent = activate
-agentList.onWorkspace = show
+modes.onPick = (on) => { setMode(on); bridge.send('shell:sidebar', { agents: on }) }
 
-sidebar.onSwitch = (ws, root) => {
-  sessions.show(ws)
-  if (root) treeKeys.release() // 切工作台多半是要用它的终端
-}
-sidebar.onTerminal = (ws, dir) => void sessions.openIn(ws, dir)
-sidebar.onFile = (path) => void preview.open(path)
-preview.onClose = () => sessions.active?.view.term.focus()
-preview.onUnsaved = (path) => bridge.send('shell:unsaved', { path }) // 退出前外壳要问
-preview.onWidth = (w) => bridge.send('shell:preview', { w })
-sidebar.onRemove = async (ws) => {
-  const busy = sessions.list.filter((s) => s.ws === ws && s.busy).length
-  const detail = `里面还有 ${busy} 个终端在运行程序，会一起结束。文件夹不会删。`
-  if (!busy || await ask({ title: `要移除工作台「${base(ws)}」吗？`, detail, yes: '移除' })) bridge.send('shell:remove', { path: ws })
-}
-/** 目录树右键 */
-const menu = new ContextMenu()
-const treeKeys = new TreeKeys($('trees'), {
-  copy: (node) => attempt(copy(node.path)),
-  paste: (node) => attempt(paste(node.dir ? node : node.parent!)), // 选中文件就粘贴到它旁边
-  undo: () => attempt(bridge.call('shell:undo')),
-})
-sidebar.onSelect = (node) => treeKeys.select(node)
-bridge.on('state', ({ undo }) => { treeKeys.available = undo })
-const attempt = (p: Promise<unknown>) => void p.catch((e: Error) => tell('没有做成', e.message))
-let copying: Promise<unknown> = Promise.resolve()
-const copy = (path: string) => (copying = bridge.call('shell:copy', { path }))
-async function paste(dir: TreeNode) {
-  await copying.catch(() => {}) // 刚按完复制就粘贴，等它放进剪贴板
-  const { parent } = dir
-  const to = await bridge.call<string>('shell:paste', { path: dir.path, beside: parent?.path ?? '' })
-  ;(parent && to === parent.path ? parent : dir).refresh()
-  treeKeys.arm()
-}
-/** 从资源管理器拖进来的，复制到指着的文件夹里 */
-const fileDrop = new FileDrop($('trees'), () => sidebar.root)
-bridge.on('dropped', ({ files }) => { const dir = fileDrop.take(); if (dir) attempt(receive(dir, files)) })
-async function receive(dir: TreeNode, files: string[]) {
-  const [first] = await bridge.call<string[]>('shell:drop', { path: dir.path, files })
-  dir.refresh(first)
-  treeKeys.arm()
-}
-/** 目录树里的一行拖进终端，填上相对路径，接着就能打字 */
-new PathDrag($('trees'), $('terms'), {
-  label: (node) => (sessions.active ? quote(relative(sessions.active.cwd, node.path)) : ''),
-  drop: (node) => attempt(insertPath(node.path)),
-})
-async function insertPath(path: string) {
-  const s = sessions.active
-  if (!s) return
-  treeKeys.release()
-  s.view.term.focus()
-  const [now] = await bridge.call<{ cwd?: string }[]>('info', { sids: [s.sid] }) // 记着的目录可能晚一两秒，现问一次
-  if (sessions.list.includes(s)) s.view.term.paste(`${quote(relative(now?.cwd ?? s.cwd, path))} `)
-}
-function create(dir: TreeNode, folder: boolean) {
-  const naming = new NameInput(folder, async (name, entered) => {
-    const path = await bridge.call<string>('shell:create', { path: dir.path, name, folder })
-    dir.refresh(path)
-    treeKeys.arm()
-    if (entered && !folder) void preview.open(path, '', true) // 点了别处的，不去抢
-  }, () => sessions.active?.view.term.focus())
-  dir.insert(naming.el)
-  naming.focus()
-}
-async function remove({ path, dir }: TreeNode) {
-  const detail = '会先移到临时目录放 30 天，在左侧按 ' + keyName('Z') + ' 可以恢复。'
-  if (!await ask({ title: `要删除「${base(path)}」${dir ? '和里面的所有内容' : ''}吗？`, detail, yes: '删除', danger: true })) return
-  await bridge.call('shell:delete', { path })
-  treeKeys.arm()
-}
-sidebar.onMenu = (node, root, e) => {
-  const { path, dir } = node
-  menu.open([
-    dir ? [['newFile', '新建文件', () => create(node, false)], ['newFolder', '新建文件夹', () => create(node, true)]] : [],
-    [['copy', '复制', () => attempt(copy(path))], ['path', '复制路径', () => attempt(Clipboard.SetText(path))], ...(dir ? [['paste', '粘贴', () => attempt(paste(node))] as MenuItem] : [])],
-    [
-      ...(dir && !root ? [['workspace', '新开为工作台', () => attempt(addWorkspace(path))] as MenuItem] : []),
-      ...(shell.host ? [] : [['reveal', `在${FILE_MANAGER}中打开`, () => attempt(bridge.call('shell:reveal', { path, folder: dir }))] as MenuItem]), // 别的机器上的，这台电脑打不开
-    ],
-    root ? [] : [['trash', '删除', () => attempt(remove(node)), true]],
-  ], e, node.row)
-}
 $('sidebar').addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() })
 // 按在侧栏空白处、拖窗口的边，都不抢终端的焦点
 $('body').addEventListener('mousedown', (e) => { if (!(e.target as Element).closest('#terms, .preview, input')) e.preventDefault() })
 
-// 外壳据此判断提醒要不要弹：正看着的会话不弹。也据此记住当前工作台
-const view = () => bridge.send('shell:view', { sid: sessions.active?.sid ?? 0, ws: sessions.workspace, focused: document.hasFocus() })
-sessions.onActivate = () => { view(); refresh() }
+// 外壳据此判断提醒要不要弹：正看着的会话不弹。也据此记住当前是哪台、哪个工作台
+function view() {
+  const { current } = fleet
+  bridge.send('shell:view', { at: current.id, sid: current.sessions.active?.sid ?? 0, ws: current.home, focused: document.hasFocus() })
+}
 addEventListener('focus', () => {
-  if (!(document.activeElement instanceof HTMLInputElement) && !preview.focused) sessions.active?.view.term.focus()
+  if (!(document.activeElement instanceof HTMLInputElement) && !preview.focused) fleet.focus()
   preview.sync() // /mnt 下的文件变了没有通知，回来时看一眼
   view()
 })
 addEventListener('blur', view)
-// 终端自己发的应答（焦点、光标位置）以 ESC [ 开头，不算用户操作
-sessions.onInput = (s, d) => { if (s.alert && !/^\x1b[[\]P]/.test(d)) { s.alert = undefined; bridge.send('shell:seen', { sid: s.sid }) } }
 
 addEventListener('keydown', (e) => {
   const run = (fn: () => void) => { e.preventDefault(); fn() }
+  const { sessions } = fleet.current
   if (e.ctrlKey && e.key === 'Tab') run(() => sessions.cycle(e.shiftKey ? -1 : 1))
   else if (tabCommand(e) && e.code === 'KeyT') run(newTerminal)
   else if (tabCommand(e) && e.code === 'KeyW') run(() => sessions.active && void sessions.close(sessions.active))
 })
 
-let shell = { selftest: '', started: 0, workspace: '', agents: false, previewWidth: 0, open: undefined as string[] | null | undefined, host: '' }
-bridge.on('shell', (e) => { shell = { ...shell, ...e }; document.title = shell.host ? `Deck — ${shell.host}` : 'Deck'; setMode(shell.agents); preview.resize(shell.previewWidth) })
-bridge.on('workspaces', ({ list }) => {
-  const at = workspaces.indexOf(sessions.workspace)
-  workspaces = list
-  sidebar.set(list)
-  sessions.keep(list)
-  // 当前的被移除了，换到它旁边那个
-  if (at >= 0 && !list.includes(sessions.workspace)) show(list[Math.min(at, list.length - 1)] ?? '')
-  refresh()
+bridge.on('shell', (e) => {
+  shell = e
+  wanting.push(...e.open ?? [])
+  fleet.start(e.current ?? '', e.workspace)
+  setMode(e.agents)
+  preview.resize(e.previewWidth)
 })
-bridge.on('state', (s) => { connected = s.connected; refresh() })
-bridge.on('open', ({ path }) => void openPath(path))
+bridge.on('open', ({ at = '', path }) => {
+  const s = fleet.get(at)
+  if (s?.booted) void openPath(s, path)
+  else wanting.push({ at, path })
+})
 bridge.on('new', newTerminal)
-const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))
-bridge.on('enter', () => entrance.play())
 bridge.on('activate', ({ sid }) => activate(sid))
 bridge.on('tell', ({ title, text }) => void tell(title, text))
-/** 第几次连上。又断了、又连上了，前一次没做完的就不做了 */
-let turn = 0
-const lost = offline.querySelector('span')!, ENDED = lost.textContent
-bridge.on('bridge-exit', ({ text }) => {
-  turn++
-  connected = false
-  lost.textContent = text || ENDED
-  offline.hidden = false
-  refresh()
-})
-offline.querySelector('button')!.onclick = () => bridge.send('shell:reconnect')
-
-bridge.on('ready', async ({ keep, fresh, sessions: kept }) => {
-  const mine = ++turn
-  offline.hidden = true
-  if (booted) watch.renewAll()
-  if (booted && (!keep || fresh)) return sessions.reopen()
-  if (keep) await sessions.adopt(kept ?? []) // 先接回来再切工作台，不然会以为里面没有终端，多开一个
-  if (booted || mine !== turn) return
-  booted = true
-  for (const dir of shell.open ?? []) await openPath(dir)
-  const last = workspaces.includes(shell.workspace) ? shell.workspace : workspaces[0]
-  if (!sessions.workspace && last) show(last)
-  refresh()
-  if (shell.selftest) return runSelfTest(shell.selftest, bridge, sessions, shell.started, addWorkspace)
-})
-sessions.render()
+const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))
+bridge.on('enter', () => entrance.play())
+offline.querySelector('button')!.onclick = () => reconnect(fleet.current)
+fleet.current.sessions.render()

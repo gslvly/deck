@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -20,7 +23,10 @@ type Transfer struct {
 	clip     FileClipboard
 	site     Site
 	bridge   *Bridge
+	shell    Remote // 在那头跑 tar，和别的机器直接传文件
 	onChange func()
+	// 先在这台电脑上占个位置，要用时再下载，见 Courier.Promise；文件本来就读得到的是空的
+	promise func(real string, folder bool) (here string, fill func(context.Context, *Job) error, err error)
 
 	mu    sync.Mutex // 一件一件做：前一件没完就按撤销，等它完了再撤
 	undos []undo
@@ -32,11 +38,15 @@ type Transfer struct {
 // copied 是最近一次复制：file 是放进剪贴板的路径，path 是在目录树里点的那个，可能是链接。
 type copied struct{ file, path string }
 
-// undo 是一步可以撤销的操作：放回删掉的，或者拿走新建、粘贴出来的。
+// undo 是一步可以撤销的操作：放回删掉的，拿走新建、粘贴出来的，或者把移走的移回去。
 type undo struct {
 	deleted []trashed
 	made    []string
+	moved   []moved
 }
+
+// moved 是一个移走的文件：原来在哪，现在在哪。
+type moved struct{ from, to string }
 
 // trashed 是一个删掉的文件：原来在哪，现在在临时目录的哪里。
 type trashed struct {
@@ -46,8 +56,8 @@ type trashed struct {
 
 // Copy 把一个文件或文件夹放进剪贴板。Windows 程序读不了 WSL 里的符号链接，放哪个路径由 WSL 端定。
 func (t *Transfer) Copy(path string) error {
-	var real string
-	if err := t.call("clip", map[string]any{"path": path}, &real); err != nil {
+	real, err := t.real(path)
+	if err != nil {
 		return err
 	}
 	file, err := t.site.ToDesktop(real)
@@ -112,6 +122,61 @@ func (t *Transfer) copyInto(dir string, srcs []string) ([]string, error) {
 	return made.Paths, nil
 }
 
+// Move 把同一台上的 src 移到 dir 里，返回移过去以后的路径。不覆盖重名的。
+func (t *Transfer) Move(dir, src string) ([]string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	paths, err := t.move(dir, src)
+	if err == nil {
+		t.remember(undo{moved: []moved{{src, paths[0]}}})
+	}
+	return paths, err
+}
+
+func (t *Transfer) move(dir, src string) ([]string, error) {
+	var made struct{ Paths []string }
+	err := t.call("move", map[string]any{"path": dir, "srcs": []string{src}}, &made)
+	if err != nil && strings.HasPrefix(err.Error(), "unknown method") { // 服务器上的终端开着时，常驻的那个不会换
+		err = errors.New("那台上跑着的 deck 还是旧的。把它的终端都关掉，断开再连上，就会换成新的")
+	}
+	if err == nil && len(made.Paths) != 1 {
+		err = errors.New("没有移过去")
+	}
+	return made.Paths, err
+}
+
+// Duplicate 把同一台上的 src 复制一份到 dir 里。
+func (t *Transfer) Duplicate(dir, src string) ([]string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.copyInto(dir, []string{src})
+}
+
+// Receive 把另一台机器上的 src 传过来，放到 dir 里。传的时候不占着，别的事照做。
+func (t *Transfer) Receive(from *Transfer, src, dir string, job *Job) ([]string, error) {
+	real, err := from.real(src)
+	if err != nil {
+		return nil, err
+	}
+	var stage string
+	if err := t.call("stage", nil, &stage); err != nil {
+		return nil, err
+	}
+	there, err := ferry(job.ctx, from.shell, t.shell, real, stage, from.site.Modes(real), job)
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.copyInto(dir, []string{there})
+}
+
+// real 是交给别处读的路径：是链接就换成它指向的，名字不变，见 WSL 端的 ForClipboard。
+func (t *Transfer) real(path string) (real string, err error) {
+	err = t.call("clip", map[string]any{"path": path}, &real)
+	return real, err
+}
+
 // Create 在 dir 里新建一个空文件或文件夹，返回它的路径。
 func (t *Transfer) Create(dir, name string, folder bool) (string, error) {
 	t.mu.Lock()
@@ -138,7 +203,7 @@ func (t *Transfer) Delete(path string) error {
 
 func (t *Transfer) CanUndo() bool { return t.left.Load() > 0 }
 
-// Undo 撤销最近一次新建、粘贴或删除；没有可撤的就什么也不做。
+// Undo 撤销最近一次新建、粘贴、移动或删除；没有可撤的就什么也不做。
 // 撤不了的不再留着，免得挡住更早的；只有 WSL 断开时留着，连上还能再撤。
 func (t *Transfer) Undo() error {
 	t.mu.Lock()
@@ -152,6 +217,10 @@ func (t *Transfer) Undo() error {
 	for _, item := range last.deleted {
 		var to string
 		err = errors.Join(err, t.call("restore", map[string]any{"path": item.Path, "trash": item.Trash}, &to))
+	}
+	for _, item := range last.moved {
+		_, back := t.move(path.Dir(item.from), item.to)
+		err = errors.Join(err, back)
 	}
 	if len(last.made) > 0 {
 		// 可能已经改过，也是移到临时目录，不直接删

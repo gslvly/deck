@@ -16,6 +16,8 @@ export class EmptyScreen {
   private button = el('button', 'key')
   private stage?: Stage
   private weave = new Weave()
+  /** 正在用的那台机器的外观 */
+  look = 0
   private bend = new Spring(0, 15, 0.14)
   private bendAt = 0
   private reach = 0
@@ -36,9 +38,11 @@ export class EmptyScreen {
     host.onpointerleave = () => { this.bend.target = 0 }
   }
 
-  show(text: string, action: string) {
+  /** action 是按钮上的字，没有就不给按钮 */
+  show(text: string, action = '') {
     this.text.textContent = text
-    this.button.replaceChildren(icon('add'), action)
+    if (action && this.button.textContent !== action) this.button.replaceChildren(icon('add'), action)
+    this.button.hidden = !action
     if (!this.host.hidden) return
     this.host.hidden = false
     this.reach = 0
@@ -68,7 +72,7 @@ export class EmptyScreen {
     if (this.host.hidden || !this.stage) return false
     this.loop.rest = document.hasFocus() ? 0 : 30
     this.awake -= dt
-    this.weave.sync([1, 2, 3].map((id) => ({ id, kind: 'busy', quiet: this.awake <= 0 })))
+    this.weave.sync([1, 2, 3].map((id) => ({ id, kind: 'busy', quiet: this.awake <= 0, look: this.look })))
     this.time = (this.time + dt) % LAP
     this.reach = Math.min(this.reach + dt * 1900, 1e5)
     for (const id of [1, 2, 3]) this.weave.feed(id, 6) // 轻轻地摆

@@ -11,15 +11,14 @@ type Windows struct {
 	main     *application.WebviewWindow
 	dock     *Dock
 	settings *Settings
-	title    string
 	home     string // 选密钥文件从这里面的 .ssh 开始
 	enter    func() // 告诉页面主窗口打开了
 }
 
-func NewWindows(app *application.App, settings *Settings, title string, row int, hidden bool) *Windows {
-	w := &Windows{app: app, settings: settings, title: title}
+func NewWindows(app *application.App, settings *Settings, hidden bool) *Windows {
+	w := &Windows{app: app, settings: settings}
 	w.main = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "main", Title: title, Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
+		Name: "main", Title: "Deck", Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
 		BackgroundColour: bodyColour,
 		Mac: application.MacWindow{
 			TitleBar:                     application.MacTitleBarHiddenInset, // 标题栏是页面画的，只留系统的三个按钮
@@ -27,7 +26,7 @@ func NewWindows(app *application.App, settings *Settings, title string, row int,
 			DisableEscapeExitsFullscreen: true, // Esc 是给智能体用的
 		},
 	})
-	w.dock = NewDock(app, settings, row)
+	w.dock = NewDock(app, settings)
 	return w
 }
 
@@ -37,7 +36,7 @@ func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		w.main.Hide()
-		hub.sessions.Blur()
+		hub.Blur()
 	})
 	w.main.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		hub.Dropped(e.Context().DroppedFiles())
@@ -69,7 +68,7 @@ func (w *Windows) Connect(hub *Hub, auto *AutoStart) {
 	menu.Add("退出").OnClick(func(*application.Context) { w.app.Quit() })
 	tray := w.app.SystemTray.New()
 	tray.SetIcon(iconPNG).SetMenu(menu)
-	tray.SetTooltip(w.title)
+	tray.SetTooltip("Deck")
 
 	hub.SetBar(!w.settings.Get().HideDock) // 程序还没跑起来，这时问不了有没有全屏
 	go w.dock.Watch(func() { w.updateBar(hub); hub.CheckFocus() })

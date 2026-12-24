@@ -77,9 +77,9 @@ func TestQuietWhileWaiting(t *testing.T) {
 
 func TestDataSid(t *testing.T) {
 	for line, want := range map[string]int{
-		`{"t":"data","sid":7,"d":"x"}`: 7, `{"t":"data","sid":120,"d":"9"}`: 120, `{"t":"data"}`: 0, `{"t":"exit","sid":7}`: 0,
+		`{"t":"data","sid":7,"d":"x"}`: 7, `{"t":"data","sid":120,"d":"9"}`: 120, `{"t":"data"}`: 0, `{"t":"exit","sid":7}`: 7,
 	} {
-		if got := dataSid([]byte(line)); got != want {
+		if got := readSid([]byte(line)); got != want {
 			t.Errorf("%s 取出 %d，应为 %d", line, got, want)
 		}
 	}
@@ -87,17 +87,17 @@ func TestDataSid(t *testing.T) {
 
 // 从 bridge 来的输出、从页面来的按键，都要记到
 func TestHubActivity(t *testing.T) {
-	h := NewHub(program(func() *exec.Cmd { return exec.Command("true") }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
-	h.sessions.Add(3, "/w", "/w")
-	h.sessions.Update([]SessionInfo{{Sid: 3, Alive: true, Fg: "claude", Busy: true}})
-	quiet := func() bool { return h.sessions.List()[0].Quiet }
+	h, m := newHub(program(func() *exec.Cmd { return exec.Command("true") }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	m.sessions.Add(3, "/w", "/w")
+	m.sessions.Update([]SessionInfo{{Sid: 3, Alive: true, Fg: "claude", Busy: true}})
+	quiet := func() bool { return m.sessions.List()[0].Quiet }
 	h.FromMain([]byte(`{"m":"write","sid":3,"d":"x"}`))
-	h.fromBridge([]byte(`{"t":"data","sid":3,"d":"x"}`))
+	m.fromBridge([]byte(`{"t":"data","sid":3,"d":"x"}`))
 	if !quiet() {
 		t.Fatal("回显把它叫醒了")
 	}
-	h.sessions.list[0].typed = time.Time{}
-	h.fromBridge([]byte(`{"t":"data","sid":3,"d":"output"}`))
+	m.sessions.list[0].typed = time.Time{}
+	m.fromBridge([]byte(`{"t":"data","sid":3,"d":"output"}`))
 	if quiet() {
 		t.Fatal("有输出还安静着")
 	}

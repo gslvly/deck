@@ -46,6 +46,8 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 		b.slow(out, req.ID, func() (any, error) { return createIn(home, req.Path, req.Name, req.Folder) })
 	case "copy":
 		b.slow(out, req.ID, func() (any, error) { return putInto(home, req.Srcs, req.Path, b.trash.PutStaged) })
+	case "move":
+		b.slow(out, req.ID, func() (any, error) { return moveInto(home, req.Srcs, req.Path) })
 	case "stage":
 		b.slow(out, req.ID, func() (any, error) { return b.trash.Stage() })
 	case "clip":

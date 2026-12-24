@@ -21,6 +21,7 @@ type Server struct {
 	User    string `json:"user"`
 	Key     string `json:"key,omitempty"`     // 密钥文件；空的就是用密码
 	HostKey string `json:"hostKey,omitempty"` // 用户认过的主机公钥，写法和 authorized_keys 一样
+	Look    int    `json:"look,omitempty"`    // 外观编号，见 Looks
 }
 
 func (s Server) address() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
@@ -55,7 +56,7 @@ func (s Server) check() (Server, error) {
 	return s, nil
 }
 
-// Servers 是添加过的服务器，存在一个文件里。每台服务器一个 Deck 进程，都会改它，所以每次现读。
+// Servers 是添加过的服务器，存在一个文件里，每次现读。
 type Servers struct {
 	path string
 	mu   sync.Mutex

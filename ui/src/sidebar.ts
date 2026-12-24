@@ -1,4 +1,4 @@
-// 侧栏「文件夹」模式：每个工作台一棵目录树。只管显示和报告点击
+// 侧栏「文件夹」模式里的一台机器：每个工作台一棵目录树。只管显示和报告点击
 import type { SessionState } from './bridge'
 import { iconButton } from './icons'
 import { base, el, parentHint, urgent } from './label'
@@ -18,7 +18,7 @@ export class Sidebar {
   private items = new Map<string, Item>()
   private current = ''
 
-  constructor(private host: HTMLElement, private watch: DirWatch, private list: (path: string) => Promise<Entry[]>) {}
+  constructor(private host: HTMLElement, private machine: string, private watch: DirWatch, private list: (path: string) => Promise<Entry[]>) {}
 
   set(paths: string[]) {
     for (const [path, { tree }] of this.items) {
@@ -44,7 +44,7 @@ export class Sidebar {
   /** 把当前工作台滚到看得见的地方 */
   reveal() { this.items.get(this.current)?.tree.row.scrollIntoView({ block: 'nearest' }) }
 
-  /** 标出当前工作台，和每个工作台里要处理的事 */
+  /** 标出当前工作台，和每个工作台里要处理的事。没在用这台时 current 是空的 */
   mark(current: string, sessions: Pick<SessionState, 'ws' | 'alert' | 'run' | 'quiet'>[]) {
     for (const [path, { tree, dot }] of this.items) {
       const kind = urgent(sessions.filter((s) => s.ws === path))
@@ -59,6 +59,7 @@ export class Sidebar {
 
   private create(path: string): Item {
     const tree = new TreeNode({
+      machine: this.machine,
       watch: this.watch,
       list: this.list,
       onTerminal: (dir) => this.onTerminal(path, dir),

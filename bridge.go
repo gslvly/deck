@@ -24,6 +24,7 @@ type Bridge struct {
 
 	mu      sync.Mutex
 	run     *bridgeRun
+	closed  bool   // 这台断开了，不再起
 	ready   []byte // 这次运行的 ready 事件，页面后连上时补发
 	waiting map[string]func(json.RawMessage, error)
 	nextID  int
@@ -32,8 +33,11 @@ type Bridge struct {
 // bridgeRun 是一次运行，进程退出时 done 关闭。
 type bridgeRun struct {
 	input chan []byte
+	leave chan struct{} // 关闭：写完已经排着的就收摊
 	done  chan struct{}
 }
+
+const leaveWait = 2 * time.Second // 收摊最多等这么久，网络卡死时不能一直挂着
 
 func NewBridge(launch Launch, onLine func([]byte), onExit func(reason string)) *Bridge {
 	return &Bridge{launch: launch, onLine: onLine, onExit: onExit, waiting: map[string]func(json.RawMessage, error){}}
@@ -43,7 +47,7 @@ func NewBridge(launch Launch, onLine func([]byte), onExit func(reason string)) *
 func (b *Bridge) Start() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.run != nil {
+	if b.run != nil || b.closed {
 		return nil
 	}
 	said := &tail{}
@@ -51,15 +55,35 @@ func (b *Bridge) Start() error {
 	if err != nil {
 		return err
 	}
-	run := &bridgeRun{input: make(chan []byte, 1024), done: make(chan struct{})}
+	run := &bridgeRun{input: make(chan []byte, 1024), leave: make(chan struct{}), done: make(chan struct{})}
 	b.run = run
-	go run.write(p.In)
+	go run.write(p)
 	go func() {
 		readFrames(p.Out, b.handle)
 		_ = p.Wait()
 		b.ended(run, said.String())
 	}()
 	return nil
+}
+
+// Close 断开，以后也不再起。前面发的先送完：刚关掉的终端，那头要知道。
+func (b *Bridge) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.closed && b.run != nil {
+		close(b.run.leave)
+	}
+	b.closed = true
+}
+
+// Wait 等这次运行结束。
+func (b *Bridge) Wait() {
+	b.mu.Lock()
+	run := b.run
+	b.mu.Unlock()
+	if run != nil {
+		<-run.done
+	}
 }
 
 // Send 发一行 JSON；没连上时丢掉。
@@ -169,14 +193,27 @@ func (b *Bridge) ended(run *bridgeRun, reason string) {
 	b.onExit(reason)
 }
 
-func (r *bridgeRun) write(w io.Writer) {
+func (r *bridgeRun) write(p *Proc) {
+	send := func(line []byte) bool {
+		_, err := p.In.Write(append(line, '\n'))
+		if err != nil {
+			log.Printf("写 bridge 失败：%v", err)
+		}
+		return err == nil
+	}
 	for {
 		select {
 		case line := <-r.input:
-			if _, err := w.Write(append(line, '\n')); err != nil {
-				log.Printf("写 bridge 失败：%v", err)
+			if !send(line) {
 				return // 进程正在退出，done 随后关闭
 			}
+		case <-r.leave:
+			defer time.AfterFunc(leaveWait, p.Kill).Stop()
+			for len(r.input) > 0 && send(<-r.input) {
+			}
+			_ = p.In.Close()
+			<-r.done
+			return
 		case <-r.done:
 			return
 		}

@@ -21,6 +21,9 @@ while read -r x; do
   *'"m":"clip"'*'/链接'*) r='"/real/夹"' ;;
   *'"m":"clip"'*) r='"/home/a b"' ;;
   *'"m":"copy"'*) r='{"paths":["/x/a"]}' ;;
+  *'"m":"move"'*'/重名'*) printf '\002{"id":"s%d","e":"已经有 重名"}\n' $n; continue ;;
+  *'"m":"move"'*'/旧的'*) printf '\002{"id":"s%d","e":"unknown method move"}\n' $n; continue ;;
+  *'"m":"move"'*) r='{"paths":["/y/b c"]}' ;;
   *'"m":"trash"'*) r='[{"path":"/x/b","trash":"/t/b"}]' ;;
   *'"m":"create"'*) r='"/x/新"' ;;
   *'"m":"restore"'*) r='"/x/b"' ;;
@@ -30,13 +33,13 @@ while read -r x; do
 done`
 	log := filepath.Join(t.TempDir(), "log")
 	main, clip := &fakeConn{}, &memClipboard{}
-	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", log) }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
-	h.files.clip, h.files.site = clip, wslSite{"Ubuntu"}
+	h, m := newHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", log) }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	m.files.clip, m.files.site = clip, wslSite{"Ubuntu"}
 	h.AttachMain(main, map[string]any{"t": "shell"})
-	if err := h.bridge.Start(); err != nil {
+	if err := m.bridge.Start(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "ready", func() bool { return h.bridge.Ready() != nil })
+	eventually(t, "ready", func() bool { return m.bridge.Ready() != nil })
 	reply := func(req, want string) {
 		t.Helper()
 		h.FromMain([]byte(req))
@@ -57,7 +60,7 @@ done`
 			t.Fatalf("没发 %s：%s", want, b)
 		}
 	}
-	if h.files.CanUndo() {
+	if m.files.CanUndo() {
 		t.Fatal("还没做过什么，不该能撤销")
 	}
 	reply(`{"id":4,"m":"shell:paste","path":"/x","beside":"/"}`, `{"id":4,"r":"/x"}`)
@@ -67,19 +70,19 @@ done`
 	// 后做的先撤
 	reply(`{"id":6,"m":"shell:undo"}`, `{"id":6,"r":null}`)
 	sent(`"m":"restore","path":"/x/b","trash":"/t/b"`)
-	if !h.files.CanUndo() {
+	if !m.files.CanUndo() {
 		t.Fatal("粘贴还能撤销")
 	}
 	// WSL 断开时撤不了，但不能丢
 	h.FromMain([]byte(`{"m":"x"}`))
 	eventually(t, "断开", func() bool { return main.has("bridge-exit") })
 	reply(`{"id":7,"m":"shell:undo"}`, `{"e":"连接已断开","id":7}`)
-	if err := h.bridge.Start(); err != nil {
+	if err := m.bridge.Start(); err != nil {
 		t.Fatal(err)
 	}
-	h.bridge.mu.Lock()
-	h.bridge.nextID = 0 // 冒充的 bridge 从头数
-	h.bridge.mu.Unlock()
+	m.bridge.mu.Lock()
+	m.bridge.nextID = 0 // 冒充的 bridge 从头数
+	m.bridge.mu.Unlock()
 	reply(`{"id":8,"m":"shell:undo"}`, `{"id":8,"r":null}`)
 	sent(`"m":"trash","srcs":["/x/a"]`)
 	// 复制文件夹后就在它上面粘贴，放到旁边
@@ -106,8 +109,22 @@ done`
 	reply(`{"id":15,"m":"shell:undo"}`, `{"id":15,"r":null}`)
 	reply(`{"id":16,"m":"shell:drop","path":"/y","files":[""]}`, `{"e":"拿不到拖进来的文件`)
 	reply(`{"id":17,"m":"shell:drop","path":"/y","files":["\\\\nas\\b"]}`, `"id":17}`)
+	// 在目录树里拖：同一台上是移动，撤销就移回去；按着 Ctrl 是复制
+	reply(`{"id":30,"m":"shell:carry","at":"","path":"/y","from":"","src":"/x/b c"}`, `{"id":30,"r":["/y/b c"]}`)
+	sent(`"m":"move","path":"/y","srcs":["/x/b c"]`)
+	reply(`{"id":31,"m":"shell:undo"}`, `{"id":31,"r":null}`)
+	sent(`"m":"move","path":"/x","srcs":["/y/b c"]`)
+	reply(`{"id":32,"m":"shell:carry","at":"","path":"/y","from":"","src":"/x/重名"}`, `{"e":"已经有 重名","id":32}`)
+	reply(`{"id":33,"m":"shell:carry","at":"","path":"/y","from":"","src":"/旧的"}`, `{"e":"那台上跑着的 deck 还是旧的`)
+	if m.files.CanUndo() {
+		t.Fatal("没移成，没什么可撤的")
+	}
+	reply(`{"id":34,"m":"shell:carry","at":"","path":"/y","from":"","src":"/x/b c","copy":true}`, `{"id":34,"r":["/x/a"]}`)
+	sent(`"m":"copy","path":"/y","srcs":["/x/b c"]`)
+	reply(`{"id":35,"m":"shell:undo"}`, `{"id":35,"r":null}`)
+	reply(`{"id":36,"m":"shell:carry","at":"没有的","path":"/y","from":"","src":"/x"}`, `{"e":"连接已断开","id":36}`)
 	// 在资源管理器中打开：路径转成 Windows 的，出错了要告诉页面
-	h.reveal = func(path string, folder bool) error {
+	m.reveal = func(path string, folder bool) error {
 		if path != `C:\d` || !folder {
 			return errors.New("打不开 " + path)
 		}
@@ -123,5 +140,5 @@ done`
 	sent(`"m":"trash","srcs":["/x/新"]`)
 	reply(`{"id":9,"m":"shell:undo"}`, `{"id":9,"r":null}`) // 没有了，什么也不做
 	h.FromMain([]byte(`{"m":"x"}`))                         // 让冒充的 bridge 自己结束，等它写完，临时目录才删得掉
-	eventually(t, "冒充的 bridge 结束", func() bool { return h.bridge.Ready() == nil })
+	eventually(t, "冒充的 bridge 结束", func() bool { return m.bridge.Ready() == nil })
 }

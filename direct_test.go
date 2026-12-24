@@ -213,7 +213,7 @@ func TestDirectCourier(t *testing.T) {
 	name := filepath.Join(from, "it's 中.bin")
 	big := bytes.Repeat([]byte("数据"), 500000)
 	writeFile(t, name, string(big))
-	there, err := c.Upload([]string{name})
+	there, err := c.Upload(context.Background(), []string{name}, nil)
 	if err != nil || readFile(there[0]) != string(big) {
 		t.Fatal(there, err)
 	}

@@ -12,7 +12,7 @@ import (
 // Options 是命令行参数。再次启动时，新进程的参数会转给已经开着的那个，也用它来解析。
 type Options struct {
 	Distro, Bridge, Selftest, Part string
-	SSH                            string // 连 SSH 主机，不连本机（WSL）
+	SSH                            string // 打开窗口，并连上这台 SSH 主机
 	Background                     bool
 	Hidden                         bool   // 只显示右下角入口，开机自启时用
 	Folder                         string // 要打开的文件夹，可以是 Windows 路径
@@ -22,10 +22,10 @@ type Options struct {
 func parseOptions(args []string) (o Options, err error) {
 	f := flag.NewFlagSet("DeckWeb", flag.ContinueOnError)
 	f.StringVar(&o.Distro, "distro", "", "WSL 发行版，不给就用 config.json 里的")
-	f.StringVar(&o.Bridge, "bridge", "", "用那头的哪个 deck，不给就用装好的")
-	f.StringVar(&o.SSH, "ssh", "", "连这台 SSH 主机，写法和 ssh 命令一样")
+	f.StringVar(&o.Bridge, "bridge", "", "用 WSL 里的哪个 deck，不给就用装好的")
+	f.StringVar(&o.SSH, "ssh", "", "打开后连上这台 SSH 主机，写法和 ssh 命令一样")
 	f.StringVar(&o.Selftest, "selftest", "", "自测：把结果写到这个文件")
-	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart、dock、places 或 remote")
+	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart、dock 或 places")
 	f.BoolVar(&o.Background, "background", false, "不抢焦点（自测用）")
 	f.BoolVar(&o.Hidden, "hidden", false, "启动后只显示右下角入口")
 	open := f.String("open", "", "要打开的文件夹，URL 编码（任务栏「最近工作台」里用的）")
@@ -41,7 +41,7 @@ func parseOptions(args []string) (o Options, err error) {
 
 // withConfig 用安装时写的 config.json 补上命令行没给的，这样直接双击、从快捷方式都能启动。
 func (o Options) withConfig(path string) (Options, error) {
-	if o.SSH != "" || o.Distro != "" && o.Bridge != "" {
+	if o.Distro != "" && o.Bridge != "" {
 		return o, nil
 	}
 	c, err := readConfig(path)
@@ -73,7 +73,7 @@ func (o Options) openCommand(exe string) string { return o.command(exe, "%V") }
 // startCommand 是登录后自动运行的命令。
 func (o Options) startCommand(exe string) string { return o.command(exe, "--hidden") }
 
-// command 拼出再次启动自己的命令，命令行给过的参数照样带上。
+// command 拼出再次启动自己的命令，命令行给过的参数照样带上。--ssh 不带：连着哪些服务器，设置里记着。
 func (o Options) command(exe, last string) string {
 	args := []string{exe}
 	if o.Distro != "" {
@@ -81,9 +81,6 @@ func (o Options) command(exe, last string) string {
 	}
 	if o.Bridge != "" {
 		args = append(args, "--bridge", o.Bridge)
-	}
-	if o.SSH != "" {
-		args = append(args, "--ssh", o.SSH)
 	}
 	if o.Selftest != "" {
 		args = append(args, "--selftest", o.Selftest, "--part", o.Part)

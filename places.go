@@ -4,27 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"slices"
 	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
 )
 
-// Places 管「在哪干活」：列出这台电脑和各台服务器，添加、修改、移除服务器，切过去。
+// Places 管「在哪干活」：列出这台电脑和各台服务器，添加、修改、移除服务器，连进窗口、断开。
 // 页面发来的 `place:` 开头的请求归它，其余的交给 Next。
 type Places struct {
-	Self    string // 这个窗口连的是哪台，空的是这台电脑
 	Here    Here
 	Home    string
 	Servers *Servers
 	Vault   Vault
 	Bundle  *Bundle
+	Looks   *Looks
 	KeyDirs func() []KeyDir
 	Pick    func() (string, error)            // 让用户选一个文件，没选是空的
-	Open    func(id string) error             // 打开连 id 的窗口，空的是连这台电脑
-	Moved   func(old, new string)             // 地址改了，跟着地址走的设置也搬过去
-	Redial  func()                            // 这个窗口连的那台改过了，重新连
+	Joined  func() []string                   // 连着哪些
+	Open    func(id string)                   // 连进窗口里，不等连上
+	Close   func(id string)                   // 断开
+	Saved   func(old, id string)              // 连上并存好了一台；修改的话 old 是改之前的
+	Styled  func(id string)                   // 名字或者外观改了
 	Reply   func(json.RawMessage, any, error) // 回应页面的请求
 	Say     func(line []byte)                 // 告诉页面进行到哪了
 	Next    func([]byte)
@@ -46,6 +48,7 @@ type placeRequest struct {
 	Server Server          `json:"server"`
 	Secret string          `json:"secret"`
 	Trust  string          `json:"trust"` // 用户刚确认过的主机公钥
+	Look   int             `json:"look"`  // place:look：换成哪种外观
 }
 
 // place 是列表里的一台。
@@ -53,6 +56,14 @@ type place struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Server
+	Joined bool `json:"joined"`
+}
+
+// host 是 ~/.ssh/config 里的一台。
+type host struct {
+	ID     string `json:"id"`
+	Look   int    `json:"look"`
+	Joined bool   `json:"joined"`
 }
 
 // connected 是试着连一次的结果：Trust 要先确认指纹，Passphrase 要先给密钥的口令，都没有就是连上了。
@@ -92,8 +103,19 @@ func (p *Places) handle(r placeRequest) (any, error) {
 	case "place:pick":
 		return p.Pick()
 	case "place:open":
-		return nil, p.Open(r.Place)
+		if r.Place != "" {
+			p.Open(r.Place)
+		}
+		return nil, nil
+	case "place:close":
+		p.Close(r.Place)
+		return nil, nil
+	case "place:look":
+		look, err := p.Looks.Set(r.Place, r.Look)
+		p.Styled(r.Place)
+		return look, err
 	case "place:remove":
+		p.Close(r.Place) // 先断开，不然它发现自己被移除了，会报连不上
 		return nil, errors.Join(p.Servers.Remove(r.Place), p.Vault.Set(r.Place, ""))
 	case "place:connect":
 		ctx, cancel := context.WithCancel(context.Background())
@@ -116,18 +138,19 @@ func (p *Places) stop() {
 }
 
 func (p *Places) list() any {
-	list := []place{}
+	joined, servers, hosts := p.Joined(), []place{}, []host{}
+	names := sshHosts(p.Home)
+	looks := p.Looks.Preview(names) // 顺便给没有外观的服务器补上
 	for _, s := range p.Servers.List() {
-		list = append(list, place{s.ID(), s.Label(), s})
+		servers = append(servers, place{s.ID(), s.Label(), s, slices.Contains(joined, s.ID())})
 	}
-	hosts := sshHosts(p.Home)
-	if hosts == nil {
-		hosts = []string{}
+	for _, id := range append(names, strays(joined, names, p.Servers)...) {
+		hosts = append(hosts, host{id, looks[id], slices.Contains(joined, id)})
 	}
-	return map[string]any{"self": p.Self, "here": p.Here, "servers": list, "hosts": hosts}
+	return map[string]any{"here": p.Here, "servers": servers, "hosts": hosts}
 }
 
-// connect 照填的试着连一次，缺 deck 就装上；都行了才存下来，再打开它的窗口。
+// connect 照填的试着连一次，缺 deck 就装上；都行了才存下来，再连进窗口里。
 func (p *Places) connect(ctx context.Context, r placeRequest) (any, error) {
 	s, err := r.Server.check()
 	if err != nil {
@@ -136,6 +159,9 @@ func (p *Places) connect(ctx context.Context, r placeRequest) (any, error) {
 	old, editing := p.Servers.Find(r.Place)
 	if s.HostKey = r.Trust; s.HostKey == "" && editing && old.address() == s.address() {
 		s.HostKey = old.HostKey
+	}
+	if !slices.Contains(lookChoices, s.Look) { // 没选就照旧；新的存下来以后再分
+		s.Look = old.Look
 	}
 	secret := r.Secret
 	if secret == "" && editing && old.Key == s.Key { // 修改时没重填，就用以前存的
@@ -170,7 +196,7 @@ func (p *Places) connect(ctx context.Context, r placeRequest) (any, error) {
 	return connected{}, p.keep(s, secret, r.Place, editing)
 }
 
-// keep 存下来，打开它的窗口；改的就是这个窗口连的那台，就在这里重新连。
+// keep 存下来，连进窗口里。
 func (p *Places) keep(s Server, secret, old string, editing bool) error {
 	id := s.ID()
 	if err := p.Vault.Set(id, secret); err != nil {
@@ -179,28 +205,16 @@ func (p *Places) keep(s Server, secret, old string, editing bool) error {
 	if err := p.Servers.Save(s, old); err != nil {
 		return err
 	}
-	if editing && old != id {
+	if !editing {
+		old = ""
+	} else if old != id {
 		_ = p.Vault.Set(old, "")
-		p.Moved(old, id)
 	}
 	p.step("open")
-	if id == p.Self {
-		p.Redial()
-		return nil
-	}
-	return p.Open(id)
+	p.Saved(old, id)
+	return nil
 }
 
 func (p *Places) step(name string) {
 	p.Say(mustJSON(map[string]any{"t": "place-step", "step": name}))
-}
-
-// moveSettings 把 dir 里跟着 old 的设置给 id 用一份，工作台不用重新添加。
-func moveSettings(name func(id string) string, old, id string) {
-	if _, err := os.Stat(name(id)); err == nil {
-		return
-	}
-	if raw, err := os.ReadFile(name(old)); err == nil {
-		_ = os.WriteFile(name(id), raw, 0o600)
-	}
 }

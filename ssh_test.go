@@ -69,9 +69,9 @@ func TestBundleInstall(t *testing.T) {
 	write(filepath.Join(bin, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 || echo Linux x86_64\n")
 	write(filepath.Join(bin, "sha256sum"), "#!/bin/sh\nshasum -a 256 \"$@\"\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	s, path := here{home}, ""
+	s := here{home}
 	connect := func() string {
-		out, _ := output(s, connectScript(path, b), nil)
+		out, _ := output(s, connectScript(b), nil)
 		return out
 	}
 	install := func() error {
@@ -103,11 +103,6 @@ func TestBundleInstall(t *testing.T) {
 	if left, _ := filepath.Glob(installed + ".new*"); len(left) != 0 {
 		t.Fatal("留下了临时文件", left)
 	}
-	path = "~/my deck"
-	write(filepath.Join(home, "my deck"), deck)
-	if got := connect(); got != "bridge --keep\n" {
-		t.Fatalf("指定的 deck：%q", got)
-	}
 }
 
 func TestSSHHosts(t *testing.T) {
@@ -132,11 +127,8 @@ func TestInstanceNames(t *testing.T) {
 	if err != nil || o.SSH != "h" {
 		t.Fatal(o, err)
 	}
-	if o, err = o.withConfig("/没有"); err != nil || o.Bridge != "" {
-		t.Fatal("连 SSH 不用 config.json", err)
-	}
-	if got := o.startCommand("D"); got != `"D" "--ssh" "h" "--hidden"` {
-		t.Fatal(got)
+	if got := o.startCommand("D"); got != `"D" "--hidden"` {
+		t.Fatal("连着哪些设置里记着，自启不用带", got)
 	}
 }
 
@@ -184,11 +176,11 @@ func TestPackUnpack(t *testing.T) {
 	_ = os.Symlink("a.sh", filepath.Join(src, "夹/链"))
 	_ = os.Symlink("b", filepath.Join(src, "到b"))
 	var buf bytes.Buffer
-	if err := pack(&buf, []string{filepath.Join(src, "夹"), filepath.Join(src, "到b")}); err != nil {
+	if err := pack(&buf, []string{filepath.Join(src, "夹"), filepath.Join(src, "到b")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw := buf.Bytes()
-	if err := unpack(bytes.NewReader(raw), dst, 100); err != nil {
+	if err := unpack(bytes.NewReader(raw), dst, 100, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dst, "1/到b")); err != nil || string(b) != "bb" {
@@ -203,7 +195,7 @@ func TestPackUnpack(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(dst, "0/夹/空")); err != nil || !st.IsDir() {
 		t.Fatal("空文件夹丢了", err)
 	}
-	if err := unpack(bytes.NewReader(raw), t.TempDir(), 3); err != errTooBig {
+	if err := unpack(bytes.NewReader(raw), t.TempDir(), 3, nil); err != errTooBig {
 		t.Fatal("超过上限该停下", err)
 	}
 }

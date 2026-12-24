@@ -12,12 +12,17 @@ type Site interface {
 	ToDesktop(path string) (string, error)
 	// FromDesktop 反过来换，有一个换不了就报错。
 	FromDesktop(files []string) ([]string, error)
+	// Modes 说那头这个文件的权限作不作数，传到别的机器上时要不要带过去。
+	Modes(path string) bool
 }
 
 // wslSite 在 WSL 里，两边的文件互相都看得到，只是叫法不同。
 type wslSite struct{ distro string }
 
 func (s wslSite) ToDesktop(p string) (string, error) { return toWindowsPath(p, s.distro), nil }
+
+// Modes：Windows 盘上的文件在 WSL 里看起来全都可执行。
+func (wslSite) Modes(p string) bool { return !onWindowsDisk(p) }
 
 func (s wslSite) FromDesktop(files []string) ([]string, error) {
 	there := make([]string, len(files))
@@ -33,6 +38,8 @@ func (s wslSite) FromDesktop(files []string) ([]string, error) {
 type localSite struct{}
 
 func (localSite) ToDesktop(p string) (string, error) { return p, nil }
+
+func (localSite) Modes(string) bool { return true }
 
 func (localSite) FromDesktop(files []string) ([]string, error) {
 	for _, p := range files {

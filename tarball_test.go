@@ -27,7 +27,7 @@ func TestUnpackStaysInside(t *testing.T) {
 		top := t.TempDir()
 		in := filepath.Join(top, "in")
 		_ = os.Mkdir(in, 0o755)
-		if err := unpack(&buf, in, 100); err == nil {
+		if err := unpack(&buf, in, 100, nil); err == nil {
 			t.Errorf("%s 没有拦住", evil[len(evil)-1].Name)
 		}
 		if _, err := os.Lstat(filepath.Join(top, "out")); err == nil {

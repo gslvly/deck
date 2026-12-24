@@ -8,19 +8,22 @@ import (
 )
 
 // Link 管经 SSH 连着的那头：断开后终端还在不在、要不要自动重连、重新连上时怎么对上。
-// 本机和 WSL 的 bridge 断了终端就没了，Host 是空的，这里只负责说一声。
+// 本机和 WSL 的 bridge 断了终端就没了，host 是空的，这里只负责说一声。
 type Link struct {
-	Host    string                  // 给人看的名字
+	ID      string                  // 哪台机器，事件里带着它
 	Install func(arch string) error // 把自带的 deck 装过去
 	Kill    func(sid int)
 	Dial    func()
-	OnText  func(event []byte) // 连接断着的时候，说明变了
+	OnText  func(event []byte) // 连接断着的时候，说明变了；event 给页面，空的就只是状态变了
 
+	slot       slot
 	sessions   *Sessions
 	workspaces *Workspaces
 	redial     Redial
 
 	mu        sync.Mutex
+	host      string         // 给人看的名字，本机是空的
+	closed    bool           // 用户断开了这台，不再连
 	hello     map[string]any // 最近一次 ready
 	up        bool           // 这一次连接收到过 ready
 	keep      bool           // 断开后终端还在那头跑着
@@ -31,6 +34,8 @@ type Link struct {
 	installed bool           // 已经装过一次，还说缺就不再装
 	taken     bool           // 被别的窗口接走了
 	offline   []byte         // 断着的时候页面要显示的，页面后连上时补发
+	text      string         // 断着的说明
+	joining   bool           // 还没连上，但是会自己接着连；不是的话要用户点「重新连接」
 }
 
 // kept 是重新连上时，那头还在的一个终端。
@@ -44,10 +49,53 @@ type kept struct {
 	} `json:"alerts"`
 }
 
-func NewLink(sessions *Sessions, workspaces *Workspaces) *Link {
-	l := &Link{sessions: sessions, workspaces: workspaces, doomed: map[int]bool{}}
-	l.redial.dial = func() { l.Dial() }
+func NewLink(id, host string, slot slot, sessions *Sessions, workspaces *Workspaces) *Link {
+	l := &Link{ID: id, slot: slot, sessions: sessions, workspaces: workspaces, host: host, doomed: map[int]bool{}, joining: true, text: connecting(host)}
+	l.redial.dial = l.dial
 	return l
+}
+
+// 几种状态，页面照着显示。
+const (
+	stateOn      = "on"
+	stateJoining = "joining"
+	stateOff     = "off"
+)
+
+// Status 是现在连得怎么样，没连上时带一句说明。
+func (l *Link) Status() (state, text string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case l.up:
+		return stateOn, ""
+	case l.joining:
+		return stateJoining, l.text
+	}
+	return stateOff, l.text
+}
+
+func (l *Link) Rename(host string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.host = host
+}
+
+// Close 以后不再连，正在等的、正在装的完了也不连。
+func (l *Link) Close() {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	l.redial.Reset()
+}
+
+func (l *Link) dial() {
+	l.mu.Lock()
+	closed := l.closed
+	l.mu.Unlock()
+	if !closed {
+		l.Dial()
+	}
 }
 
 // Ready 对上那头还在的终端和提醒，返回给页面的 ready，以及有没有用户没看到的新提醒。
@@ -142,10 +190,10 @@ func (l *Link) page(fresh bool) []byte {
 	list := []kept{}
 	if keep {
 		for _, s := range l.sessions.List() {
-			list = append(list, kept{Sid: s.Sid, Ws: s.Ws, Cwd: s.Cwd})
+			list = append(list, kept{Sid: l.slot.out(s.Sid), Ws: s.Ws, Cwd: s.Cwd})
 		}
 	}
-	hello["keep"], hello["fresh"], hello["sessions"] = keep, fresh, list
+	hello["keep"], hello["fresh"], hello["sessions"], hello["at"] = keep, fresh, list, l.ID
 	return mustJSON(hello)
 }
 
@@ -192,57 +240,77 @@ func (l *Link) Lost(reason string) []byte {
 	l.mu.Lock()
 	was, need, installed := l.up, l.need, l.installed
 	l.up, l.need = false, ""
-	keep, taken := l.keep, l.taken
+	keep, taken, host := l.keep, l.taken, l.host
 	l.mu.Unlock()
 	if !keep {
 		l.sessions.Reset()
 	}
 
-	text := "连接已断开，终端都已结束。"
+	text, joining := "连接已断开，终端都已结束。", false
 	switch {
-	case l.Host == "":
+	case host == "":
 	case taken:
-		text = "别的窗口连上了 " + l.Host + "，这里先断开了，终端还在上面跑着。"
+		text = "别处的 Deck 连上了 " + host + "，这里先断开了，终端还在上面跑着。"
 	case need != "" && installed:
-		text = "连不上 " + l.Host + "：刚装上的 deck 还是和自带的对不上。"
+		text = "连不上 " + host + "：刚装上的 deck 还是和自带的对不上。"
 	case need != "":
-		text = "正在往 " + l.Host + " 上装 deck。"
+		text, joining = "正在往 "+host+" 上装 deck。", true
 		go l.install(need)
 	case hopeless(reason):
-		text = "连不上 " + l.Host + "：" + explain(reason)
+		text = "连不上 " + host + "：" + explain(reason)
 	default:
-		text = lostText(l.Host, reason, was, keep)
+		text, joining = lostText(host, reason, was, keep), true
 		l.redial.Later()
 	}
-	return l.say(text)
+	return l.say(text, joining)
 }
 
 func (l *Link) install(arch string) {
 	err := l.Install(arch)
 	l.mu.Lock()
 	l.installed = err == nil
+	host, closed := l.host, l.closed
 	l.mu.Unlock()
-	if err != nil {
-		l.OnText(l.say("往 " + l.Host + " 上装 deck 没装成：" + err.Error()))
+	if err != nil && !closed {
+		l.OnText(l.say("往 "+host+" 上装 deck 没装成："+err.Error(), false))
 		return
 	}
-	l.Dial()
+	l.dial()
 }
 
-// Retry 是用户点了「重新连接」。
+// Retry 是用户点了「重新连接」。已经连着就什么也不做。
 func (l *Link) Retry() {
-	l.redial.Reset()
 	l.mu.Lock()
+	if l.up {
+		l.mu.Unlock()
+		return
+	}
 	l.taken, l.installed = false, false
+	l.record(connecting(l.host), true)
 	l.mu.Unlock()
-	l.Dial()
+	l.redial.Reset()
+	l.OnText(nil)
+	l.dial()
 }
 
-func (l *Link) say(text string) []byte {
+// say 记下没连上的说明，返回给页面的事件。
+func (l *Link) say(text string, joining bool) []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.offline = mustJSON(map[string]any{"t": "bridge-exit", "text": text, "kept": l.keep})
+	l.record(text, joining)
 	return l.offline
+}
+
+func (l *Link) record(text string, joining bool) {
+	l.text, l.joining = text, joining
+	l.offline = mustJSON(map[string]any{"t": "bridge-exit", "at": l.ID, "text": text, "kept": l.keep})
+}
+
+func connecting(host string) string {
+	if host == "" {
+		return "正在启动。"
+	}
+	return "正在连接 " + host + "。"
 }
 
 func lostText(host, reason string, was, keep bool) string {

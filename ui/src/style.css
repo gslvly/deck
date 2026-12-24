@@ -10,6 +10,9 @@ body { display: flex; flex-direction: column; }
 .screen.asking::before { opacity: 1; }
 .screen.asking:not(.quiet)::before { animation: breathe 2.4s steps(9) infinite alternate; }
 
+/* 有好几台机器时，屏的左上角镶一圈那台的光，切过去就换颜色，免得打错地方 */
+.screen.dyed::after { content: ''; position: absolute; z-index: 2; inset: 0; padding: 1.5px; border-radius: inherit; corner-shape: inherit; background: radial-gradient(70% 90% at 0 0, var(--m), color-mix(in srgb, var(--m2) 70%, transparent) 45%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+
 #terms { flex: 1; min-width: 0; overflow: hidden; }
 .term { position: absolute; inset: 11px 3px 7px 14px; visibility: hidden; }
 .term.active { visibility: visible; }
@@ -42,7 +45,7 @@ dialog p { margin-top: 8px; color: var(--dim); line-height: 1.65; white-space: p
 dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 dialog .key { min-width: 80px; height: 32px; }
 
-#terms.dropping::after { content: ''; position: absolute; inset: 6px; border-radius: 12px; background: color-mix(in srgb, var(--cool) 9%, transparent); box-shadow: inset 0 0 0 1.5px var(--cool), inset 0 0 40px color-mix(in srgb, var(--cool) 22%, transparent); pointer-events: none; animation: fade .18s; }
+#terms.dropping::after { content: ''; padding: 0; mask: none; position: absolute; inset: 6px; border-radius: 12px; background: color-mix(in srgb, var(--cool) 9%, transparent); box-shadow: inset 0 0 0 1.5px var(--cool), inset 0 0 40px color-mix(in srgb, var(--cool) 22%, transparent); pointer-events: none; animation: fade .18s; }
 .drag-tip { position: fixed; z-index: 10; max-width: 420px; padding: 5px 11px; border-radius: 10px; overflow: hidden; color: var(--dim); font: 12px var(--mono); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .can-drop .drag-tip { box-shadow: inset 0 0 0 1px var(--cool), 0 10px 30px -8px var(--cool); color: var(--bright); }
 .dragging, .dragging * { cursor: no-drop !important; }

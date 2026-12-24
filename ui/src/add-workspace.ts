@@ -1,29 +1,42 @@
-// 「添加工作台」：点开是一个路径输入框，边打边列出匹配的文件夹
+// 「添加工作台」：点开是一个路径输入框，边打边列出匹配的文件夹。有好几台机器时，说清加到哪台
 import { iconButton } from './icons'
 import { el } from './label'
+
+/** 加到哪台。add 失败时抛出的错误直接显示给用户 */
+export interface Target {
+  id: string
+  complete(prefix: string): Promise<string[]>
+  add(path: string): Promise<void>
+  /** 标明是哪台，只有一台时没有 */
+  tag(): HTMLElement | undefined
+}
 
 export class AddWorkspace {
   readonly el = el('div', 'add')
   private button = iconButton('add', '添加工作台', { className: 'toggle' })
   private form = el('div', 'form')
+  private where = el('div', 'to')
   private input = Object.assign(el('input'), { spellcheck: false, placeholder: '文件夹路径，Tab 补全，回车添加' })
   private error = el('div', 'error')
   private list = el('div', 'matches')
   private matches: string[] = []
   private picked = -1
   private seq = 0
+  private target?: Target
 
-  /** add 失败时抛出的错误直接显示给用户 */
-  constructor(private complete: (prefix: string) => Promise<string[]>, private add: (path: string) => Promise<void>, private onClose: () => void) {
+  /** current 是正在用的那台 */
+  constructor(private current: () => Target, private onClose: () => void) {
     this.form.hidden = true
-    this.form.append(this.input, this.error, this.list)
+    this.form.append(this.where, this.input, this.error, this.list)
     this.el.append(this.button, this.form)
-    this.button.onclick = () => (this.form.hidden ? this.open() : this.close())
+    this.button.onclick = () => (this.form.hidden ? this.open(this.current()) : this.close())
     this.input.oninput = () => void this.refresh()
     this.input.onkeydown = (e) => this.key(e)
   }
 
-  open(path = '~/', error = '') {
+  open(target: Target, path = '~/', error = '') {
+    this.target = target
+    this.mark()
     this.form.hidden = false
     this.button.ariaExpanded = 'true'
     this.input.value = path
@@ -32,7 +45,18 @@ export class AddWorkspace {
     this.error.textContent = error
   }
 
+  /** 机器的样子、台数变了，重新标一下 */
+  mark() {
+    const tag = this.target?.tag()
+    this.where.hidden = !tag
+    this.where.replaceChildren(...(tag ? ['加到', tag] : []))
+  }
+
+  /** 一台机器断开了，不用再往它上面加 */
+  lost(id: string) { if (this.target?.id === id) this.close() }
+
   private close() {
+    this.target = undefined
     this.seq++
     this.form.hidden = true
     this.button.ariaExpanded = 'false'
@@ -42,7 +66,7 @@ export class AddWorkspace {
   private async refresh() {
     const seq = ++this.seq
     this.error.textContent = ''
-    const matches = this.input.value.trim() ? await this.complete(this.input.value.trim()).catch(() => []) : []
+    const matches = this.target && this.input.value.trim() ? await this.target.complete(this.input.value.trim()).catch(() => []) : []
     if (seq !== this.seq) return
     this.matches = matches
     this.picked = -1
@@ -61,10 +85,11 @@ export class AddWorkspace {
   }
 
   private async submit(path: string) {
-    if (!path) return
+    const { target } = this
+    if (!path || !target) return
     const seq = ++this.seq
     try {
-      await this.add(path)
+      await target.add(path)
       if (seq === this.seq) this.close()
     } catch (e) {
       if (seq === this.seq) this.error.textContent = (e as Error).message

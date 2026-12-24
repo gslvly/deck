@@ -8,7 +8,7 @@ import type { Box } from './light/picture'
 import { Spring } from './light/spring'
 import { keyName } from './platform'
 
-export type TabInfo = Pick<SessionState, 'sid' | 'cwd' | 'fg' | 'title' | 'run' | 'quiet' | 'alert'>
+export type TabInfo = Pick<SessionState, 'sid' | 'cwd' | 'fg' | 'title' | 'run' | 'quiet' | 'alert' | 'look'>
 interface Item { el: HTMLElement; x: number; w: number; slide: Spring; moved?: boolean }
 interface Tab extends Item { sid: number; dot: HTMLElement; name: HTMLElement }
 

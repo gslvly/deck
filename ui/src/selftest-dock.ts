@@ -7,7 +7,7 @@ import type { Session, Sessions } from './sessions'
 export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, out: Record<string, unknown>) {
   const { term } = s.view
   // 第二个标签里开 claude
-  const claude = await sessions.open('~/deck-web')
+  const claude = await sessions.open('~/deck')
   await sleep(1200)
   claude.view.term.input('claude\r')
   await until('claude 界面', () => /Claude Code/.test(text(claude)), 20000)
@@ -24,7 +24,7 @@ export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, o
   const click = (text: string) => dock(`[...document.querySelectorAll('.card button')].find((b) => b.textContent === '${text}').click()`)
   let card = 0
   bridge.on('state', (e) => { card = e.sessions.filter((x) => x.card).length })
-  const hook = (event: object) => `printf %s '${JSON.stringify(event)}' | ~/deck-web/bin/deck hook`
+  const hook = (event: object) => `printf %s '${JSON.stringify(event)}' | ~/deck/bin/deck hook`
   const approval = hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   const lines = (re: RegExp) => text(s).match(re)?.length ?? 0
 
@@ -108,6 +108,28 @@ export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, o
   await sleep(600)
   const closed = await where()
   if (opened.h <= folded.h || closing.h !== opened.h || closed.h !== folded.h) throw new Error(`入口没有平滑展开收起：${[folded, opened, closing, closed].map((b) => b.h)}`)
+  // 拖动：窗口自己跟着鼠标走，松手就停；松手时的那一下不算点击
+  const mouse = (x: number, y: number, Held: boolean) => bridge.send('test:mouse', { data: { X: x, Y: y, Held } })
+  const pointer = (type: string, x: number, buttons: number) => dock(`document.getElementById('bar').dispatchEvent(new PointerEvent('${type}', { bubbles: true, button: 0, buttons: ${buttons}, screenX: ${x}, screenY: 0 }))`)
+  mouse(1000, 900, true)
+  pointer('pointerdown', 0, 1)
+  pointer('pointermove', 10, 1)
+  await sleep(200)
+  mouse(900, 850, true)
+  await sleep(200)
+  const dragged = await where()
+  if (dragged.left - closed.left !== -100 || dragged.top - closed.top !== -50) throw new Error(`拖动时没跟着鼠标：${dragged.left - closed.left}, ${dragged.top - closed.top}`)
+  mouse(900, 850, false)
+  await sleep(100)
+  mouse(700, 700, false)
+  bar()
+  await sleep(500)
+  const dropped = await where()
+  if (dropped.left !== dragged.left || dropped.top !== dragged.top) throw new Error('松手以后入口还在动')
+  if (dropped.h !== closed.h) throw new Error('拖完松手，列表却打开了')
+  if (!dropped.movedByUser) throw new Error('拖过的位置没记住')
+  out.dragged = true
+  pointer('pointerdown', 0, 1)
   bar()
   await sleep(500)
   out.dockOpen = await where()

@@ -60,7 +60,7 @@ func TestServerCheck(t *testing.T) {
 	}
 }
 
-// newPlaces 接一个临时的，opened 记着打开过哪些窗口。
+// newPlaces 接一个临时的，opened 记着连进来过哪些。
 func newPlaces(t *testing.T) (p *Places, opened *[]string, steps *[]string) {
 	t.Helper()
 	keyring.MockInit()
@@ -70,10 +70,19 @@ func newPlaces(t *testing.T) (p *Places, opened *[]string, steps *[]string) {
 	_ = w.Close()
 	files := fstest.MapFS{"remote/deck-linux-amd64.gz": {Data: z.Bytes()}, "remote/deck-linux-arm64.gz": {Data: z.Bytes()}}
 	opened, steps = &[]string{}, &[]string{}
+	var joined []string
+	servers := &Servers{path: filepath.Join(t.TempDir(), "servers.json")}
 	p = &Places{
-		Servers: &Servers{path: filepath.Join(t.TempDir(), "servers.json")}, Vault: Vault{"test"}, Bundle: NewBundle(files), Home: t.TempDir(),
-		Open:  func(id string) error { *opened = append(*opened, id); return nil },
-		Moved: func(string, string) {}, Redial: func() { *opened = append(*opened, "重连") },
+		Servers: servers, Looks: &Looks{Servers: servers, Settings: LoadSettings(filepath.Join(t.TempDir(), "settings.json"))}, Vault: Vault{"test"}, Bundle: NewBundle(files), Home: t.TempDir(),
+		Joined: func() []string { return joined },
+		Saved: func(old, id string) {
+			joined = []string{id}
+			if old != "" {
+				id = old + " → " + id
+			}
+			*opened = append(*opened, id)
+		},
+		Close: func(id string) { *opened = append(*opened, "断开 "+id) },
 		Say: func(line []byte) {
 			var e struct{ Step string }
 			_ = json.Unmarshal(line, &e)
@@ -130,21 +139,19 @@ func TestPlacesConnect(t *testing.T) {
 	if _, err = ask(placeRequest{Server: s, Place: id}); err != nil || !reflect.DeepEqual(*steps, []string{"login", "check", "open"}) {
 		t.Fatal(*steps, err)
 	}
-	// 改的就是这个窗口连的那台：不另开窗口
-	p.Self = id
-	if _, err = ask(placeRequest{Server: s, Place: id}); err != nil || (*opened)[len(*opened)-1] != "重连" {
-		t.Fatal(*opened, err)
+	if got := (*opened)[len(*opened)-1]; got != id+" → "+id {
+		t.Fatal("要说清是改过的", got)
 	}
 	list := string(mustJSON(p.list()))
-	for _, want := range []string{`"self":"` + id, `"label":"测试机"`, `"hosts":[]`} {
+	for _, want := range []string{`"label":"测试机"`, `"look":1,"joined":true`, `"hosts":[]`} {
 		if !strings.Contains(list, want) {
 			t.Fatal(list)
 		}
 	}
 
 	// 存着的，窗口自己连得上
-	aim := target(id, p.Servers, p.Vault, p.Home)
-	if out, err := output(aim.Line, "echo 好", nil); out != "好\n" || err != nil || aim.Label != "测试机" || aim.Row != 1 {
+	aim := target(id, p.Servers, p.Vault)
+	if out, err := output(aim.Line, "echo 好", nil); out != "好\n" || err != nil || aim.Label != "测试机" {
 		t.Fatal(out, err, aim)
 	}
 	// 服务器换了钥匙：不连，编辑时说明白是变了
@@ -154,7 +161,7 @@ func TestPlacesConnect(t *testing.T) {
 	if got, err = ask(placeRequest{Server: s, Place: id}); err != nil || got.Trust == nil || !got.Trust.Changed {
 		t.Fatal(got, err)
 	}
-	if _, err := p.handle(placeRequest{Method: "place:remove", Place: id}); err != nil || len(p.Servers.List()) != 0 {
+	if _, err := p.handle(placeRequest{Method: "place:remove", Place: id}); err != nil || len(p.Servers.List()) != 0 || (*opened)[len(*opened)-1] != "断开 "+id {
 		t.Fatal(err)
 	}
 	if secret, err := p.Vault.Get(id); secret != "" || err != nil {
@@ -201,9 +208,9 @@ func TestMoveSettings(t *testing.T) {
 	dir := t.TempDir()
 	name := func(id string) string { return filepath.Join(dir, id) }
 	writeFile(t, name("旧"), "一")
-	moveSettings(name, "旧", "新")
+	moveSettings(name("旧"), name("新"))
 	writeFile(t, name("旧"), "二")
-	moveSettings(name, "旧", "新")
+	moveSettings(name("旧"), name("新"))
 	if readFile(name("新")) != "一" {
 		t.Fatal("已经有的不能盖掉")
 	}

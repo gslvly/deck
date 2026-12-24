@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -8,12 +9,22 @@ import (
 )
 
 func TestAutoStart(t *testing.T) {
-	a := &AutoStart{dir: filepath.Join(t.TempDir(), "LaunchAgents"), id: appID, command: []string{"/Users/me/a & b/Deck", "--hidden"}}
+	a := &AutoStart{dir: filepath.Join(t.TempDir(), "LaunchAgents"), command: []string{"/Users/me/a & b/Deck", "--hidden"}}
 	if err := a.Refresh(); err != nil || a.Enabled() {
 		t.Fatal("没开过，不该自己打开", err)
 	}
 	if err := a.Set(true); err != nil || !a.Enabled() {
 		t.Fatal("没打开", err)
+	}
+	old := filepath.Join(a.dir, appID+"-ssh-h.plist")
+	if err := os.WriteFile(old, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sweep(); err != nil || !a.Enabled() {
+		t.Fatal("清旧的，却把自己的清了", err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Fatal("以前给服务器写的没清掉")
 	}
 	out, err := exec.Command("plutil", "-extract", "ProgramArguments", "json", "-o", "-", a.path()).Output()
 	if got := strings.ReplaceAll(string(out), `\/`, "/"); err != nil || got != `["/Users/me/a & b/Deck","--hidden"]` {

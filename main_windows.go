@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -28,9 +30,8 @@ func main() {
 		log.Print(err)
 	}
 
-	installed := filepath.Join(filepath.Dir(exe), "config.json")
 	given := o // 写进注册表的命令只带命令行给过的，其余的以后仍从 config.json 读
-	if o, err = o.withConfig(installed); err != nil {
+	if o, err = o.withConfig(filepath.Join(filepath.Dir(exe), "config.json")); err != nil {
 		errorBox("Deck", err.Error())
 		os.Exit(1)
 	}
@@ -47,30 +48,30 @@ func main() {
 	// 主窗口藏起来后终端还要照常处理输出，不能让浏览器内核降速
 	opts.Windows.AdditionalBrowserArgs = []string{"--disable-background-timer-throttling", "--disable-renderer-backgrounding"}
 	guard := &FocusGuard{}
-	opts.Windows.WndProcInterceptor = guard.Intercept
-	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", settingsName(o.SSH))
+	var windows *Windows
+	opts.Windows.WndProcInterceptor = func(hwnd uintptr, msg uint32, wParam, lParam uintptr) (uintptr, bool) {
+		if windows != nil && (windows.move.Intercept(hwnd, msg, wParam) || windows.out.Intercept(msg)) {
+			return 0, true
+		}
+		return guard.Intercept(hwnd, msg, wParam, lParam)
+	}
+	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", settingsName(""))
 	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatal(err)
 	}
-	place := func(folder string) string { // 命令行里给的文件夹，在那头叫什么
-		if o.SSH != "" {
-			return folder
-		}
-		return folderToOpen(folder, o.Distro)
-	}
+	inWSL := func(folder string) string { return folderToOpen(folder, o.Distro) }
 
 	var hub *Hub
-	var windows *Windows
 	opts.SingleInstance = &application.SingleInstanceOptions{
-		UniqueID: "deck" + instanceSuffix(o.SSH),
+		UniqueID: "deck",
 		OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 			if len(d.Args) > 1 {
 				if again, err := parseOptions(d.Args[1:]); err == nil {
 					if again.Hidden {
 						return // 自启碰上已经开着的，不用弹窗口
 					}
-					hub.Open(place(again.Folder))
+					hub.Arrive(again, inWSL)
 				}
 			}
 			windows.ShowMain()
@@ -79,7 +80,7 @@ func main() {
 	menuRoot, startRoot := explorerRoot, autoStartRoot
 	if o.Selftest == "" {
 		letFirstFocus()
-		setAppID("Deck.Desktop" + instanceSuffix(o.SSH)) // 任务栏上固定的图标也是这个，不然会多出一个按钮
+		setAppID("Deck.Desktop") // 任务栏上固定的图标也是这个，不然会多出一个按钮
 	} else {
 		opts.SingleInstance.UniqueID = "deck-web-selftest-" + o.Part // 不能转给用户正在用的
 		menuRoot, startRoot = explorerTestRoot, autoStartTestRoot
@@ -97,14 +98,9 @@ func main() {
 	}
 	servers := &Servers{path: filepath.Join(dir, "servers.json")}
 	settings := LoadSettings(settingsPath)
-	var far Target
-	if o.SSH != "" {
-		far = target(o.SSH, servers, vault, home)
-	}
 	keepFocus()
 	app := application.New(opts)
-	windows = NewWindows(app, settings, guard, windowTitle(far.Label), far.Row, o.Background, o.Hidden)
-	bundle := NewBundle(remoteFiles)
+	windows = NewWindows(app, settings, guard, o.Background, o.Hidden)
 	launch := program(func() *exec.Cmd {
 		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
 		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
@@ -114,49 +110,41 @@ func main() {
 		hideConsole(cmd)
 		return cmd
 	})
-	if o.SSH != "" {
-		launch = far.bridge(o.Bridge, bundle)
-	}
-	hub = NewHub(launch, windows, settings)
-	hub.files.site, hub.files.clip, hub.reveal = wslSite{o.Distro}, winClipboard{}, reveal
-	if o.SSH != "" {
-		far.wire(hub, bundle, winClipboard{})
-	}
+	hub = NewHub(windows, settings)
+	clip, look := &Clipboard{FileClipboard: winClipboard{}}, reveal
 	if o.Selftest != "" {
-		hub.files.clip, hub.reveal = &memClipboard{}, revealNothing
+		clip.FileClipboard, look = &memClipboard{}, revealNothing
 	}
+	here := Here{o.Distro, "WSL"}
+	local := hub.NewMachine(About{Label: here.Name, Kind: here.Kind}, launch, settings)
+	local.files.site, local.files.clip, local.reveal = wslSite{o.Distro}, clip, look
+	local.files.shell = wslShell{o.Distro}
+	hub.lifter, windows.out.tell = windows.out, hub.Dragging
+	hub.fleet.SetHere(local)
+	garage := &Garage{Hub: hub, Servers: servers, Vault: vault, Bundle: NewBundle(remoteFiles), Looks: &Looks{Servers: servers, Settings: settings}, Clip: clip, Home: home, Dir: dir}
+	hub.fleet.Make = garage.Make
+
 	explorer := &ExplorerMenu{root: menuRoot, command: given.openCommand(exe), icon: exe}
-	auto := &AutoStart{root: startRoot, name: autoStartName + instanceSuffix(o.SSH), command: given.startCommand(exe)}
-	if o.SSH == "" {
-		if err := explorer.Refresh(); err != nil {
-			log.Printf("更新右键菜单失败：%v", err)
-		}
+	auto := &AutoStart{root: startRoot, command: given.startCommand(exe)}
+	if err := explorer.Refresh(); err != nil {
+		log.Printf("更新右键菜单失败：%v", err)
 	}
-	if err := auto.Refresh(); err != nil {
+	if err := errors.Join(auto.Sweep(), auto.Refresh()); err != nil {
 		log.Printf("更新开机自启失败：%v", err)
 	}
 	windows.Connect(hub, explorer, auto)
 
-	distro := o.Distro
-	if distro == "" { // 连着服务器的窗口也列得出这台电脑
-		c, _ := readConfig(installed)
-		distro = c.Distro
-	}
 	windows.home = home
-	places := &Places{
-		Self: o.SSH, Here: Here{distro, "WSL"}, Home: home, Servers: servers, Vault: vault, Bundle: bundle,
-		KeyDirs: func() []KeyDir {
-			return append([]KeyDir{{filepath.Join(home, ".ssh"), "Windows"}}, wslKeyDirs(`\\wsl.localhost\`+distro)...)
-		}, Pick: windows.pickFile, Open: openHost,
-		Moved: func(old, id string) {
-			moveSettings(func(id string) string { return filepath.Join(dir, settingsName(id)) }, old, id)
-		},
-		Redial: hub.link.Retry, Reply: hub.reply, Say: func(line []byte) { hub.main.Send(line) }, Next: hub.FromMain,
+	places := garage.Places(here)
+	places.Pick = windows.pickFile
+	places.KeyDirs = func() []KeyDir {
+		return append([]KeyDir{{filepath.Join(home, ".ssh"), "Windows"}}, wslKeyDirs(`\\wsl.localhost\`+o.Distro)...)
 	}
 	fromMain := places.FromMain
 	if o.Selftest != "" {
-		places.Open = openTest(o.Selftest)
-		fromMain = (&SelfTest{path: o.Selftest, windows: windows, hub: hub, explorer: explorerTest{explorer, filepath.Dir(settingsPath)}, auto: autoStartTest{auto}, next: places.FromMain}).FromMain
+		test := &SelfTest{path: o.Selftest, windows: windows, hub: hub, start: given.command, explorer: explorerTest{explorer, filepath.Dir(settingsPath)}, auto: autoStartTest{auto}, next: places.FromMain}
+		windows.move.mouse, windows.out.mouse = test.mouse, test.mouse
+		fromMain = test.FromMain
 	}
 	app.HandleStream("main", func(c *application.StreamConn) {
 		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": o.Part, "started": started.UnixMilli()})
@@ -169,12 +157,22 @@ func main() {
 		receive(c, hub.FromDock)
 	})
 
-	hub.Open(place(o.Folder))
-	if err := hub.Connect(); err != nil && o.SSH == "" {
+	hub.Restore()
+	hub.Arrive(o, inWSL)
+	if err := local.Connect(); err != nil {
 		log.Fatal(err)
 	}
 	go hub.Run()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// wslShell 在 WSL 里跑一段脚本。
+type wslShell struct{ distro string }
+
+func (s wslShell) Start(script string, said io.Writer) (*Proc, error) {
+	cmd := exec.Command("wsl.exe", "-d", s.distro, "--cd", "~", "--exec", "sh", "-c", script)
+	hideConsole(cmd)
+	return startCmd(cmd, said)
 }

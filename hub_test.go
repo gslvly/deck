@@ -40,6 +40,14 @@ func (c *fakeConn) has(part string) bool {
 	return strings.Contains(strings.Join(c.lines, "\n"), part)
 }
 
+// newHub 开一个只有本机的窗口。
+func newHub(launch Launch, desk Desktop, settings *Settings) (*Hub, *Machine) {
+	h := NewHub(desk, settings)
+	m := h.NewMachine(About{Label: "Ubuntu", Kind: "WSL"}, launch, settings)
+	h.fleet.SetHere(m)
+	return h, m
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
@@ -56,18 +64,18 @@ func TestHubSpawnSignalAnswerReconnect(t *testing.T) {
 	desk, main := &fakeDesktop{}, &fakeConn{}
 	settings := LoadSettings(filepath.Join(t.TempDir(), "settings.json"))
 	settings.Change(func(s *settingsData) { s.Workspaces = []string{"/tmp"} })
-	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", got) }), desk, settings)
-	h.Open("/early")
+	h, m := newHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", got) }), desk, settings)
+	h.Open("", "/early")
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	if !main.has(`"/early"`) {
 		t.Fatal("页面连上前要打开的目录丢了")
 	}
-	if err := h.bridge.Start(); err != nil {
+	if err := m.bridge.Start(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "ready", func() bool { return h.bridge.Ready() != nil })
+	eventually(t, "ready", func() bool { return m.bridge.Ready() != nil })
 	h.FromMain([]byte(`{"id":3,"m":"spawn","ws":"/tmp","cwd":"/tmp","cols":80,"rows":24}`))
-	eventually(t, "提醒", func() bool { l := h.sessions.List(); return len(l) == 1 && l[0].Card && l[0].Alert.Detail == "ls" })
+	eventually(t, "提醒", func() bool { l := m.sessions.List(); return len(l) == 1 && l[0].Card && l[0].Alert.Detail == "ls" })
 	if !main.has(`"id":3`) || !main.has(`"sid":7`) {
 		t.Fatalf("页面没收到 spawn 回应：%v", main.lines)
 	}
@@ -78,14 +86,14 @@ func TestHubSpawnSignalAnswerReconnect(t *testing.T) {
 	if err != nil || !strings.Contains(string(line), `"d":"1"`) {
 		t.Fatalf("允许没有写进终端：%s %v", line, err)
 	}
-	if desk.shown.Load() != 1 || desk.attention.Load() != 1 || len(h.sessions.List()) != 0 {
-		t.Fatalf("shown=%d attention=%d 会话=%v", desk.shown.Load(), desk.attention.Load(), h.sessions.List())
+	if desk.shown.Load() != 1 || desk.attention.Load() != 1 || len(m.sessions.List()) != 0 {
+		t.Fatalf("shown=%d attention=%d 会话=%v", desk.shown.Load(), desk.attention.Load(), m.sessions.List())
 	}
-	if err := h.bridge.Call("info", nil, &struct{}{}); err != errBridgeDown {
+	if err := m.bridge.Call("info", nil, &struct{}{}); err != errBridgeDown {
 		t.Fatalf("断开后应该马上报错，得到 %v", err)
 	}
 	h.FromMain([]byte(`{"m":"shell:reconnect"}`))
-	eventually(t, "重新连上", func() bool { return h.bridge.Ready() != nil })
+	eventually(t, "重新连上", func() bool { return m.bridge.Ready() != nil })
 	h.FromMain([]byte("{\"m\":\"x\"}"))
 	h.FromMain([]byte("{\"m\":\"x\"}")) // 让冒充的 bridge 自己结束
 }
@@ -142,19 +150,19 @@ func TestSessionsCards(t *testing.T) {
 }
 
 func TestHubResolved(t *testing.T) {
-	h := NewHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
-	h.sessions.Add(7, "/w", "/a")
-	alert := func() *Alert { return h.sessions.List()[0].Alert }
-	h.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"approval","tool":"Bash"}`))
+	_, m := newHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	m.sessions.Add(7, "/w", "/a")
+	alert := func() *Alert { return m.sessions.List()[0].Alert }
+	m.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"approval","tool":"Bash"}`))
 	if a := alert(); a == nil || a.Kind != kindApproval {
 		t.Fatalf("应该是待审批：%+v", a)
 	}
-	h.fromBridge([]byte(`{"t":"resolved","sid":7}`))
+	m.fromBridge([]byte(`{"t":"resolved","sid":7}`))
 	if a := alert(); a != nil {
 		t.Fatalf("已经有结果了，不该还是待审批：%+v", a)
 	}
-	h.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"done"}`))
-	h.fromBridge([]byte(`{"t":"resolved","sid":7}`))
+	m.fromBridge([]byte(`{"t":"signal","sid":7,"kind":"done"}`))
+	m.fromBridge([]byte(`{"t":"resolved","sid":7}`))
 	if a := alert(); a == nil || a.Kind != kindDone {
 		t.Fatalf("「已完成」不该被清掉：%+v", a)
 	}
@@ -195,7 +203,7 @@ func TestPlaceDock(t *testing.T) {
 		{&image.Point{X: 5000, Y: 5000}, image.Pt(100, 40), image.Rect(900, 760, 1000, 800)},
 		{nil, image.Pt(100, 2000), image.Rect(888, 0, 988, 800)},
 	} {
-		if got := placeDock(work, c.corner, 0, c.size); got != c.want {
+		if got := placeDock(work, c.corner, c.size); got != c.want {
 			t.Errorf("%v %v：得到 %v，应为 %v", c.corner, c.size, got, c.want)
 		}
 	}
@@ -203,12 +211,8 @@ func TestPlaceDock(t *testing.T) {
 
 func TestDockCanvas(t *testing.T) {
 	work := image.Rect(0, 0, 1000, 800)
-	one, two := placeDock(work, nil, 0, image.Pt(98, 42)), placeDock(work, nil, 1, image.Pt(98, 42))
-	if one.Overlaps(two) || two.Max.X != one.Max.X {
-		t.Error("几个窗口的入口叠在一起了", one, two)
-	}
-	small := dockCanvas(work, placeDock(work, nil, 0, image.Pt(98, 42)))
-	if big := dockCanvas(work, placeDock(work, nil, 0, image.Pt(360, 500))); big != small {
+	small := dockCanvas(work, placeDock(work, nil, image.Pt(98, 42)))
+	if big := dockCanvas(work, placeDock(work, nil, image.Pt(360, 500))); big != small {
 		t.Errorf("面板展开时窗口不该动：%v → %v", small, big)
 	}
 	if want := image.Pt(998, 798); small.Max != want {
@@ -233,13 +237,13 @@ func TestDockRegion(t *testing.T) {
 }
 
 func TestQuitWarning(t *testing.T) {
-	h := NewHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h, m := newHub(nil, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	if w := h.QuitWarning(); w != "" {
 		t.Fatalf("没什么会丢，却提醒了：%s", w)
 	}
 	h.FromMain([]byte(`{"m":"shell:unsaved","path":"/a/笔记.md"}`))
-	h.sessions.Add(1, "/a", "/a")
-	h.sessions.Update([]SessionInfo{{Sid: 1, Alive: true, Busy: true, Fg: "claude"}})
+	m.sessions.Add(1, "/a", "/a")
+	m.sessions.Update([]SessionInfo{{Sid: 1, Alive: true, Busy: true, Fg: "claude"}})
 	if w := h.QuitWarning(); !strings.Contains(w, "笔记.md 改了还没保存") || !strings.Contains(w, "1 个会话") {
 		t.Fatalf("提醒不全：%s", w)
 	}
@@ -258,7 +262,7 @@ func TestQuitWarning(t *testing.T) {
 
 func TestPaintedReachesDesktop(t *testing.T) {
 	desk := &fakeDesktop{}
-	h := NewHub(nil, desk, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h, _ := newHub(nil, desk, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	h.FromMain([]byte(`{"m":"shell:painted"}`))
 	if desk.painted.Load() != 1 {
 		t.Fatal("页面画好了，窗口却没收到，会白等一阵才淡入")

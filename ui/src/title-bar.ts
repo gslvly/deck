@@ -37,6 +37,8 @@ export class TitleBar {
   private bendAt = 0
   private lensOn = new Spring(0, 14)
   private lensTint: Rgb = NONE
+  /** 有好几台机器时，没在忙的地方用正在用的那台的颜色 */
+  private rest: Rgb = NONE
   private lensPower = 0
   private reach = 0
   private booting = true
@@ -69,14 +71,17 @@ export class TitleBar {
     this.wake()
   }
 
-  show({ text, state }: Summary, sessions: TabInfo[]) {
+  /** sessions 是各台机器上的，合在一起画 */
+  /** look 是正在用的那台的外观，只有一台机器时不给 */
+  show({ text, state }: Summary, sessions: TabInfo[], look?: number) {
     this.words.show(text)
     this.textEnd.target = this.words.right
     this.booting = state === 'boot'
     const threads = threadsOf(sessions)
     this.threads = new Map(threads.map((t) => [t.id, t]))
     if (this.booting) this.weave.sync([{ id: 0, kind: 'busy' }])
-    else this.weave.sync(state === 'off' ? [] : threads, state === 'off' ? 'off' : 'idle')
+    else this.weave.sync(threads, state === 'off' ? 'off' : 'idle', look)
+    this.rest = look === undefined ? NONE : tints({ id: 0, kind: 'idle', look })[0] // 别的机器在忙，光丝照样有
     this.wake()
   }
 
@@ -135,7 +140,7 @@ export class TitleBar {
     for (const id of this.glow.keys()) if (!tabs.some((t) => t.sid === id)) this.glow.delete(id)
     for (const { sid } of tabs) this.glow.set(sid, toward(this.glow.get(sid) ?? 0, this.threads.has(sid) ? 1 : 0))
     this.lensOn.target = lens ? 1 : 0
-    const thread = lens && this.threads.get(lens.sid), to = thread ? tints(thread)[0] : NONE
+    const thread = lens && this.threads.get(lens.sid), to = thread ? tints(thread)[0] : this.rest
     this.lensPower = toward(this.lensPower, thread ? 1 : 0.2)
     this.lensTint = [toward(this.lensTint[0], to[0]), toward(this.lensTint[1], to[1]), toward(this.lensTint[2], to[2])]
     return moving
@@ -143,7 +148,7 @@ export class TitleBar {
 
   private picture(): Picture {
     const { tray, tabs, lens, view } = this.tabs.picture, { w, h, buttons, left, right } = this.size, y = h / 2, text = this.textEnd.value
-    const pane = (t: { sid: number; box: Pane['box'] }): Pane => { const thread = this.threads.get(t.sid); return { box: t.box, tint: thread ? tints(thread)[0] : NONE, power: this.glow.get(t.sid) ?? 0 } }
+    const pane = (t: { sid: number; box: Pane['box'] }): Pane => { const thread = this.threads.get(t.sid); return { box: t.box, tint: thread ? tints(thread)[0] : this.rest, power: this.glow.get(t.sid) ?? 0 } }
     return {
       time: this.time, mark: { x: MARK.x, y: y - 1, r: MARK.r }, level: y, reach: this.reach - MARK.x - 2 * Math.PI * MARK.r,
       road: { text, from: tray?.x ?? text + 90, to: tray ? tray.x + tray.w : text + 90, end: w - buttons - 10 },

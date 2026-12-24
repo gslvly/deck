@@ -1,8 +1,10 @@
 // 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起。只报告用户点了什么
-import type { Alert, SessionState } from './bridge'
+import type { Alert, Machine, SessionState } from './bridge'
 import { icon, iconButton, type IconName } from './icons'
 import { el, label } from './label'
 import { lamp, light } from './lamp'
+import { setLook } from './machine/look'
+import { machineTag } from './machine/tag'
 import { scatter } from './light/dust'
 import type { Point } from './light/route'
 
@@ -21,7 +23,17 @@ function code({ tool, detail = '' }: Alert) {
   return box
 }
 
-interface Card { key: string; el: HTMLElement; dot: HTMLElement; timer?: number; stop?: () => void }
+interface Card { key: string; el: HTMLElement; dot: HTMLElement; /** 标明是哪台机器 */ from: HTMLElement; shown: string; timer?: number; stop?: () => void }
+
+/** 标上是哪台。没变就不碰，徽记不用重画 */
+function mark(card: Card, s: SessionState, m?: Machine) {
+  setLook(card.el, s.look ?? 0)
+  const now = m ? `${m.label} ${m.look} ${m.state}` : ''
+  if (now === card.shown) return
+  card.shown = now
+  card.from.hidden = !m
+  card.from.replaceChildren(...(m ? [machineTag(m)] : []))
+}
 
 export class Cards {
   onAction = (_sid: number, _a: Action, _text?: string) => {}
@@ -39,15 +51,17 @@ export class Cards {
   /** 正在滑出去的也算，窗口要等它走完再缩 */
   get size() { return this.host.childElementCount }
 
-  /** 对齐到最新状态；没变的卡片只管灯，别的不动，免得打断正在写的回复 */
-  sync(list: SessionState[]) {
+  /** 对齐到最新状态；没变的卡片只管灯和标记，别的不动，免得打断正在写的回复。只有一台机器时不标 */
+  sync(list: SessionState[], machines: Machine[]) {
     const wanted = new Map(list.filter((s) => s.card && s.alert).map((s) => [s.sid, s]))
     for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.leave(sid)
     for (const [sid, s] of wanted) {
       const key = JSON.stringify(s.alert), old = this.cards.get(sid)
-      if (old?.key === key) { light(old.dot, s); continue }
+      const machine = machines.length > 1 ? machines.find((m) => m.id === (s.at ?? '')) : undefined
+      if (old?.key === key) { light(old.dot, s); mark(old, s, machine); continue }
       this.remove(sid)
-      const dot = lamp(s), card: Card = { key, el: this.build(s, dot), dot }
+      const dot = lamp(s), from = el('div', 'from'), card: Card = { key, el: this.build(s, dot, from), dot, from, shown: '-' }
+      mark(card, s, machine)
       this.cards.set(sid, card)
       this.host.append(card.el)
       if (s.alert!.kind === 'done') this.expire(sid, card)
@@ -89,7 +103,7 @@ export class Cards {
     this.onAction(sid, 'dismiss')
   }
 
-  private build(s: SessionState, dot: HTMLElement) {
+  private build(s: SessionState, dot: HTMLElement, from: HTMLElement) {
     const a = s.alert!, approval = a.kind === 'approval'
     // 看得清在批什么才给「允许」。提问、计划、同时来的几件事不是同意不同意，只能去终端里选
     const decidable = approval && !!a.detail && a.subtype !== 'elicitation'
@@ -110,7 +124,7 @@ export class Cards {
     }
     if (decidable || !approval) button('reply', '回复', () => this.reply(s.sid, card, row))
     button('open', '查看', () => this.onAction(s.sid, 'open'), approval && !decidable)
-    card.append(dot, x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`))
+    card.append(dot, x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`), from)
     if (a.message) card.append(el('p', '', VAGUE[a.message] ?? a.message))
     if (approval) card.append(a.detail ? code(a) : el('p', 'hint', '具体内容去终端里看'))
     card.append(row)

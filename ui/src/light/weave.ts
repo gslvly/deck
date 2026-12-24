@@ -1,49 +1,54 @@
-// 把会话织成光丝：在忙的冷光、等人的暖光、做完的绿光；终端输出得越多，摆得越厉害。只管算，不管画
+// 把会话织成光丝：在忙的是那台机器的颜色、等人的暖光、做完的绿光；终端输出得越多，摆得越厉害。只管算，不管画
 import type { SessionState } from '../bridge'
+import { mix, shades } from '../machine/look.ts'
 import { LAP, type Rgb, type Strand } from './picture.ts'
 import { ease } from './spring.ts'
 
 export type Kind = 'busy' | 'approval' | 'done' | 'idle' | 'off'
 /** quiet：有一阵没动静了，静成一根线 */
-export interface Thread { id: number; kind: Kind; quiet?: boolean }
+export interface Thread { id: number; kind: Kind; quiet?: boolean; /** 在哪种外观的机器上，见 machine/look.ts */ look?: number }
 
-/** 正面、背面的颜色。在忙的有三种冷色，分得开几个会话 */
-const COOL: [Rgb, Rgb][] = [[[0.36, 0.66, 1], [0.6, 0.42, 1]], [[0.25, 0.82, 0.95], [0.28, 0.45, 1]], [[0.56, 0.5, 1], [0.88, 0.45, 0.95]]]
+/** 正面、背面的颜色。在忙的用那台机器的颜色，深浅有三种，分得开几个会话 */
 const TINTS: Record<Exclude<Kind, 'busy'>, [Rgb, Rgb]> = {
   approval: [[1, 0.62, 0.18], [1, 0.3, 0.22]],
   done: [[0.28, 0.86, 0.5], [0.15, 0.75, 0.8]],
   idle: [[0.5, 0.57, 0.68], [0.5, 0.57, 0.68]],
   off: [[0.42, 0.42, 0.45], [0.42, 0.42, 0.45]],
 }
-/** 第几种冷色，标签前面的状态灯也用它 */
-export const hue = (id: number) => id % COOL.length
-export const tints = ({ id, kind }: Thread) => (kind === 'busy' ? COOL[hue(id)]! : TINTS[kind])
+/** 第几种深浅，标签前面的状态灯也用它 */
+export const hue = (id: number) => id % 3
+export const tints = ({ id, kind, look }: Pick<Thread, 'id' | 'kind' | 'look'>): [Rgb, Rgb] => {
+  if (kind === 'busy') return shades(look ?? 0)[hue(id)]!
+  if (kind !== 'idle' || look === undefined) return TINTS[kind]
+  const [tint, shade] = shades(look)[0]!, grey = TINTS.idle[0]
+  return [mix(tint, grey, 0.25), mix(shade, grey, 0.25)]
+}
 
 /** 会话里该有光丝的：真的在运行的，和有事找人的 */
-export const threadsOf = (sessions: Pick<SessionState, 'sid' | 'run' | 'alert' | 'quiet'>[]): Thread[] =>
-  sessions.filter((s) => s.alert || s.run).map((s) => ({ id: s.sid, kind: s.alert?.kind ?? 'busy', quiet: s.quiet }))
+export const threadsOf = (sessions: (Pick<SessionState, 'sid' | 'run' | 'alert' | 'quiet'> & { look?: number })[]): Thread[] =>
+  sessions.filter((s) => s.alert || s.run).map((s) => ({ id: s.sid, kind: s.alert?.kind ?? 'busy', quiet: s.quiet, look: s.look }))
 
 /** 平时摆多少、多亮，静下来时多亮：只剩一根细线，得亮些才看得清 */
 const REST: Record<Kind, [energy: number, light: number, still: number]> = { busy: [0.2, 1, 1.9], approval: [0.32, 1.25, 2.6], done: [0, 2.1, 2.1], idle: [0, 1, 1], off: [0, 0.8, 0.8] }
 const URGENT: Kind[] = ['approval', 'done', 'busy', 'idle', 'off']
 const MOST = 6
 
-interface Live extends Strand { id: number; kind: Kind; quiet: boolean; heat: number; leaving: boolean }
+interface Live extends Strand { id: number; kind: Kind; quiet: boolean; look?: number; heat: number; leaving: boolean }
 
 export class Weave {
   private live = new Map<number, Live>()
   private time = 0
 
-  /** 现在该有哪几束。一束都没有时，留一根静的 */
-  sync(threads: Thread[], rest: 'idle' | 'off' = 'idle') {
-    const wanted = new Map((threads.length ? threads : [{ id: 0, kind: rest }]).map((t) => [t.id, t]))
+  /** 现在该有哪几束。一束都没有时，留一根静的；给了 look 就用那台机器的颜色，淡一点 */
+  sync(threads: Thread[], rest: 'idle' | 'off' = 'idle', look?: number) {
+    const wanted = new Map((threads.length ? threads : [{ id: 0, kind: rest, look }]).map((t) => [t.id, t]))
     for (const s of this.live.values()) s.leaving = !wanted.has(s.id)
-    for (const { id, kind, quiet = false } of wanted.values()) {
+    for (const { id, kind, quiet = false, look } of wanted.values()) {
       const s = this.live.get(id)
-      if (s) Object.assign(s, { kind, quiet })
+      if (s) Object.assign(s, { kind, quiet, look })
       else {
-        const [tint, shade] = tints({ id, kind })
-        this.live.set(id, { id, kind, quiet, tint, shade, presence: 0, mark: 1, energy: 0, phase: id * 1.7, seed: 1 + (id % 7) * 2.4, heat: 0, leaving: false })
+        const [tint, shade] = tints({ id, kind, look })
+        this.live.set(id, { id, kind, quiet, look, tint, shade, presence: 0, mark: 1, energy: 0, phase: id * 1.7, seed: 1 + (id % 7) * 2.4, heat: 0, leaving: false })
       }
     }
   }

@@ -158,7 +158,7 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   await until('提示重名', () => /已经有/.test(document.querySelector('.naming .error')!.textContent!))
   rightClick(`${API}/docs`)
   // 留一个别的工作台里待审批的，给截图看
-  sessions.list.find((x) => x.ws === NEW)!.view.term.input(` echo '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm test"}}' | ~/deck-web/bin/deck hook\r`)
+  sessions.list.find((x) => x.ws === NEW)!.view.term.input(` echo '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm test"}}' | ~/deck/bin/deck hook\r`)
   await until('工作台上的状态点', () => !!row(NEW)!.querySelector('.dot.approval'))
 }
 

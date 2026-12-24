@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"image"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
@@ -20,20 +22,23 @@ type SelfTest struct {
 	explorer explorerTest
 	auto     autoStartTest
 	next     func([]byte)
+	start    func(exe, last string) string // 再次启动自己的命令
+	pointer  atomic.Pointer[testMouse]
 }
 
-// openTest 打开服务器的窗口时，让它也是自测的，结果写在旁边。
-func openTest(result string) func(id string) error {
-	return func(id string) error {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		return exec.Command(exe, "--ssh", id, "--part", "remote", "--selftest", farResult(result)).Start()
+// testMouse 是假的鼠标：自测不碰真的。
+type testMouse struct {
+	X, Y int
+	Held bool
+}
+
+func (t *SelfTest) mouse() (image.Point, bool) {
+	m := t.pointer.Load()
+	if m == nil {
+		return image.Point{}, false
 	}
+	return image.Pt(m.X, m.Y), m.Held
 }
-
-func farResult(result string) string { return filepath.Join(filepath.Dir(result), "far.json") }
 
 // revealNothing 不真的弹出资源管理器，把要运行的命令当成出错原因报给页面，由它核对。
 func revealNothing(path string, folder bool) error { return errors.New(revealCommand(path, folder)) }
@@ -53,9 +58,16 @@ func (t *SelfTest) FromMain(line []byte) {
 	switch r.M {
 	case "test:report":
 		_ = os.WriteFile(t.path, r.Data, 0o600)
-	case "test:far": // 另开的那个窗口测完了没有
-		raw, _ := os.ReadFile(farResult(t.path))
-		t.hub.reply(r.ID, string(raw), nil)
+	case "test:shot": // 截图由 scripts/verify.ps1 来做：看到这个文件就截，截好了删掉
+		go func() { t.hub.reply(r.ID, nil, t.shot(r.Arg)) }()
+	case "test:ssh": // 像在命令行里再运行一次 Deck --ssh
+		go func() {
+			exe, err := os.Executable()
+			if err == nil {
+				err = launch(t.start(exe, "--ssh="+r.Arg))
+			}
+			t.hub.reply(r.ID, nil, err)
+		}()
 	case "test:server": // 测试服务器的端口，和自己的进程号
 		port, err := os.ReadFile(filepath.Join(filepath.Dir(t.path), "port"))
 		t.hub.reply(r.ID, map[string]any{"port": strings.TrimSpace(string(port)), "pid": os.Getpid()}, err)
@@ -65,6 +77,10 @@ func (t *SelfTest) FromMain(line []byte) {
 		t.hub.Dropped(files)
 	case "test:dock": // 在入口页面里点按钮
 		t.windows.dock.window.ExecJS(r.JS)
+	case "test:mouse":
+		var m testMouse
+		_ = json.Unmarshal(r.Data, &m)
+		t.pointer.Store(&m)
 	case "test:explorer", "test:autostart":
 		do := t.explorer.do
 		if r.M == "test:autostart" {
@@ -76,11 +92,13 @@ func (t *SelfTest) FromMain(line []byte) {
 		}()
 	case "test:where":
 		b := clippedBox(uintptr(t.windows.dock.window.NativeWindow()))
+		at := w32.GetWindowRect(uintptr(t.windows.dock.window.NativeWindow()))
 		fg := uintptr(windows.GetForegroundWindow())
 		js := mustJSON(map[string]any{
 			"t": "where", "main": t.windows.main.IsVisible(), "dock": t.windows.dock.window.IsVisible(),
 			"solid": w32.GetWindowLong(uintptr(t.windows.main.NativeWindow()), w32.GWL_EXSTYLE)&w32.WS_EX_LAYERED == 0, // 淡入完了
 			"x":     b.Min.X, "y": b.Min.Y, "w": b.Dx(), "h": b.Dy(),                                                   // 入口面板
+			"left": at.Left, "top": at.Top, // 入口窗口在屏幕哪儿
 			"focus":       map[bool]string{true: "main"}[fg == uintptr(t.windows.main.NativeWindow())] + map[bool]string{true: "dock"}[fg == uintptr(t.windows.dock.window.NativeWindow())],
 			"movedByUser": t.windows.settings.Get().DockCorner != nil,
 		})
@@ -88,4 +106,18 @@ func (t *SelfTest) FromMain(line []byte) {
 	default:
 		t.next(line)
 	}
+}
+
+func (t *SelfTest) shot(name string) error {
+	want := filepath.Join(filepath.Dir(t.path), name+".want")
+	if err := os.WriteFile(want, nil, 0o600); err != nil {
+		return err
+	}
+	for range 100 {
+		time.Sleep(50 * time.Millisecond)
+		if _, err := os.Stat(want); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	return errors.New("没截成图：" + name)
 }

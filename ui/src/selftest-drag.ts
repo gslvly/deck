@@ -1,5 +1,6 @@
-// 自测拖放：资源管理器 → 目录树是复制进去，目录树 → 终端是填相对路径。真的拖不了，事件是冒充的，拖进来的路径由外壳直接给
+// 自测拖放：资源管理器 → 目录树是复制进去，目录树 → 终端是填相对路径。在目录树里拖的见 selftest-carry.ts。真的拖不了，事件是冒充的，拖进来的路径由外壳直接给
 import type { Bridge } from './bridge'
+import { moveTest, tip } from './selftest-carry'
 import { sleep, text, until } from './selftest'
 import type { Session } from './sessions'
 
@@ -13,6 +14,7 @@ function check(what: string, ok: boolean) { if (!ok) throw new Error(what) }
 export async function dragTest(bridge: Bridge, s: Session, api: string) {
   await dropFiles(bridge, api)
   await dragPath(s, api)
+  await moveTest(bridge, api)
 }
 
 async function dropFiles(bridge: Bridge, api: string) {
@@ -56,7 +58,6 @@ async function dragPath(s: Session, api: string) {
   const fire = (type: string, at: Element, clientX: number, clientY: number, buttons = 1) =>
     at.dispatchEvent(new PointerEvent(type, { clientX, clientY, buttons, bubbles: true, cancelable: true }))
   const x = from.x + 40, y = from.y + 10, tx = inside.x + 200, ty = inside.y + 200
-  const tip = () => document.querySelector('.drag-tip')?.textContent
   const capture = trees.setPointerCapture
   trees.setPointerCapture = () => {} // 冒充的指针抓不住
   try {
@@ -64,9 +65,9 @@ async function dragPath(s: Session, api: string) {
     fire('pointermove', space, x + 2, y)
     check('手抖一下不算拖', !tip())
     fire('pointermove', trees, x + 30, y)
-    check(`没显示要填什么：${tip()}`, tip() === "'带 空格'" && !terms.classList.contains('dropping'))
+    check(`没显示拖的是什么：${tip()}`, tip() === '带 空格' && !terms.classList.contains('dropping'))
     fire('pointermove', trees, tx, ty)
-    check('没标出终端', terms.classList.contains('dropping'))
+    check(`没标出终端，或没显示要填什么：${tip()}`, terms.classList.contains('dropping') && tip() === "'带 空格'")
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     check('Esc 没取消', !tip() && !terms.classList.contains('dropping'))
     fire('pointerup', trees, tx, ty, 0)

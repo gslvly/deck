@@ -1,16 +1,19 @@
 // 屏幕右下角的常驻入口：平时一小条状态，点开是会话列表，有提醒时往上长出卡片
 import './base.css'
 import './dock.css'
+import './machine/machine.css'
 import { System } from '@wailsio/runtime'
-import { Bridge, type SessionState } from './bridge'
+import { Bridge, type Machine, type SessionState } from './bridge'
 import { Cards } from './cards'
 import { DockLight, MARK } from './dock-light'
 import { icon, type IconName } from './icons'
 import { base, el, label, occupied, urgent } from './label'
 import { lamp } from './lamp'
 import { threadsOf } from './light/weave'
+import { setLook } from './machine/look'
+import { machineTag } from './machine/tag'
 import { Sign } from './sign'
-import { shorten, summary } from './summary'
+import { BOOTING, summary } from './summary'
 import { Unfold } from './unfold'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -19,7 +22,9 @@ const root = $('dock'), list = $('list'), bar = $('bar')
 const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
 /** 处理完的卡片化成光点，飞进那个圈里 */
 const cards = new Cards($('cards'), () => { const r = bar.getBoundingClientRect(); light.glow(); return { x: r.left + MARK.x, y: r.top + MARK.y } })
-let sessions: SessionState[] = [], connected = false, showBar = true, host = ''
+let sessions: SessionState[] = [], machines: Machine[] = [], current = '', showBar = true
+/** 列表里各台的标记，没变就用原来的，徽记不会闪 */
+const tags = new Map<string, { key: string; el: HTMLElement }>()
 let open = false // 列表开着
 let opening = false // 列表刚点开，这一次要逐行出现
 let closing: number | undefined // 列表正在淡出
@@ -36,17 +41,29 @@ function row(s: SessionState) {
   return r
 }
 
+/** 一台机器的会话。没有会话的不列；只有一台时不标是哪台 */
+function group(m: Machine, rows: HTMLElement[]) {
+  const box = el('div', 'group'), key = `${m.label} ${m.look} ${m.state}`
+  let tag = tags.get(m.id)
+  if (tag?.key !== key) tags.set(m.id, tag = { key, el: machineTag(m, 22) })
+  setLook(box, m.look)
+  tag.el.classList.toggle('enter', opening)
+  tag.el.style.animationDelay = rows[0]!.style.animationDelay // 和它下面第一行一起出现
+  box.append(tag.el, ...rows)
+  return box
+}
+
 function render() {
-  cards.sync(sessions)
-  const now = summary(sessions, connected, host)
+  cards.sync(sessions, machines)
+  const alone = machines.length < 2, here = machines.find((m) => m.id === current) ?? machines[0]
+  const live = sessions.filter((s) => machines.find((m) => m.id === (s.at ?? ''))?.state === 'on')
+  const now = here ? summary(live, here, alone) : BOOTING
   root.dataset.state = now.state
-  root.classList.toggle('quiet', urgent(sessions).endsWith('quiet'))
+  root.classList.toggle('quiet', urgent(live).endsWith('quiet'))
   bar.hidden = !showBar
-  // 连着几台服务器就有几个入口，说清楚是哪台的
-  const words = host && ['approval', 'done', 'busy'].includes(now.state) ? `${shorten(host)} ${now.text}` : now.text
-  bar.ariaLabel = words
-  sign.show(words)
-  light.show(threadsOf(sessions), connected)
+  bar.ariaLabel = now.text
+  sign.show(now.text)
+  light.show(threadsOf(live), now.state !== 'off', alone ? undefined : here?.look)
   if (!showBar) { close(); list.hidden = true }
   if (open) {
     const action = (name: string, m: string, picture: IconName) => {
@@ -55,9 +72,11 @@ function render() {
       b.onclick = () => { close(); bridge.send(m); render() }
       return b
     }
-    const rows = [...sessions.map(row), action('打开 Deck', 'dock:show', 'open'), action('新终端', 'dock:new', 'add')]
+    const items = sessions.map((s) => [s, row(s)] as const)
+    const rows = [...items.map(([, r]) => r), action('打开 Deck', 'dock:show', 'open'), action('新终端', 'dock:new', 'add')]
     if (opening) rows.forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - 1 - i, 10) * 30}ms` })
-    list.replaceChildren(...rows)
+    const groups = machines.flatMap((m) => { const mine = items.filter(([s]) => (s.at ?? '') === m.id).map(([, r]) => r); return mine.length ? [group(m, mine)] : [] })
+    list.replaceChildren(...(alone ? rows : [...groups, ...rows.slice(items.length)]))
   }
   opening = false
   fit()
@@ -108,4 +127,4 @@ cards.onAction = (sid, a, text) => {
 cards.onReply = () => bridge.send('dock:focus')
 cards.onLayout = fit
 addEventListener('contextmenu', (e) => e.preventDefault())
-bridge.on('state', (s) => { sessions = s.sessions; connected = s.connected; showBar = s.bar; host = s.host ?? ''; render() })
+bridge.on('state', (s) => { sessions = s.sessions; machines = s.machines; current = s.current; showBar = s.bar; render() })

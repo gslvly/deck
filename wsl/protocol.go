@@ -24,7 +24,7 @@ type Request struct {
 	Text   string   `json:"text"`   // save：要写入的全部内容；format：要格式化的内容
 	Mtime  int64    `json:"mtime"`  // save：调用方读到的 mtime（Unix 毫秒）；> 0 时先核对，磁盘上变了就不写
 	Size   int64    `json:"size"`   // save：调用方读到的大小，和 mtime 一起核对
-	Srcs   []string `json:"srcs"`   // copy：要复制到 path 里的文件和文件夹；trash：要删的
+	Srcs   []string `json:"srcs"`   // copy、move：要放到 path 里的文件和文件夹；trash：要删的
 	Trash  string   `json:"trash"`  // restore：在临时目录里的位置，path 是原来的位置
 	Name   string   `json:"name"`   // create：在 path 里新建的名字
 	Folder bool     `json:"folder"` // create：建的是文件夹

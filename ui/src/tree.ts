@@ -8,6 +8,8 @@ import type { DirWatch } from './watch'
 export interface Entry { n: string; d: boolean; h: boolean }
 /** 树要用到的外部操作 */
 export interface TreeHost {
+  /** 在哪台机器上 */
+  machine: string
   watch: DirWatch
   list(path: string): Promise<Entry[]>
   /** 点了文件夹那一行，返回 true 表示已经处理，不用再展开或收起 */
@@ -66,6 +68,8 @@ export class TreeNode {
     this.icon.onclick = (e) => { e.stopPropagation(); this.toggle() }
     this.row.onclick = () => { if (!host.onPick(this)) this.toggle() }
   }
+
+  get machine() { return this.host.machine }
 
   toggle(open = !this.open) {
     if (open === this.open) return

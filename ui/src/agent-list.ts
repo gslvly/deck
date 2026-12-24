@@ -1,9 +1,9 @@
-// 侧栏「智能体」模式：每个工作台一行，下面是它里面正在运行的智能体。只管显示和报告点击
+// 侧栏「智能体」模式里的一台机器：每个工作台一行，下面是它里面正在运行的智能体。只管显示和报告点击
 import { base, el, label, parentHint } from './label'
 import type { SessionState } from './bridge'
 import { lamp } from './lamp'
 
-export type Agent = Omit<SessionState, 'card'>
+export type Agent = Omit<SessionState, 'card' | 'at'>
 const STATES = { approval: '待审批', done: '已完成' }
 
 export class AgentList {
@@ -13,6 +13,7 @@ export class AgentList {
 
   constructor(private host: HTMLElement) {}
 
+  /** workspace、current 是你正在用的，没在用这台时是空的 */
   render(workspaces: string[], workspace: string, agents: Agent[], current?: number) {
     const groups = workspaces.map((ws) => {
       const group = el('div', 'group')
@@ -20,8 +21,7 @@ export class AgentList {
       return group
     })
     this.host.replaceChildren(...groups)
-    if (!agents.length) this.host.append(el('p', '', '没有正在运行的智能体。在终端里运行 claude、codex 等，就会列在这里。'))
-    if (current !== this.current) this.host.querySelector('.agent.current')?.scrollIntoView({ block: 'nearest' })
+    if (current !== undefined && current !== this.current) this.host.querySelector('.agent.current')?.scrollIntoView({ block: 'nearest' })
     this.current = current
   }
 

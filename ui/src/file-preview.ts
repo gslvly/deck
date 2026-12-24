@@ -1,4 +1,4 @@
-// 右侧的文件预览：打开、编辑、保存，离开前确认。一次只开一个文件，切换工作台时留着
+// 右侧的文件预览：打开、编辑、保存，离开前确认。一次只开一个文件，切换工作台、机器时都留着
 import { fileIcon } from './file-icons'
 import { canFormat, formatText } from './formatter'
 import { iconButton, setIcon } from './icons'
@@ -21,16 +21,22 @@ const extension = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase()
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/'
 const size = (n: number) => (n < 1024 ? `${n} 字节` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
+/** 文件在哪台机器上 */
+export interface Source { line: { machine: string }; files: RemoteFiles; watch: DirWatch }
+
 export class FilePreview {
   readonly el = el('aside', 'preview screen')
   onClose = () => {}
   /** 有没保存的修改时给出路径，没有了给空的 */
-  onUnsaved = (_path: string) => {}
+  onUnsaved = (_path: string, _machine: string) => {}
+  /** 换到了别的机器上的文件，外层来标明是哪台 */
+  onSource = () => {}
   onWidth = (_w: number) => {}
 
   private icon: Element = fileIcon('')
   private name = el('span', 'name')
   private hint = el('span', 'hint')
+  private badge = el('span', 'badge')
   private toggle = iconButton('edit', '编辑', { say: true })
   private formatButton = iconButton('format', '格式化', { say: true, keys: 'Shift+Alt+F' })
   /** 有没保存的修改时才出来：平时是一颗暖色的点，鼠标放上去变成对勾 */
@@ -39,6 +45,7 @@ export class FilePreview {
   private body = el('div', 'content')
   private handle: WidthHandle
 
+  private source?: Source
   private path = ''
   private seq = 0
   private doc?: TextDoc
@@ -52,17 +59,19 @@ export class FilePreview {
   /** 等用户决定要不要保存，之后做什么 */
   private leaving?: () => void
   private saving: Promise<void> = Promise.resolve()
-  private unsaved = false
+  /** 有没保存的，在哪台机器上 */
+  private unsaved?: string
   /** 正在存。这时候变成「没改过」就是存好了 */
   private storing = false
   private changed = () => void this.refresh()
 
-  constructor(private files: RemoteFiles, private watch: DirWatch, private openUrl: (url: string) => void) {
+  constructor(private openUrl: (url: string) => void) {
     this.el.hidden = true
     this.handle = new WidthHandle(this.el, (w) => this.onWidth(w))
     const close = iconButton('close', '关闭', { keys: 'Esc', className: 'close' })
     const header = el('header')
-    header.append(this.icon, this.name, this.hint, this.saveButton, this.toggle, this.formatButton, close)
+    this.badge.hidden = true
+    header.append(this.icon, this.name, this.hint, this.badge, this.saveButton, this.toggle, this.formatButton, close)
     this.el.append(this.handle.el, header, this.notice.el, this.body)
     // 点按钮不抢编辑框的焦点
     for (const x of [header, this.notice.el]) x.onmousedown = (e) => e.preventDefault()
@@ -79,19 +88,37 @@ export class FilePreview {
   resize(width: number) { this.handle.set(width) }
 
   /** focus：打开后直接能打字，刚新建的用 */
-  async open(path: string, anchor = '', focus = false) {
-    if (path !== this.path) return this.leave(() => void this.load(path, anchor, focus || this.focused))
+  async open(source: Source, path: string, anchor = '', focus = false) {
+    if (path !== this.path || source !== this.source) return this.leave(() => void this.load(source, path, anchor, focus || this.focused))
     this.leaving = undefined
     if (anchor && this.view instanceof MarkdownView) this.view.jump(anchor)
     await this.refresh()
   }
 
-  close() {
-    return this.leave(() => {
-      this.reset('')
-      this.el.hidden = true
-      this.onClose()
-    })
+  close() { return this.leave(() => this.shut()) }
+
+  /** 要和一台机器断开了：开着它的文件就先收起来，没保存的先问，问完了才 then */
+  release(machine: string, then: () => void) {
+    if (this.machine !== machine) return then()
+    void this.leave(() => { this.shut(); then() })
+  }
+
+  /** 一台机器已经从窗口里去掉了。没保存的修改留着，连回来还能存 */
+  lost(machine: string) { if (this.machine === machine && !this.doc?.dirty) this.shut() }
+
+  /** 开着的文件在哪台机器上，没开着就没有 */
+  get machine() { return this.path ? this.source?.line.machine : undefined }
+
+  /** 标明是哪台机器上的 */
+  mark(tag?: HTMLElement) {
+    this.badge.hidden = !tag
+    this.badge.replaceChildren(...(tag ? [tag] : []))
+  }
+
+  private shut() {
+    this.reset('')
+    this.el.hidden = true
+    this.onClose()
   }
 
   /** 看看磁盘上变了没有 */
@@ -107,10 +134,11 @@ export class FilePreview {
     this.render()
   }
 
-  private reset(path: string) {
+  private reset(path: string, source?: Source) {
     this.seq++
-    if (this.path) this.watch.remove(parent(this.path), this.changed)
+    if (this.path) this.source!.watch.remove(parent(this.path), this.changed)
     this.path = path
+    this.source = source
     this.drop()
     this.doc = this.view = this.stamp = this.leaving = undefined
     this.info = this.error = ''
@@ -118,9 +146,10 @@ export class FilePreview {
     this.render()
   }
 
-  private async load(path: string, anchor = '', focus = this.focused) {
-    const before = path === this.path ? { markdown: this.view instanceof MarkdownView, scroll: this.view?.scroll ?? 0 } : undefined
-    this.reset(path)
+  private async load(source: Source, path: string, anchor = '', focus = this.focused) {
+    const before = path === this.path && source === this.source ? { markdown: this.view instanceof MarkdownView, scroll: this.view?.scroll ?? 0 } : undefined
+    this.reset(path, source)
+    this.onSource()
     this.el.hidden = false
     const icon = fileIcon(base(path))
     this.icon.replaceWith(icon)
@@ -128,11 +157,11 @@ export class FilePreview {
     this.name.textContent = base(path)
     this.hint.textContent = parent(path)
     this.name.title = this.hint.title = path
-    this.watch.add(parent(path), this.changed) // 先盯着再读，中间的变化不会漏
+    source.watch.add(parent(path), this.changed) // 先盯着再读，中间的变化不会漏
     const { seq } = this
     const mime = IMAGES[extension(path)]
     try {
-      const file = await (mime ? this.files.readRaw(path) : this.files.read(path))
+      const file = await (mime ? source.files.readRaw(path) : source.files.read(path))
       if (seq !== this.seq) return
       this.stamp = file
       if (mime) this.showImage(file, mime)
@@ -160,11 +189,12 @@ export class FilePreview {
   }
 
   private showText(file: FileRead, markdown: boolean) {
+    const source = this.source!
     if (editable(file)) {
-      const doc = this.doc = new TextDoc(this.files, { ...file, path: this.path })
+      const doc = this.doc = new TextDoc(source.files, { ...file, path: this.path })
       doc.onState = () => { if (doc === this.doc) this.render() }
       doc.onReload = () => { if (doc === this.doc) this.view?.set(doc.text) }
-      doc.onUneditable = () => { if (doc === this.doc) void this.load(this.path) }
+      doc.onUneditable = () => { if (doc === this.doc) void this.load(source, this.path) }
     } else {
       this.info = file.truncated ? `文件有 ${size(file.size)}，只显示开头，不能编辑` : '不是 UTF-8 编码，不能编辑'
     }
@@ -174,16 +204,16 @@ export class FilePreview {
 
   /** 源码和渲染来回切，没保存的修改都在 */
   private show(as: 'text' | 'markdown') {
-    const { doc, focused } = this
+    const { doc, focused } = this, source = this.source!
     const text = doc?.text ?? this.content
     this.drop()
     if (as === 'markdown') {
       const view = this.view = new MarkdownView(parent(this.path), {
         image: async (path) => {
           const mime = IMAGES[extension(path)]
-          return mime ? `data:${mime};base64,${(await this.files.readRaw(path)).data ?? ''}` : ''
+          return mime ? `data:${mime};base64,${(await source.files.readRaw(path)).data ?? ''}` : ''
         },
-        openFile: (path, anchor) => void this.open(path, anchor),
+        openFile: (path, anchor) => void this.open(source, path, anchor),
         openUrl: this.openUrl,
       })
       view.set(text)
@@ -212,7 +242,7 @@ export class FilePreview {
     let next = text, error = ''
     try {
       if (!canFormat(this.path)) throw new Error('这种文件没有格式化工具')
-      next = await formatText(this.files, this.path, text)
+      next = await formatText(this.source!.files, this.path, text)
     } catch (e) {
       error = `没有格式化：${(e as Error).message.split('\n')[0]}`
     }
@@ -235,11 +265,11 @@ export class FilePreview {
   }
 
   private async refresh() {
-    const { doc, seq, path } = this
+    const { doc, seq, path } = this, source = this.source!
     try {
       if (doc) return await doc.sync()
-      const now = await this.files.stamp(path)
-      if (seq === this.seq && (now?.mtime !== this.stamp?.mtime || now?.size !== this.stamp?.size)) await this.load(path)
+      const now = await source.files.stamp(path)
+      if (seq === this.seq && (now?.mtime !== this.stamp?.mtime || now?.size !== this.stamp?.size)) await this.load(source, path)
     } catch (e) {
       console.warn('看不了文件变没变', e) // 断线了，重新连上后会再来
     }
@@ -259,7 +289,10 @@ export class FilePreview {
     }
     this.toggle.lastElementChild!.textContent = this.toggle.title = this.toggle.ariaLabel = label
     this.renderNotice()
-    if (dirty !== this.unsaved) this.onUnsaved((this.unsaved = dirty) ? this.path : '')
+    if (dirty === (this.unsaved !== undefined)) return
+    const machine = this.unsaved ?? this.machine ?? ''
+    this.unsaved = dirty ? machine : undefined
+    this.onUnsaved(dirty ? this.path : '', machine)
   }
 
   /** 没有要保存的了：那颗暖色的点崩开。存好的是绿的，撤销、不要了的是灰的 */

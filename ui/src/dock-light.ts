@@ -30,8 +30,8 @@ export class DockLight {
     }
   }
 
-  show(threads: Thread[], connected: boolean) {
-    this.weave.sync(connected ? threads : [], connected ? 'idle' : 'off')
+  show(threads: Thread[], connected: boolean, look?: number) {
+    this.weave.sync(threads, connected ? 'idle' : 'off', look)
     this.wake()
   }
 

@@ -16,11 +16,10 @@ const appID = "com.gslvly.deck"
 // 开没开以那个文件在不在为准，不另外记。
 type AutoStart struct {
 	dir     string
-	id      string   // 连不同主机的各有一份
 	command []string // 登录后运行什么
 }
 
-func (a *AutoStart) path() string { return filepath.Join(a.dir, a.id+".plist") }
+func (a *AutoStart) path() string { return filepath.Join(a.dir, appID+".plist") }
 
 func (a *AutoStart) Enabled() bool {
 	_, err := os.Stat(a.path())
@@ -45,6 +44,15 @@ func (a *AutoStart) Refresh() error {
 	return a.write()
 }
 
+// Sweep 清掉以前的版本给每台服务器各写的一份，它们会再开一个 Deck。
+func (a *AutoStart) Sweep() error {
+	old, err := filepath.Glob(filepath.Join(a.dir, appID+"-ssh-*.plist"))
+	for _, f := range old {
+		err = errors.Join(err, os.Remove(f))
+	}
+	return err
+}
+
 func (a *AutoStart) write() error {
 	var args strings.Builder
 	for _, arg := range a.command {
@@ -60,7 +68,7 @@ func (a *AutoStart) write() error {
 	return os.WriteFile(a.path(), []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>`+a.id+`</string>
+<key>Label</key><string>`+appID+`</string>
 <key>ProgramArguments</key><array>`+args.String()+`</array>
 <key>RunAtLoad</key><true/>
 <key>ProcessType</key><string>Interactive</string>

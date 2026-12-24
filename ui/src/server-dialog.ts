@@ -3,11 +3,13 @@ import { parseAddress } from './address'
 import type { Bridge, KeyFile, Place, ServerInfo, Tried } from './bridge'
 import { icon } from './icons'
 import { el } from './label'
+import { LookPicker } from './machine/look-picker'
+import { CHOICES, setLook } from './machine/look'
 import { Tether, type Stage } from './tether'
 
 const STEPS: Partial<Record<Stage, string>> = {
   dial: '正在找这台服务器', login: '找到了，正在登录', check: '登录上了，看看有没有 deck',
-  install: '第一次连，正在装 deck', open: '好了，正在打开',
+  install: '第一次连，正在装 deck', open: '好了',
 }
 type Field = HTMLInputElement
 
@@ -41,9 +43,15 @@ export class ServerDialog {
   private turn = 0
   /** 刚确认过指纹的地址。密码填错了再连，不用又确认一次 */
   private trusted = { address: '', key: '' }
+  private looks: LookPicker
+  /** 连上了的那台 */
+  private joined?: ServerInfo
 
-  /** 开着时只有一个；place 是要改的那台 */
-  constructor(private bridge: Bridge, private place: Place | undefined, private onClose: () => void) {
+  /** 开着时只有一个；place 是要改的那台；taken 是别的服务器用着的外观。收起时说连上了哪台，没有就是取消了，或者只换了外观 */
+  constructor(private bridge: Bridge, private place: Place | undefined, taken: number[], private onClose: (joined?: ServerInfo) => void) {
+    this.looks = new LookPicker(place?.look || (CHOICES.find((c) => !taken.includes(c)) ?? CHOICES[0]!), taken)
+    setLook(this.dialog, this.looks.value) // 那束光、按钮都跟着选中的外观变颜色
+    this.looks.onPick = (look) => { setLook(this.dialog, look); this.offer() }
     this.password.type = this.phrase.type = 'password'
     this.port.inputMode = 'numeric'
     this.error.role = 'alert'
@@ -81,15 +89,17 @@ export class ServerDialog {
     where.append(labelled('地址', this.host), labelled('端口', this.port))
     who.append(labelled('用户名', this.user), labelled('名字', this.name))
     login.append(el('span', 'caption-text', '登录方式'), ways, this.keyRow, this.passwordRow)
-    this.fields.append(where, who, login)
+    const outside = el('div', 'outside')
+    outside.append(el('span', 'caption-text', '外观'), this.looks.el)
+    this.fields.append(where, who, outside, login)
     form.append(this.tether.el, this.title, this.lead, this.fields, this.print, this.error, this.footer)
     dialog.append(form)
-    form.onsubmit = (e) => { e.preventDefault(); if (!this.fields.hidden) void this.connect() }
-    form.oninput = () => { this.error.textContent = '' }
+    form.onsubmit = (e) => { e.preventDefault(); if (!this.fields.hidden) void (this.restyled ? this.restyle(this.place!.id) : this.connect()) }
+    form.oninput = () => { this.error.textContent = ''; this.offer() }
     this.host.onchange = () => this.spread()
     this.host.onpaste = () => setTimeout(() => this.spread())
     dialog.onmousedown = (e) => { if (e.target === dialog && !this.typed) dialog.close() }
-    dialog.onclose = () => { this.turn++; this.bridge.send('place:cancel'); dialog.remove(); this.onClose() }
+    dialog.onclose = () => { this.turn++; this.bridge.send('place:cancel'); dialog.remove(); this.onClose(this.joined) }
   }
 
   /** 填过东西了，点到窗外不能白填 */
@@ -121,6 +131,7 @@ export class ServerDialog {
       this.keyRow.hidden = !key
       this.passwordRow.hidden = key
     })
+    this.offer()
   }
 
   private async findKeys() {
@@ -149,6 +160,7 @@ export class ServerDialog {
       b.onclick = () => this.pick(k.path)
       return b
     }), pick))
+    this.offer()
   }
 
   private pick(path: string) {
@@ -164,12 +176,30 @@ export class ServerDialog {
       this.dialog.classList.remove('busy')
       this.tether.show(error ? 'fail' : 'idle')
       this.title.textContent = this.place ? '编辑服务器' : '添加服务器'
-      this.lead.textContent = this.place ? '保存前会重新连一次。' : '那边没有 deck 的话，会自动装上。'
+      this.lead.textContent = this.place ? '除了外观，改别的会重新连一次。' : '那边没有 deck 的话，会自动装上。'
       this.fields.hidden = false
       this.print.hidden = true
       this.error.textContent = error
-      this.buttons(['取消', () => this.dialog.close()], ['连接'])
+      this.offer()
     })
+  }
+
+  /** 只换了外观，不用重新连 */
+  private get restyled() {
+    const { place: p } = this
+    return !!p && this.looks.value !== p.look && !this.typed && this.port.value.trim() === (p.port === 22 ? '' : String(p.port))
+      && this.user.value === p.user && this.name.value === (p.name ?? '') && this.useKey === !!p.key && (!this.useKey || this.picked === p.key)
+  }
+
+  private offer() { if (!this.fields.hidden) this.buttons(['取消', () => this.dialog.close()], [this.restyled ? '保存' : '连接']) }
+
+  private async restyle(id: string) {
+    try {
+      await this.bridge.call('place:look', { place: id, look: this.looks.value })
+      this.dialog.close()
+    } catch (e) {
+      this.error.textContent = (e as Error).message
+    }
   }
 
   private async connect() {
@@ -177,7 +207,7 @@ export class ServerDialog {
     const mine = ++this.turn, key = this.useKey
     if (key && !this.picked) { this.error.textContent = '还没选密钥'; return }
     const port = this.port.value.trim()
-    const server: ServerInfo = { name: this.name.value, host: this.host.value, port: port ? Number(port) || -1 : 22, user: this.user.value, key: key ? this.picked : '' }
+    const server: ServerInfo = { name: this.name.value, host: this.host.value, port: port ? Number(port) || -1 : 22, user: this.user.value, key: key ? this.picked : '', look: this.looks.value }
     const address = `${server.host}:${server.port}`, trust = this.trusted.address === address ? this.trusted.key : ''
     this.resize(() => {
       this.dialog.classList.add('busy')
@@ -192,7 +222,7 @@ export class ServerDialog {
       if (mine !== this.turn) return
       if (got.trust) this.confirm(got.trust, address)
       else if (got.passphrase) this.askPhrase()
-      else { this.step('open'); setTimeout(() => this.dialog.close(), 650) } // 让光走到头
+      else { this.joined = server; this.step('open'); setTimeout(() => this.dialog.close(), 650) } // 让光走到头
     } catch (e) {
       if (mine === this.turn) this.edit((e as Error).message)
     }

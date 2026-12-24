@@ -10,17 +10,18 @@ type Windows struct {
 	app      *application.App
 	main     *application.WebviewWindow
 	dock     *Dock
+	move     *DockMove
+	out      *DragOut
 	entrance *Entrance
 	settings *Settings
-	title    string
 	home     string // 选密钥文件从这里面的 .ssh 开始
 	quiet    bool   // 自测：不抢焦点
 }
 
-func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, title string, row int, quiet, hidden bool) *Windows {
-	w := &Windows{app: app, settings: settings, title: title, quiet: quiet}
+func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, quiet, hidden bool) *Windows {
+	w := &Windows{app: app, settings: settings, quiet: quiet}
 	opts := application.WebviewWindowOptions{
-		Name: "main", Title: title, Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
+		Name: "main", Title: "Deck", Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
 		Frameless:        true, // 标题栏是页面自己画的，见 ui/src/title-bar.ts
 		BackgroundColour: bodyColour,
 		Windows:          application.WindowsWindow{Theme: application.Dark},
@@ -30,7 +31,9 @@ func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, tit
 	}
 	w.main = app.Window.NewWithOptions(opts)
 	w.entrance = NewEntrance(w.main)
-	w.dock = NewDock(app, settings, row)
+	w.dock = NewDock(app, settings)
+	w.move = &DockMove{window: w.dock.window, mouse: realMouse}
+	w.out = NewDragOut(w.main)
 	guard.Watch(w.main, func() { w.main.Flash(false) })
 	guard.Watch(w.dock.window, func() {})
 	return w
@@ -42,7 +45,7 @@ func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		w.main.Hide()
-		hub.sessions.Blur()
+		hub.Blur()
 	})
 
 	w.main.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
@@ -57,9 +60,7 @@ func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
 		w.updateBar(hub)
 	})
 	menu.Add("入口放回右下角").OnClick(func(*application.Context) { w.dock.Reset() })
-	if hub.link.Host == "" { // Windows 上的文件夹在 SSH 主机里打不开
-		addSwitch(menu, "资源管理器右键菜单", explorer)
-	}
+	addSwitch(menu, "资源管理器右键菜单", explorer)
 	addSwitch(menu, "开机自启", auto)
 	menu.Add("连接服务器…").OnClick(func(*application.Context) { w.ShowMain(); hub.ShowPlaces() })
 	menu.AddSeparator()
@@ -67,7 +68,7 @@ func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
 
 	tray := w.app.SystemTray.New()
 	tray.SetIcon(iconPNG).SetMenu(menu)
-	tray.SetTooltip(w.title)
+	tray.SetTooltip("Deck")
 	tray.OnClick(w.ShowMain)
 
 	w.updateBar(hub)

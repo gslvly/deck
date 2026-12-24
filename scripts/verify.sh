@@ -12,7 +12,7 @@ DIR="$(wslpath -u "$WINTMP")/deck-web-verify"
 mkdir -p "$DIR"
 cp bin/DeckWeb.exe scripts/verify.ps1 "$DIR/"
 cd "$DIR"
-rm -f places/{far.json,far.json.settings,servers.json,far.png}
+rm -f places/servers.json places/settings-ssh-*.json
 # 侧栏自测用的目录；设置里先放好两个工作台，当成上次留下的
 FOLDERS=/tmp/deck-web-folders
 AGENTS=/tmp/deck-web-agents
@@ -104,7 +104,7 @@ if [[ " ${PARTS[*]} " = *" places "* ]]; then
 fi
 run() {
   mkdir -p "$1"
-  rm -f "$1"/{result.json,result.json.settings,shot.png,dock.png}
+  rm -f "$1"/{result.json,result.json.settings} "$1"/*.png "$1"/*.want
   if [ "$1" = folders ]; then
     printf '{"workspaces":["%s/old/web","%s/api"],"workspace":"%s/api"}' "$FOLDERS" "$FOLDERS" "$FOLDERS" > "$1/result.json.settings"
   fi

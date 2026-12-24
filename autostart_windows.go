@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows/registry"
@@ -18,7 +19,6 @@ const (
 // 开没开以注册表为准，不另外记。
 type AutoStart struct {
 	root    string // HKEY_CURRENT_USER 下面的位置，自测时换成别处
-	name    string // 连不同主机的各有一个
 	command string // 登录后运行什么
 }
 
@@ -36,7 +36,7 @@ func (a *AutoStart) registered() bool {
 		return false
 	}
 	defer k.Close()
-	_, _, err = k.GetStringValue(a.name)
+	_, _, err = k.GetStringValue(autoStartName)
 	return err == nil
 }
 
@@ -46,7 +46,7 @@ func (a *AutoStart) blocked() bool {
 		return false
 	}
 	defer k.Close()
-	state, _, err := k.GetBinaryValue(a.name)
+	state, _, err := k.GetBinaryValue(autoStartName)
 	return err == nil && len(state) > 0 && state[0]&1 == 1 // 第一个字节是奇数表示禁用
 }
 
@@ -55,7 +55,7 @@ func (a *AutoStart) Set(on bool) error {
 	if !on {
 		return a.remove()
 	}
-	if err := errors.Join(a.write(), deleteValue(a.approved(), a.name)); err != nil {
+	if err := errors.Join(a.write(), deleteValue(a.approved(), autoStartName)); err != nil {
 		return errors.Join(err, a.remove())
 	}
 	return nil
@@ -73,11 +73,30 @@ func (a *AutoStart) write() error {
 	if n := len(utf16.Encode([]rune(a.command))); n > maxRunCommand {
 		return fmt.Errorf("启动命令有 %d 个字符，系统最多允许 %d 个；把程序放到短一点的路径下再试", n, maxRunCommand)
 	}
-	return setString(a.run(), a.name, a.command)
+	return setString(a.run(), autoStartName, a.command)
 }
 
 func (a *AutoStart) remove() error {
-	return errors.Join(deleteValue(a.run(), a.name), deleteValue(a.approved(), a.name))
+	return errors.Join(deleteValue(a.run(), autoStartName), deleteValue(a.approved(), autoStartName))
+}
+
+// Sweep 清掉以前的版本给每台服务器各写的一个启动项，它们会再开一个 Deck。
+func (a *AutoStart) Sweep() error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, a.run(), registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	names, err := k.ReadValueNames(0)
+	_ = k.Close()
+	for _, name := range names {
+		if strings.HasPrefix(name, autoStartName+"-ssh-") {
+			err = errors.Join(err, deleteValue(a.run(), name), deleteValue(a.approved(), name))
+		}
+	}
+	return err
 }
 
 // deleteValue 删一个值，本来就没有不算错。

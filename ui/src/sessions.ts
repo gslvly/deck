@@ -1,12 +1,14 @@
-// 主窗口的会话和标签栏：开、关、切换，标签只列当前工作台的。标题、状态点由外壳推过来
-import type { Bridge, Missed, SessionState } from './bridge'
+// 一台机器的会话和标签：开、关、切换，标签只列当前工作台的。标题、状态点由外壳推过来。
+// 每台一份，标签条和终端屏是共用的，只有你正在用的那台（front）往上放东西
+import type { Missed, SessionState } from './bridge'
 import { ask } from './dialog'
 import { label } from './label'
-import { Inbox, type Kept, rejoin } from './rejoin'
+import type { Line } from './line'
+import { type Inbox, type Kept, rejoin } from './rejoin'
 import type { TabStrip } from './tab-strip'
 import { TerminalView } from './terminal'
 
-export interface Session extends Omit<SessionState, 'card'> { view: TerminalView }
+export interface Session extends Omit<SessionState, 'card' | 'at'> { view: TerminalView }
 /** 刚打完字，这么快就来的输出是回显，不算动静 */
 const ECHO_MS = 150
 /** 要在新的 bridge 上重开的终端；front 是它那个工作台里正看着的 */
@@ -23,34 +25,54 @@ export class Sessions {
   private opening = new Map<string, number>()
   onInput = (_s: Session, _data: string) => {}
   onActivate = (_s?: Session) => {}
-  /** 终端出了多少字，回显不算 */
-  onOutput = (_sid: number, _size: number) => {}
+  private front = false
   private typed = { sid: 0, at: 0 }
-  /** spawn 的回应和第一段输出谁先到不一定；接回时也要先补上错过的。没轮到的都在这里存着 */
-  private inbox = new Inbox()
+  /** 用来认出这台的那段编号 */
+  private known?: number
   /** 第几次连接。又断了，前一次没接完的就不管了 */
   private round = 0
   private owed: Owed[] = []
+  private line: Pick<Line, 'call' | 'send'>
+  private inbox: Inbox
+  private tabs: Pick<TabStrip, 'show'>
+  private host: HTMLElement
 
-  constructor(private bridge: Bridge, private tabs: TabStrip, private host: HTMLElement) {
-    const on = (sid: number, fn: (s: Session) => void) => { const s = this.find(sid); if (s) fn(s) }
-    tabs.onPick = (sid) => on(sid, (s) => this.activate(s))
-    tabs.onClose = (sid) => on(sid, (s) => void this.close(s))
-    tabs.onAdd = () => void this.openHere()
-    bridge.on('data', ({ sid, d, at }) => {
-      if (sid !== this.typed.sid || performance.now() - this.typed.at > ECHO_MS) this.onOutput(sid, d.length)
-      if (this.inbox.take(sid, d, at)) this.find(sid)?.view.term.write(d)
-    })
-    bridge.on('exit', ({ sid }) => {
-      this.inbox.drop(sid)
-      on(sid, (s) => this.ended(s))
-    })
-    // 标签留着等重连。终端没留在那头的，里面的程序都没了
-    bridge.on('bridge-exit', ({ kept }) => {
-      this.round++
-      if (!kept) this.list.forEach((s) => { s.agent = false })
-    })
-    bridge.on('state', ({ sessions }) => this.apply(sessions))
+  /** inbox 各台共用。spawn 的回应和第一段输出谁先到不一定；接回时也要先补上错过的。没轮到的都在那里存着 */
+  constructor(line: Pick<Line, 'call' | 'send'>, inbox: Inbox, tabs: Pick<TabStrip, 'show'>, host: HTMLElement) {
+    this.line = line
+    this.inbox = inbox
+    this.tabs = tabs
+    this.host = host
+  }
+
+  /** 断开了。标签留着等重连；终端没留在那头的（kept 不是真），里面的程序都没了 */
+  lost(kept?: boolean) {
+    this.round++
+    if (!kept) this.list.forEach((s) => { s.agent = false })
+  }
+
+  /** 你切到这台来了，或者走了。来了以后再调 show、activate 或 resume，说清楚看哪个 */
+  face(front: boolean) {
+    this.front = front
+    if (!front) this.list.forEach((s) => s.view.show(false))
+  }
+
+  /** 回到上次看的那个 */
+  resume() { this.select(this.active) }
+
+  /** 刚打完字，马上来的输出是回显 */
+  echoing(sid: number) { return sid === this.typed.sid && performance.now() - this.typed.at <= ECHO_MS }
+
+  /** 终端自己结束了 */
+  exited(sid: number) { const s = this.find(sid); if (s) this.ended(s) }
+
+  /** 这台从窗口里去掉了。终端还在那头跑，这里只收掉界面 */
+  dispose() {
+    this.round++
+    this.owed = []
+    this.active = undefined
+    this.list.splice(0).forEach((s) => s.view.dispose())
+    if (this.known !== undefined) this.inbox.forget(this.known)
   }
 
   find(sid: number) { return this.list.find((s) => s.sid === sid) }
@@ -105,8 +127,9 @@ export class Sessions {
     const view = this.view(() => s)
     const { cols, rows } = view.term
     try {
-      const r = await this.bridge.call<{ sid: number; cwd: string }>('spawn', { ws, cwd, cols, rows })
+      const r = await this.line.call<{ sid: number; cwd: string }>('spawn', { ws, cwd, cols, rows })
       s = blank({ sid: r.sid, ws, cwd: r.cwd }, view)
+      this.known = r.sid
     } catch (e) {
       view.dispose()
       this.opening.set(ws, this.opening.get(ws)! - 1)
@@ -126,14 +149,14 @@ export class Sessions {
       (d) => {
         const s = who()
         if (!s) return
-        this.bridge.send('write', { sid: s.sid, d })
+        this.line.send('write', { sid: s.sid, d })
         if (!/[\r\n]/.test(d)) this.typed = { sid: s.sid, at: performance.now() }
         this.onInput(s, d)
       },
       () => { const s = who(); if (s) this.resize(s) })
   }
 
-  private resize({ sid, view: { term } }: Session) { this.bridge.send('resize', { sid, cols: term.cols, rows: term.rows }) }
+  private resize({ sid, view: { term } }: Session) { this.line.send('resize', { sid, cols: term.cols, rows: term.rows }) }
 
   activate(s: Session) {
     this.workspace = s.ws
@@ -143,7 +166,7 @@ export class Sessions {
 
   private select(s?: Session) {
     this.active = s
-    this.list.forEach((x) => x.view.show(x === s))
+    this.list.forEach((x) => x.view.show(this.front && x === s))
     this.onActivate(s)
     this.render()
   }
@@ -156,7 +179,7 @@ export class Sessions {
   async close(s: Session) {
     if (s.busy && !await ask({ title: `「${label(s)}」还在运行，要关闭吗？`, detail: `${s.fg || '里面的程序'} 会一起结束。`, yes: '关闭终端' })) return
     if (!this.list.includes(s)) return // 问的时候它自己结束了
-    this.bridge.send('kill', { sid: s.sid })
+    this.line.send('kill', { sid: s.sid })
     this.remove(s)
   }
 
@@ -173,6 +196,7 @@ export class Sessions {
       if (paid >= 0) this.owed.splice(paid, 1)
     }
     this.list.sort((a, b) => a.sid - b.sid)
+    this.known = this.list[0]?.sid ?? this.known
     if (!this.active && this.workspace) this.switchTo(this.workspace)
     else this.render()
     await Promise.all(this.list.map((s) => this.attach(s, round)))
@@ -183,7 +207,7 @@ export class Sessions {
     const stale = () => round !== this.round || !this.list.includes(s)
     let missed: Missed
     try {
-      missed = await this.bridge.call<Missed>('attach', { sid: s.sid, at: this.inbox.hold(s.sid) })
+      missed = await this.line.call<Missed>('attach', { sid: s.sid, at: this.inbox.hold(s.sid) })
     } catch {
       if (!stale()) this.ended(s) // 刚好结束了
       return
@@ -198,7 +222,7 @@ export class Sessions {
     const old = this.list.splice(0), last = new Set(this.last.values())
     this.owed.push(...old.map((o) => ({ cwd: o.cwd, ws: o.ws, front: last.has(o) })))
     old.forEach((s) => s.view.dispose())
-    this.inbox = new Inbox() // 编号会从头来，以前存着的不能混进去
+    if (this.known !== undefined) this.inbox.forget(this.known)
     this.active = undefined
     this.last.clear()
     this.render()
@@ -219,7 +243,7 @@ export class Sessions {
     }))
   }
 
-  render() { this.tabs.show(this.visible, this.active?.sid, !!this.workspace) }
+  render() { if (this.front) this.tabs.show(this.visible, this.active?.sid, !!this.workspace) }
 
   private remove(s: Session) {
     const i = this.visible.indexOf(s)
@@ -244,13 +268,13 @@ export class Sessions {
     s.view.dispose()
   }
 
-  private apply(states: SessionState[]) {
-    for (const { sid, cwd, fg, title, busy, agent, run, quiet, alert } of states) {
+  apply(states: SessionState[]) {
+    for (const { sid, cwd, fg, title, busy, agent, run, quiet, alert, look } of states) {
       const s = this.find(sid)
-      if (s) Object.assign(s, { cwd, fg, title, busy, agent, run, quiet, alert })
+      if (s) Object.assign(s, { cwd, fg, title, busy, agent, run, quiet, alert, look })
     }
     this.render()
   }
 }
 
-const blank = ({ sid, ws, cwd }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, view })
+const blank = ({ sid, ws, cwd }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, look: 0, view })
