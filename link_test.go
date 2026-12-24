@@ -22,13 +22,17 @@ func startKeep(t *testing.T, scripts ...string) (*Hub, *fakeConn, *fakeDesktop, 
 		writeFile(t, filepath.Join(dir, string(rune('1'+i))), strings.ReplaceAll(s, "@", "\x02"))
 	}
 	desk, main := &fakeDesktop{}, &fakeConn{}
-	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", fakeKeep, "sh", dir) }, desk, LoadSettings(filepath.Join(dir, "settings.json")))
+	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", fakeKeep, "sh", dir) }), desk, LoadSettings(filepath.Join(dir, "settings.json")))
 	h.link.Host = "edy"
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	if err := h.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.link.Dial = func() {}; h.bridge.Send([]byte("bye")) })
+	t.Cleanup(func() { // 等它退出，不然它还在写，临时目录删不干净
+		h.link.Dial = func() {}
+		h.bridge.Send([]byte("bye"))
+		eventually(t, "收摊", func() bool { h.bridge.mu.Lock(); defer h.bridge.mu.Unlock(); return h.bridge.run == nil })
+	})
 	return h, main, desk, func(s string) bool { return strings.Contains(readFile(filepath.Join(dir, "log")), s) }
 }
 

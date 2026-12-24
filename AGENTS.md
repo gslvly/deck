@@ -10,11 +10,15 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
 - 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
 - bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL、本机和 SSH 三种。别处不要假设 bridge 和窗口在同一台机器上。
-- SSH：命令都由 `ssh.go` 起，用系统的 `ssh`；每台主机另开一个进程，名字和设置用 `instance.go` 分开；接线在 `hosts_menu.go` 的 `useSSH`。
+- SSH：每台主机另开一个进程，名字和设置用 `instance.go` 分开；连哪台、怎么接线在 `remote.go`。
+  - 在 Deck 里添加的服务器由 Deck 自己连（`direct.go`、`dial.go`），`~/.ssh/config` 里的用系统的 `ssh`（`ssh.go`），两种都是 `Remote`（`proc.go`）。
+  - 添加、修改、切换归 `places.go`，列表存在设置旁边的 `servers.json`；密码和口令只放系统的凭据库（`vault.go`），不写文件、不进日志。
+  - 主机公钥没认过或变了就不登录，由用户在连接窗口里确认，不能悄悄放行。
+  - `sshtest/` 是测试用的服务器，家目录是临时的，单测和 `verify.sh places` 都用它。
   - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `keep.go` 等），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
   - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候 xterm 的自动应答不能发出去。
   - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
-  - 传文件（`courier.go`、`tarball.go`）每次另开一条 ssh 跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
+  - 传文件（`courier.go`、`tarball.go`）用另一条连接跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
 - 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
@@ -44,7 +48,7 @@ go vet ./... && GOOS=windows go vet ./... && \
  gofmt -l . && go test -race ./...
 (cd wsl && go vet ./... && go test -race ./...)
 (cd ui && npx tsc --noEmit && npm test)
-scripts/build.sh && scripts/verify.sh     # 真窗口自测，约 20 秒，带截图
+scripts/build.sh && scripts/verify.sh     # 真窗口自测，约 25 秒，带截图
 ```
 
 新功能要有单测；看得见的功能要加进自测（`ui/src/selftest*.ts`），并看一眼截图。

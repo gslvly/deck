@@ -13,10 +13,11 @@ type Windows struct {
 	entrance *Entrance
 	settings *Settings
 	title    string
-	quiet    bool // 自测：不抢焦点
+	home     string // 选密钥文件从这里面的 .ssh 开始
+	quiet    bool   // 自测：不抢焦点
 }
 
-func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, title string, quiet, hidden bool) *Windows {
+func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, title string, row int, quiet, hidden bool) *Windows {
 	w := &Windows{app: app, settings: settings, title: title, quiet: quiet}
 	opts := application.WebviewWindowOptions{
 		Name: "main", Title: title, Width: 1280, Height: 800, MinWidth: 640, MinHeight: 400, Hidden: hidden, EnableFileDrop: true,
@@ -29,14 +30,14 @@ func NewWindows(app *application.App, settings *Settings, guard *FocusGuard, tit
 	}
 	w.main = app.Window.NewWithOptions(opts)
 	w.entrance = NewEntrance(w.main)
-	w.dock = NewDock(app, settings)
+	w.dock = NewDock(app, settings, row)
 	guard.Watch(w.main, func() { w.main.Flash(false) })
 	guard.Watch(w.dock.window, func() {})
 	return w
 }
 
 // Connect 接上 hub：关窗、托盘菜单、全屏时让开。
-func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart, home string) {
+func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart) {
 	w.entrance.Tell = func() bool { return hub.main.Send([]byte(`{"t":"enter"}`)) }
 	w.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
@@ -60,7 +61,7 @@ func (w *Windows) Connect(hub *Hub, explorer *ExplorerMenu, auto *AutoStart, hom
 		addSwitch(menu, "资源管理器右键菜单", explorer)
 	}
 	addSwitch(menu, "开机自启", auto)
-	addHosts(menu, hub, home, hub.link.Host)
+	menu.Add("连接服务器…").OnClick(func(*application.Context) { w.ShowMain(); hub.ShowPlaces() })
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) { go w.quit(hub) })
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -25,9 +24,9 @@ func readFile(name string) string {
 func newCourier(t *testing.T) (*Courier, string) {
 	stage := t.TempDir()
 	return &Courier{
-		run:   func(s string) *exec.Cmd { return here(SSH{Host: "h"}.Command(s), "/") },
-		stage: func() (string, error) { return stage, nil },
-		dir:   filepath.Join(t.TempDir(), "下载"),
+		remote: here{"/"},
+		stage:  func() (string, error) { return stage, nil },
+		dir:    filepath.Join(t.TempDir(), "下载"),
 	}, stage
 }
 
@@ -56,7 +55,7 @@ func TestCourier(t *testing.T) {
 	if _, err := os.Stat(here); err == nil {
 		t.Fatal("一天前下载的该清掉")
 	}
-	c.run = func(string) *exec.Cmd { return exec.Command("sh", "-c", "echo 断了 >&2; exit 255") }
+	c.remote = broken{}
 	if _, err := c.Upload([]string{name}); err == nil || err.Error() != "没传上去：断了" {
 		t.Fatal(err)
 	}

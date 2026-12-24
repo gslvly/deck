@@ -53,6 +53,7 @@ func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func TestRelayReconnects(t *testing.T) {
 	dir, home := filepath.Join(shortDir(t), "k"), t.TempDir()
+	_ = os.WriteFile(filepath.Join(home, ".zshrc"), nil, 0o600) // 没有它 zsh 会先开新用户向导，那时关不掉
 	a, err := relay(dir, home)
 	if err != nil {
 		t.Fatal(err)

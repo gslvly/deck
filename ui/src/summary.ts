@@ -18,7 +18,7 @@ export function summary(sessions: Known[], connected: boolean, host = ''): Summa
 }
 
 /** 主机名短到标题栏放得下：去掉用户名、端口，再长就截断 */
-function shorten(host: string) {
+export function shorten(host: string) {
   const name = host.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/:\d+$/, '')
   return name.length > 16 ? `${name.slice(0, 15)}…` : name
 }

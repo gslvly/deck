@@ -56,7 +56,7 @@ func TestHubSpawnSignalAnswerReconnect(t *testing.T) {
 	desk, main := &fakeDesktop{}, &fakeConn{}
 	settings := LoadSettings(filepath.Join(t.TempDir(), "settings.json"))
 	settings.Change(func(s *settingsData) { s.Workspaces = []string{"/tmp"} })
-	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", got) }, desk, settings)
+	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", got) }), desk, settings)
 	h.Open("/early")
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	if !main.has(`"/early"`) {
@@ -195,7 +195,7 @@ func TestPlaceDock(t *testing.T) {
 		{&image.Point{X: 5000, Y: 5000}, image.Pt(100, 40), image.Rect(900, 760, 1000, 800)},
 		{nil, image.Pt(100, 2000), image.Rect(888, 0, 988, 800)},
 	} {
-		if got := placeDock(work, c.corner, c.size); got != c.want {
+		if got := placeDock(work, c.corner, 0, c.size); got != c.want {
 			t.Errorf("%v %v：得到 %v，应为 %v", c.corner, c.size, got, c.want)
 		}
 	}
@@ -203,8 +203,12 @@ func TestPlaceDock(t *testing.T) {
 
 func TestDockCanvas(t *testing.T) {
 	work := image.Rect(0, 0, 1000, 800)
-	small := dockCanvas(work, placeDock(work, nil, image.Pt(98, 42)))
-	if big := dockCanvas(work, placeDock(work, nil, image.Pt(360, 500))); big != small {
+	one, two := placeDock(work, nil, 0, image.Pt(98, 42)), placeDock(work, nil, 1, image.Pt(98, 42))
+	if one.Overlaps(two) || two.Max.X != one.Max.X {
+		t.Error("几个窗口的入口叠在一起了", one, two)
+	}
+	small := dockCanvas(work, placeDock(work, nil, 0, image.Pt(98, 42)))
+	if big := dockCanvas(work, placeDock(work, nil, 0, image.Pt(360, 500))); big != small {
 		t.Errorf("面板展开时窗口不该动：%v → %v", small, big)
 	}
 	if want := image.Pt(998, 798); small.Max != want {

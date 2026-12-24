@@ -30,7 +30,7 @@ while read -r x; do
 done`
 	log := filepath.Join(t.TempDir(), "log")
 	main, clip := &fakeConn{}, &memClipboard{}
-	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", log) }, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", script, "sh", log) }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	h.files.clip, h.files.site = clip, wslSite{"Ubuntu"}
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	if err := h.bridge.Start(); err != nil {

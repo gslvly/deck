@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,7 +53,7 @@ func (b *Bundle) sum() map[string]string {
 	return b.sums
 }
 
-// check 是连接时先跑的一段：那头的 deck 和自带的不是同一份，就说缺哪种架构的，然后退出。
+// check 是连接时先跑的一段：那头的 deck 和自带的不是同一份，就说缺哪种架构的，然后退出；没有自带适合的，就得已经有一个。
 func (b *Bundle) check() string {
 	var cases strings.Builder
 	for arch, sum := range b.sum() {
@@ -60,7 +61,8 @@ func (b *Bundle) check() string {
 	}
 	return `d=` + deckPath + `; case "$(uname -sm)" in ` + cases.String() + `*) w=;; esac; ` +
 		`if [ -n "$w" ] && [ "$(sha256sum "$d" 2>/dev/null | cut -c1-64)" != "$w" ]; then ` +
-		`printf '\002{"t":"need","arch":"%s"}\n' "$(uname -m)"; exit 0; fi; `
+		`printf '\002{"t":"need","arch":"%s"}\n' "$(uname -m)"; exit 0; fi; ` +
+		`[ -x "$d" ] || { echo "服务器上没有 $d" >&2; exit 127; }; `
 }
 
 // installScript 从标准输入收下压缩过的 deck。先写到旁边再改名，正在用的不受影响；同名的别的程序不覆盖。
@@ -69,12 +71,26 @@ const installScript = `d=` + deckPath + `; t="$d.new.$$"; mkdir -p "$HOME/.local
 	`gunzip -c > "$t" && chmod 755 "$t" && mv -f "$t" "$d" || { rm -f "$t"; exit 1; }`
 
 // Install 把 arch 那份装到服务器上。
-func (b *Bundle) Install(s SSH, arch string) error {
+func (b *Bundle) Install(r Remote, arch string) error {
 	raw, err := fs.ReadFile(b.files, "remote/"+bundled[arch])
 	if err != nil {
 		return errors.New("没有自带 " + arch + " 的 deck")
 	}
-	cmd := s.Command(installScript)
-	cmd.Stdin = bytes.NewReader(raw)
-	return runQuiet(cmd)
+	_, err = output(r, installScript, bytes.NewReader(raw))
+	return err
+}
+
+// Prepare 保证服务器上有能用的 deck：没有或者不一样就装，装之前叫一下 installing。
+func (b *Bundle) Prepare(r Remote, installing func()) error {
+	said, err := output(r, b.check(), nil)
+	if err != nil {
+		return err
+	}
+	var need struct{ Arch string }
+	readFrames(strings.NewReader(said), func(line []byte) { _ = json.Unmarshal(line, &need) })
+	if need.Arch == "" {
+		return nil
+	}
+	installing()
+	return b.Install(r, need.Arch)
 }

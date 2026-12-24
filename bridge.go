@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"os/exec"
 	"strconv"
 	"sync"
 	"time"
@@ -17,11 +16,11 @@ const frameMark = 0x02
 
 var errBridgeDown = errors.New("连接已断开")
 
-// Bridge 是 `deck bridge` 的这一头。那头在哪都行（WSL、本机、SSH 连着的服务器），只要能用 stdin/stdout 说话：起进程、按行收发，断了可以再起一次。
+// Bridge 是 `deck bridge` 的这一头。那头在哪都行（WSL、本机、SSH 连着的服务器），只要能用 stdin/stdout 说话：起程序、按行收发，断了可以再起一次。
 type Bridge struct {
-	command func() *exec.Cmd
-	onLine  func([]byte)        // 事件，以及页面自己发的请求的回应
-	onExit  func(reason string) // reason 是它在 stderr 里说的，可能没有
+	launch Launch
+	onLine func([]byte)        // 事件，以及页面自己发的请求的回应
+	onExit func(reason string) // reason 是它在 stderr 里说的，可能没有
 
 	mu      sync.Mutex
 	run     *bridgeRun
@@ -36,38 +35,28 @@ type bridgeRun struct {
 	done  chan struct{}
 }
 
-func NewBridge(command func() *exec.Cmd, onLine func([]byte), onExit func(reason string)) *Bridge {
-	return &Bridge{command: command, onLine: onLine, onExit: onExit, waiting: map[string]func(json.RawMessage, error){}}
+func NewBridge(launch Launch, onLine func([]byte), onExit func(reason string)) *Bridge {
+	return &Bridge{launch: launch, onLine: onLine, onExit: onExit, waiting: map[string]func(json.RawMessage, error){}}
 }
 
-// Start 起进程；已经在运行时什么也不做。
+// Start 起程序；已经在运行时什么也不做。
 func (b *Bridge) Start() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.run != nil {
 		return nil
 	}
-	cmd := b.command()
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
 	said := &tail{}
-	cmd.Stderr = said
-	cmd.WaitDelay = time.Second // 它起的别的程序可能还占着 stderr
-	if err := cmd.Start(); err != nil {
+	p, err := b.launch(said)
+	if err != nil {
 		return err
 	}
 	run := &bridgeRun{input: make(chan []byte, 1024), done: make(chan struct{})}
 	b.run = run
-	go run.write(stdin)
+	go run.write(p.In)
 	go func() {
-		readFrames(stdout, b.handle)
-		_ = cmd.Wait()
+		readFrames(p.Out, b.handle)
+		_ = p.Wait()
 		b.ended(run, said.String())
 	}()
 	return nil

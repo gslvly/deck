@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,20 +14,33 @@ import (
 	"time"
 )
 
-// here 冒充 ssh：把要在那头运行的命令交给本机的 shell，家目录换成 home。
-func here(cmd *exec.Cmd, home string) *exec.Cmd {
-	c := exec.Command("/bin/sh", "-c", cmd.Args[len(cmd.Args)-1])
-	c.Env = append(os.Environ(), "HOME="+home, "SHELL=/bin/sh")
+// here 冒充服务器：要在那头运行的交给本机的 shell，家目录换成 home。
+type here struct{ home string }
+
+func (h here) command(line string) *exec.Cmd {
+	c := exec.Command("/bin/sh", "-c", line)
+	c.Env = append(os.Environ(), "HOME="+h.home, "SHELL=/bin/sh")
 	return c
 }
 
+func (h here) Start(script string, said io.Writer) (*Proc, error) {
+	return startCmd(h.command(inShell(script)), said)
+}
+
+// broken 是连上就断。
+type broken struct{}
+
+func (broken) Start(_ string, said io.Writer) (*Proc, error) {
+	return startCmd(exec.Command("sh", "-c", "echo 断了 >&2; exit 255"), said)
+}
+
 func TestSSHCommand(t *testing.T) {
-	cmd := SSH{Host: "me@h"}.Command(`echo 'a b' "$HOME"`)
+	cmd := SSH{Host: "me@h"}.command(`echo 'a b' "$HOME"`)
 	args := cmd.Args
 	if n := len(args); args[n-3] != "--" || args[n-2] != "me@h" {
 		t.Fatalf("主机名前面要有 --，不然 - 开头的会被当成选项：%q", args)
 	}
-	out, err := here(cmd, "/家").Output()
+	out, err := here{"/家"}.command(args[len(args)-1]).Output()
 	if err != nil || string(out) != "a b /家\n" {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -55,15 +69,14 @@ func TestBundleInstall(t *testing.T) {
 	write(filepath.Join(bin, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo x86_64 || echo Linux x86_64\n")
 	write(filepath.Join(bin, "sha256sum"), "#!/bin/sh\nshasum -a 256 \"$@\"\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	s := SSH{Host: "h"}
+	s, path := here{home}, ""
 	connect := func() string {
-		out, _ := here(s.Connect(b), home).CombinedOutput()
-		return string(out)
+		out, _ := output(s, connectScript(path, b), nil)
+		return out
 	}
 	install := func() error {
-		cmd := here(s.Command(installScript), home)
-		cmd.Stdin = bytes.NewReader(z.Bytes())
-		return runQuiet(cmd)
+		_, err := output(s, installScript, bytes.NewReader(z.Bytes()))
+		return err
 	}
 	const need = "\x02{\"t\":\"need\",\"arch\":\"x86_64\"}\n"
 	if got := connect(); got != need {
@@ -90,7 +103,7 @@ func TestBundleInstall(t *testing.T) {
 	if left, _ := filepath.Glob(installed + ".new*"); len(left) != 0 {
 		t.Fatal("留下了临时文件", left)
 	}
-	s.Bridge = "~/my deck"
+	path = "~/my deck"
 	write(filepath.Join(home, "my deck"), deck)
 	if got := connect(); got != "bridge --keep\n" {
 		t.Fatalf("指定的 deck：%q", got)

@@ -1,0 +1,210 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"deckweb/sshtest"
+
+	"github.com/zalando/go-keyring"
+)
+
+func TestServers(t *testing.T) {
+	l := &Servers{path: filepath.Join(t.TempDir(), "子", "servers.json")}
+	if l.List() != nil {
+		t.Fatal("还没有文件")
+	}
+	a, b := Server{Host: "a", Port: 22, User: "me"}, Server{Host: "::1", Port: 2222, User: "you@corp", Name: "六"}
+	if a.ID() != "ssh://me@a:22" || b.ID() != "ssh://you%40corp@[::1]:2222" || b.Label() != "六" || a.Label() != "a" {
+		t.Fatal(a.ID(), b.ID())
+	}
+	_ = l.Save(a, "")
+	_ = l.Save(b, "")
+	moved := a
+	moved.Port = 23
+	_ = l.Save(moved, a.ID())
+	if got := l.List(); !reflect.DeepEqual(got, []Server{moved, b}) {
+		t.Fatal("改了要留在原位", got)
+	}
+	_ = l.Save(b, moved.ID())
+	if got := l.List(); !reflect.DeepEqual(got, []Server{b}) {
+		t.Fatal("改成一样的只留一个", got)
+	}
+	_ = l.Remove(b.ID())
+	if len(l.List()) != 0 {
+		t.Fatal(l.List())
+	}
+	_ = os.WriteFile(l.path, []byte("坏了"), 0o600)
+	if err := l.Save(a, ""); err == nil || readFile(l.path) != "坏了" {
+		t.Fatal("读不懂的文件不能盖掉", err)
+	}
+}
+
+func TestServerCheck(t *testing.T) {
+	s, err := Server{Host: " [::1] ", User: " me "}.check()
+	if err != nil || s.Host != "::1" || s.Port != 22 || s.User != "me" {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []Server{{User: "me"}, {Host: "a b", User: "me"}, {Host: "a", Port: 70000, User: "me"}, {Host: "a"}} {
+		if _, err := bad.check(); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+// newPlaces 接一个临时的，opened 记着打开过哪些窗口。
+func newPlaces(t *testing.T) (p *Places, opened *[]string, steps *[]string) {
+	t.Helper()
+	keyring.MockInit()
+	var z bytes.Buffer
+	w := gzip.NewWriter(&z)
+	_, _ = w.Write([]byte("#!/bin/sh\necho Claude Code\n"))
+	_ = w.Close()
+	files := fstest.MapFS{"remote/deck-linux-amd64.gz": {Data: z.Bytes()}, "remote/deck-linux-arm64.gz": {Data: z.Bytes()}}
+	opened, steps = &[]string{}, &[]string{}
+	p = &Places{
+		Servers: &Servers{path: filepath.Join(t.TempDir(), "servers.json")}, Vault: Vault{"test"}, Bundle: NewBundle(files), Home: t.TempDir(),
+		Open:  func(id string) error { *opened = append(*opened, id); return nil },
+		Moved: func(string, string) {}, Redial: func() { *opened = append(*opened, "重连") },
+		Say: func(line []byte) {
+			var e struct{ Step string }
+			_ = json.Unmarshal(line, &e)
+			*steps = append(*steps, e.Step)
+		},
+	}
+	return p, opened, steps
+}
+
+func TestPlacesConnect(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sha256sum"); err != nil {
+		t.Skip("要在 Linux 上冒充服务器")
+	}
+	p, opened, steps := newPlaces(t)
+	far := &sshtest.Server{Password: "对"}
+	s := startServer(t, far)
+	key := s.HostKey
+	s.HostKey = "" // 页面不会带这个，带了也不能信
+	ask := func(r placeRequest) (connected, error) {
+		t.Helper()
+		*steps = nil
+		r.Method = "place:connect"
+		got, err := p.handle(r)
+		c, _ := got.(connected)
+		return c, err
+	}
+
+	got, err := ask(placeRequest{Server: s, Secret: "对"})
+	if err != nil || got.Trust == nil || got.Trust.Key != key || got.Trust.Changed || !strings.HasPrefix(got.Trust.Print, "SHA256:") {
+		t.Fatal("第一次要先确认指纹", got, err)
+	}
+	if _, err = ask(placeRequest{Server: s, Secret: "错", Trust: key}); err == nil || len(p.Servers.List()) != 0 {
+		t.Fatal("没连上就不该存", err)
+	}
+	if got, err = ask(placeRequest{Server: s, Secret: "对", Trust: key}); err != nil || got.Trust != nil {
+		t.Fatal(got, err)
+	}
+	if want := []string{"login", "check", "install", "open"}; !reflect.DeepEqual(*steps, want) {
+		t.Fatal(*steps)
+	}
+	if _, err := os.Stat(filepath.Join(far.Home, ".local/bin/deck")); err != nil {
+		t.Fatal("没装上", err)
+	}
+	id := s.ID()
+	if !reflect.DeepEqual(*opened, []string{id}) {
+		t.Fatal(*opened)
+	}
+	if raw := readFile(p.Servers.path); strings.Contains(raw, "对") || !strings.Contains(raw, key) {
+		t.Fatal("密码不能写进文件", raw)
+	}
+
+	// 再连：装过了就直接打开。修改时不重填密码，用存着的
+	s.Name = "测试机"
+	if _, err = ask(placeRequest{Server: s, Place: id}); err != nil || !reflect.DeepEqual(*steps, []string{"login", "check", "open"}) {
+		t.Fatal(*steps, err)
+	}
+	// 改的就是这个窗口连的那台：不另开窗口
+	p.Self = id
+	if _, err = ask(placeRequest{Server: s, Place: id}); err != nil || (*opened)[len(*opened)-1] != "重连" {
+		t.Fatal(*opened, err)
+	}
+	list := string(mustJSON(p.list()))
+	for _, want := range []string{`"self":"` + id, `"label":"测试机"`, `"hosts":[]`} {
+		if !strings.Contains(list, want) {
+			t.Fatal(list)
+		}
+	}
+
+	// 存着的，窗口自己连得上
+	aim := target(id, p.Servers, p.Vault, p.Home)
+	if out, err := output(aim.Line, "echo 好", nil); out != "好\n" || err != nil || aim.Label != "测试机" || aim.Row != 1 {
+		t.Fatal(out, err, aim)
+	}
+	// 服务器换了钥匙：不连，编辑时说明白是变了
+	old, _ := p.Servers.Find(id)
+	old.HostKey = keyLine(sshtest.NewKey().PublicKey())
+	_ = p.Servers.Save(old, id)
+	if got, err = ask(placeRequest{Server: s, Place: id}); err != nil || got.Trust == nil || !got.Trust.Changed {
+		t.Fatal(got, err)
+	}
+	if _, err := p.handle(placeRequest{Method: "place:remove", Place: id}); err != nil || len(p.Servers.List()) != 0 {
+		t.Fatal(err)
+	}
+	if secret, err := p.Vault.Get(id); secret != "" || err != nil {
+		t.Fatal("密码没跟着删", err)
+	}
+	if _, _, err := aim.Line.(*Direct).find(); err == nil {
+		t.Fatal("移除了还能连")
+	}
+}
+
+func TestPlacesPassphrase(t *testing.T) {
+	p, _, _ := newPlaces(t)
+	file, pub := newKeyFile(t, "口令")
+	s := startServer(t, &sshtest.Server{Key: pub})
+	s.Key = file
+	got, err := p.handle(placeRequest{Method: "place:connect", Server: s, Trust: s.HostKey})
+	if c, ok := got.(connected); err != nil || !ok || !c.Passphrase {
+		t.Fatal("该问口令", got, err)
+	}
+}
+
+func TestPlacesCancelAndNext(t *testing.T) {
+	p, _, _ := newPlaces(t)
+	far := &sshtest.Server{Password: "对"}
+	s := startServer(t, far)
+	far.Freeze(true)
+	replied := make(chan error, 1)
+	p.Reply = func(_ json.RawMessage, _ any, err error) { replied <- err }
+	var passed string
+	p.Next = func(line []byte) { passed = string(line) }
+	p.FromMain([]byte(`{"m":"spawn"}`))
+	if passed != `{"m":"spawn"}` {
+		t.Fatal("别的请求要转下去")
+	}
+	p.FromMain(mustJSON(map[string]any{"id": 1, "m": "place:connect", "server": s, "secret": "对"}))
+	eventually(t, "在连", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.cancel != nil })
+	p.FromMain([]byte(`{"m":"place:cancel"}`))
+	if err := <-replied; err == nil {
+		t.Fatal(errors.New("取消了却说连上了"))
+	}
+}
+
+func TestMoveSettings(t *testing.T) {
+	dir := t.TempDir()
+	name := func(id string) string { return filepath.Join(dir, id) }
+	writeFile(t, name("旧"), "一")
+	moveSettings(name, "旧", "新")
+	writeFile(t, name("旧"), "二")
+	moveSettings(name, "旧", "新")
+	if readFile(name("新")) != "一" {
+		t.Fatal("已经有的不能盖掉")
+	}
+}

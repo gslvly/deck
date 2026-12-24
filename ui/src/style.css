@@ -21,7 +21,7 @@ body { display: flex; flex-direction: column; }
 #empty div { position: absolute; inset: calc(50% + 62px) 0 auto; display: grid; justify-items: center; gap: 18px; color: var(--dim); font-size: 14px; }
 
 /* 浮在上面的：菜单、对话框、跟着鼠标的提示，都是磨砂玻璃 */
-.menu, dialog, .drag-tip { border: 0; background: color-mix(in srgb, var(--raised) 82%, transparent); backdrop-filter: blur(28px) saturate(1.5); box-shadow: inset 0 0 0 1px #ffffff14, inset 0 1px #ffffff1f, 0 18px 50px -8px #000c; color: var(--ink); }
+.menu, .places, dialog, .drag-tip { border: 0; background: color-mix(in srgb, var(--raised) 82%, transparent); backdrop-filter: blur(28px) saturate(1.5); box-shadow: inset 0 0 0 1px #ffffff14, inset 0 1px #ffffff1f, 0 18px 50px -8px #000c; color: var(--ink); }
 .menu { position: fixed; z-index: 10; min-width: 186px; padding: 6px; border-radius: 14px; animation: unfold .22s var(--out); }
 @keyframes unfold { from { opacity: 0; scale: .9; } }
 .menu button { display: flex; align-items: center; gap: 11px; width: 100%; height: 30px; padding: 0 12px 0 10px; border-radius: 9px; text-align: left; }

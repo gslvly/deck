@@ -10,7 +10,7 @@ import (
 // Link 管经 SSH 连着的那头：断开后终端还在不在、要不要自动重连、重新连上时怎么对上。
 // 本机和 WSL 的 bridge 断了终端就没了，Host 是空的，这里只负责说一声。
 type Link struct {
-	Host    string
+	Host    string                  // 给人看的名字
 	Install func(arch string) error // 把自带的 deck 装过去
 	Kill    func(sid int)
 	Dial    func()
@@ -266,6 +266,11 @@ var hopelessSigns = []struct{ sign, text string }{
 	{"Permission denied", "登录不了。只支持密钥和 ssh-agent，先确认在终端里 ssh 不用输密码就能进去。"},
 	{"Too many authentication", "登录不了，试的密钥太多。在 ~/.ssh/config 里给它写明用哪个密钥。"},
 	{"Host key verification failed", "还没确认过它的主机密钥，或者密钥变了。先在终端里 ssh 一次。"},
+	{"登录不了：", ""}, // 这几句是 Direct 说的
+	{"读不了密钥", ""},
+	{"取不出存着的密码", ""},
+	{"服务器的指纹", ""},
+	{"从 Deck 里移除了", ""},
 	{"服务器上没有", "上面没有 deck，也没有自带适合它的。先自己编译一个放到 ~/.local/bin/deck。"},
 	{"o such file or directory", ""}, // 指定的 deck 不在
 	{"command not found", ""},

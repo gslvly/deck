@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -16,11 +16,11 @@ const (
 	fetchKeep  = 24 * time.Hour
 )
 
-// Courier 在这台电脑和服务器之间传文件。每次另开一条 ssh，打字不会被大文件堵住。
+// Courier 在这台电脑和服务器之间传文件。不和打字用同一条连接，大文件堵不住它。
 type Courier struct {
-	run   func(script string) *exec.Cmd
-	stage func() (string, error) // 在服务器上开一个空的临时目录；bridge 复制走里面的东西，过一天清掉
-	dir   string                 // 下载到这里
+	remote Remote
+	stage  func() (string, error) // 在服务器上开一个空的临时目录；bridge 复制走里面的东西，过一天清掉
+	dir    string                 // 下载到这里
 }
 
 // Upload 把这台电脑上的文件传到服务器的临时目录，返回在那头的路径。
@@ -29,18 +29,19 @@ func (c *Courier) Upload(files []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := c.run("exec tar -xof - -C " + shQuote(dir))
-	in, err := cmd.StdinPipe()
+	var said tail
+	p, err := c.remote.Start("exec tar -xof - -C "+shQuote(dir), &said)
 	if err != nil {
 		return nil, err
 	}
 	packed := make(chan error, 1)
 	go func() {
-		err := pack(in, files)
-		packed <- errors.Join(err, in.Close())
+		err := pack(p.In, files)
+		packed <- errors.Join(err, p.In.Close())
 	}()
-	sent := runQuiet(cmd)
-	_ = in.Close() // ssh 中途退出时，让 pack 停下
+	_, _ = io.Copy(io.Discard, p.Out)
+	sent := because(p.Wait(), &said)
+	_ = p.In.Close() // 那头中途退出时，让 pack 停下
 	if err := <-packed; err != nil && sent == nil {
 		return nil, err
 	}
@@ -72,22 +73,19 @@ func (c *Courier) Fetch(ctx context.Context, file string) (string, error) {
 }
 
 func (c *Courier) fetch(ctx context.Context, file, dir string) error {
-	cmd := c.run("exec tar -cf - -C " + shQuote(path.Dir(file)) + " " + shQuote("./"+path.Base(file)))
 	var said tail
-	cmd.Stderr, cmd.WaitDelay = &said, time.Second
-	out, err := cmd.StdoutPipe()
+	p, err := c.remote.Start("exec tar -cf - -C "+shQuote(path.Dir(file))+" "+shQuote("./"+path.Base(file)), &said)
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	defer context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })()
-	got := unpack(out, dir, fetchLimit)
+	defer context.AfterFunc(ctx, p.Kill)()
+	got := unpack(p.Out, dir, fetchLimit)
 	if got != nil {
-		_ = cmd.Process.Kill()
+		p.Kill()
+	} else {
+		_, _ = io.Copy(io.Discard, p.Out) // tar 末尾还有一截补齐的，不读完那头结束不了
 	}
-	err = because(cmd.Wait(), &said)
+	err = because(p.Wait(), &said)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()

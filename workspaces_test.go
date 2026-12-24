@@ -49,7 +49,7 @@ done`
 func TestHubWorkspaces(t *testing.T) {
 	main := &fakeConn{}
 	settings := LoadSettings(filepath.Join(t.TempDir(), "settings.json"))
-	h := NewHub(func() *exec.Cmd { return exec.Command("sh", "-c", fakeBridge) }, &fakeDesktop{}, settings)
+	h := NewHub(program(func() *exec.Cmd { return exec.Command("sh", "-c", fakeBridge) }), &fakeDesktop{}, settings)
 	h.AttachMain(main, map[string]any{"t": "shell"})
 	h.FromMain([]byte(`{"id":1,"m":"list","path":"/x"}`))
 	if !main.has(`{"e":"连接已断开","id":1}`) {

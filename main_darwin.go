@@ -59,27 +59,41 @@ func main() {
 			},
 		},
 	})
-	settings := LoadSettings(filepath.Join(home, "Library/Application Support/Deck", settingsName(o.SSH)))
-	windows = NewWindows(app, settings, windowTitle(o.SSH), o.Hidden)
+	dir := filepath.Join(home, "Library/Application Support/Deck")
+	servers, vault, bundle := &Servers{path: filepath.Join(dir, "servers.json")}, Vault{"Deck"}, NewBundle(remoteFiles)
+	settings := LoadSettings(filepath.Join(dir, settingsName(o.SSH)))
+	var far Target
+	if o.SSH != "" {
+		far = target(o.SSH, servers, vault, home)
+	}
+	windows = NewWindows(app, settings, windowTitle(far.Label), far.Row, o.Hidden)
 	auto := &AutoStart{dir: filepath.Join(home, "Library/LaunchAgents"), id: appID + instanceSuffix(o.SSH), command: []string{exe, "--hidden"}}
 	if o.SSH == "" {
-		hub = NewHub(func() *exec.Cmd { return localBridge(o.Bridge, home) }, windows, settings)
+		hub = NewHub(program(func() *exec.Cmd { return localBridge(o.Bridge, home) }), windows, settings)
 		hub.files.site, hub.files.clip, hub.reveal = localSite{}, macClipboard{}, reveal
 	} else {
-		remote, bundle := SSH{o.SSH, o.Bridge}, NewBundle(remoteFiles)
-		hub = NewHub(func() *exec.Cmd { return remote.Connect(bundle) }, windows, settings)
-		useSSH(hub, remote, bundle, macClipboard{})
+		hub = NewHub(far.bridge(o.Bridge, bundle), windows, settings)
+		far.wire(hub, bundle, macClipboard{})
 		auto.command = []string{exe, "--ssh", o.SSH, "--hidden"}
 	}
 	if err := auto.Refresh(); err != nil {
 		log.Printf("更新登录时启动失败：%v", err)
 	}
-	windows.Connect(hub, auto, home)
+	windows.Connect(hub, auto)
+	windows.home = home
+	places := &Places{
+		Self: o.SSH, Here: Here{"这台 Mac", "本机"}, Home: home, Servers: servers, Vault: vault, Bundle: bundle,
+		KeyDirs: func() []KeyDir { return []KeyDir{{filepath.Join(home, ".ssh"), "这台 Mac"}} }, Pick: windows.pickFile, Open: openHost,
+		Moved: func(old, id string) {
+			moveSettings(func(id string) string { return filepath.Join(dir, settingsName(id)) }, old, id)
+		},
+		Redial: hub.link.Retry, Reply: hub.reply, Say: func(line []byte) { hub.main.Send(line) }, Next: hub.FromMain,
+	}
 
 	app.HandleStream("main", func(c *application.StreamConn) {
 		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": "", "started": started.UnixMilli()})
 		defer hub.main.Detach(c)
-		receive(c, hub.FromMain)
+		receive(c, places.FromMain)
 	})
 	app.HandleStream("dock", func(c *application.StreamConn) {
 		hub.AttachDock(c)

@@ -10,7 +10,7 @@ import { base, el, label, occupied, urgent } from './label'
 import { lamp } from './lamp'
 import { threadsOf } from './light/weave'
 import { Sign } from './sign'
-import { summary } from './summary'
+import { shorten, summary } from './summary'
 import { Unfold } from './unfold'
 
 const $ = (id: string) => document.getElementById(id)!
@@ -42,8 +42,10 @@ function render() {
   root.dataset.state = now.state
   root.classList.toggle('quiet', urgent(sessions).endsWith('quiet'))
   bar.hidden = !showBar
-  bar.ariaLabel = now.text
-  sign.show(now.text)
+  // 连着几台服务器就有几个入口，说清楚是哪台的
+  const words = host && ['approval', 'done', 'busy'].includes(now.state) ? `${shorten(host)} ${now.text}` : now.text
+  bar.ariaLabel = words
+  sign.show(words)
   light.show(threadsOf(sessions), connected)
   if (!showBar) { close(); list.hidden = true }
   if (open) {

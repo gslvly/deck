@@ -20,6 +20,7 @@ type Dock struct {
 	app      *application.App
 	window   *application.WebviewWindow
 	settings *Settings
+	row      int // 往上让几行，见 Target.Row
 
 	mu     sync.Mutex
 	size   image.Point // 面板的大小
@@ -29,8 +30,8 @@ type Dock struct {
 	work   image.Rectangle
 }
 
-func NewDock(app *application.App, settings *Settings) *Dock {
-	d := &Dock{app: app, settings: settings}
+func NewDock(app *application.App, settings *Settings, row int) *Dock {
+	d := &Dock{app: app, settings: settings, row: row}
 	opts := application.WebviewWindowOptions{
 		Name: "dock", Title: "Deck 入口", URL: "/dock.html", Hidden: true,
 		Width: 200, Height: 44, MinWidth: 1, MinHeight: 1,
@@ -90,7 +91,7 @@ func (d *Dock) Focus() { focusDock(d.window) }
 
 func (d *Dock) place() {
 	d.work = d.workArea()
-	canvas := dockCanvas(d.work, placeDock(d.work, d.settings.Get().DockCorner, d.size))
+	canvas := dockCanvas(d.work, placeDock(d.work, d.settings.Get().DockCorner, d.row, d.size))
 	if canvas != d.canvas {
 		d.canvas = canvas
 		moveDock(d.window, application.Rect{X: canvas.Min.X, Y: canvas.Min.Y, Width: canvas.Dx(), Height: canvas.Dy()})

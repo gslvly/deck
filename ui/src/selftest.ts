@@ -1,4 +1,4 @@
-// 自测分几部分，各开一个窗口同时跑：terminal 量启动、按键回显、大量输出和中文宽度；folders、agents 测侧栏的两种模式；preview、markdown 测文件预览和编辑；explorer 测资源管理器右键打开；autostart 测开机自启；dock 测右下角入口
+// 自测分几部分，各开一个窗口同时跑：terminal 量启动、按键回显、大量输出和中文宽度；folders、agents 测侧栏的两种模式；preview、markdown 测文件预览和编辑；explorer 测资源管理器右键打开；autostart 测开机自启；dock 测右下角入口；places 添加一台服务器，再由它打开的窗口（remote）测连着的样子
 import type { Bridge } from './bridge'
 import { agentsTest } from './selftest-agents'
 import { autostartTest } from './selftest-autostart'
@@ -7,6 +7,7 @@ import { explorerTest } from './selftest-explorer'
 import { foldersTest } from './selftest-folders'
 import { flat } from './selftest-light'
 import { markdownTest } from './selftest-markdown'
+import { placesTest, remoteTest } from './selftest-places'
 import { previewTest } from './selftest-preview'
 import type { Session, Sessions } from './sessions'
 
@@ -51,6 +52,10 @@ export async function runSelfTest(part: string, bridge: Bridge, sessions: Sessio
     }
     if (part === 'agents') {
       await agentsTest(bridge, sessions, out)
+      return report()
+    }
+    if (part === 'places' || part === 'remote') {
+      await (part === 'places' ? placesTest(bridge, out) : remoteTest(bridge, sessions, out, add))
       return report()
     }
     if (part === 'preview' || part === 'markdown') {

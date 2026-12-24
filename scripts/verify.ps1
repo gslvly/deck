@@ -26,9 +26,9 @@ function Mem([int]$root) {
 }
 
 # 只截自测进程自己的窗口，同名的别的窗口跳过
-function Shot([string]$title, [string]$file) {
+function Shot([string]$title, [string]$file, [int]$from = $p.Id) {
   $h = [IntPtr]::Zero; $owner = 0
-  do { $h = [W]::FindWindowEx([IntPtr]::Zero, $h, [NullString]::Value, $title); [void][W]::GetWindowThreadProcessId($h, [ref]$owner) } while ($h -ne [IntPtr]::Zero -and $owner -ne $p.Id)
+  do { $h = [W]::FindWindowEx([IntPtr]::Zero, $h, [NullString]::Value, $title); [void][W]::GetWindowThreadProcessId($h, [ref]$owner) } while ($h -ne [IntPtr]::Zero -and $owner -ne $from)
   if ($h -eq [IntPtr]::Zero) { throw "找不到窗口：$title" }
   $r = New-Object W+R
   [void][W]::GetWindowRect($h, [ref]$r)
@@ -37,6 +37,9 @@ function Shot([string]$title, [string]$file) {
   [void][W]::PrintWindow($h, $dc, 2)
   $g.ReleaseHdc($dc); $bmp.Save($file)
 }
+
+# places 会再开一个连服务器的窗口，它的进程号写在 far.json 里
+function Far { if (Test-Path "$dir\far.json") { (Get-Content "$dir\far.json" -Raw -Encoding UTF8 | ConvertFrom-Json).pid } }
 
 # 自测写注册表的地方。进程中途死掉也要清干净，所以在这里清
 $testKey = @{ explorer = 'HKCU:\Software\DeckWebSelfTest'; autostart = 'HKCU:\Software\DeckWebSelfTest-autostart' }[$Part]
@@ -55,10 +58,13 @@ try {
   Start-Sleep -Milliseconds 800
   Get-Content "$dir\result.json" -Raw -Encoding UTF8 | ConvertFrom-Json | ConvertTo-Json -Depth 5
   Shot 'Deck' "$dir\shot.png"
+  if ($far = Far) { Shot 'Deck — 测试机' "$dir\far.png" $far }
   Shot 'Deck 入口' "$dir\dock.png"
   "DeckWeb: $(Mem $p.Id)"
   Get-Process Deck -ErrorAction SilentlyContinue | ForEach-Object { "Deck:    $(Mem $_.Id)" }
 } finally {
+  if ($Part -eq 'places') { cmdkey /list | Select-String 'LegacyGeneric:target=DeckWebSelfTest:\S+' | ForEach-Object { [void](cmdkey "/delete:$($_.Matches[0].Value)") } }
+  if ($far = Far) { Stop-Process -Id $far -Force -ErrorAction SilentlyContinue }
   if (!$p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
   ClearTestKey
 }

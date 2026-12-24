@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
@@ -18,6 +21,19 @@ type SelfTest struct {
 	auto     autoStartTest
 	next     func([]byte)
 }
+
+// openTest 打开服务器的窗口时，让它也是自测的，结果写在旁边。
+func openTest(result string) func(id string) error {
+	return func(id string) error {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return exec.Command(exe, "--ssh", id, "--part", "remote", "--selftest", farResult(result)).Start()
+	}
+}
+
+func farResult(result string) string { return filepath.Join(filepath.Dir(result), "far.json") }
 
 // revealNothing 不真的弹出资源管理器，把要运行的命令当成出错原因报给页面，由它核对。
 func revealNothing(path string, folder bool) error { return errors.New(revealCommand(path, folder)) }
@@ -37,6 +53,12 @@ func (t *SelfTest) FromMain(line []byte) {
 	switch r.M {
 	case "test:report":
 		_ = os.WriteFile(t.path, r.Data, 0o600)
+	case "test:far": // 另开的那个窗口测完了没有
+		raw, _ := os.ReadFile(farResult(t.path))
+		t.hub.reply(r.ID, string(raw), nil)
+	case "test:server": // 测试服务器的端口，和自己的进程号
+		port, err := os.ReadFile(filepath.Join(filepath.Dir(t.path), "port"))
+		t.hub.reply(r.ID, map[string]any{"port": strings.TrimSpace(string(port)), "pid": os.Getpid()}, err)
 	case "test:drop": // 自测拖不了真文件，路径直接给
 		var files []string
 		_ = json.Unmarshal(r.Data, &files)

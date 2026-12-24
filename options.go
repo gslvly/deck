@@ -25,7 +25,7 @@ func parseOptions(args []string) (o Options, err error) {
 	f.StringVar(&o.Bridge, "bridge", "", "用那头的哪个 deck，不给就用装好的")
 	f.StringVar(&o.SSH, "ssh", "", "连这台 SSH 主机，写法和 ssh 命令一样")
 	f.StringVar(&o.Selftest, "selftest", "", "自测：把结果写到这个文件")
-	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart 或 dock")
+	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart、dock、places 或 remote")
 	f.BoolVar(&o.Background, "background", false, "不抢焦点（自测用）")
 	f.BoolVar(&o.Hidden, "hidden", false, "启动后只显示右下角入口")
 	open := f.String("open", "", "要打开的文件夹，URL 编码（任务栏「最近工作台」里用的）")
@@ -44,11 +44,7 @@ func (o Options) withConfig(path string) (Options, error) {
 	if o.SSH != "" || o.Distro != "" && o.Bridge != "" {
 		return o, nil
 	}
-	var c struct{ Distro, Bridge string }
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		err = json.Unmarshal(raw, &c)
-	}
+	c, err := readConfig(path)
 	if o.Distro == "" {
 		o.Distro = c.Distro
 	}
@@ -59,6 +55,16 @@ func (o Options) withConfig(path string) (Options, error) {
 		return o, fmt.Errorf("%s 里没有写 WSL 发行版和 deck 的位置，重新安装一次就好（%v）", path, err)
 	}
 	return o, nil
+}
+
+type config struct{ Distro, Bridge string }
+
+func readConfig(path string) (c config, err error) {
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(raw, &c)
+	}
+	return c, err
 }
 
 // openCommand 是资源管理器右键要运行的命令，%V 会换成点的那个文件夹。

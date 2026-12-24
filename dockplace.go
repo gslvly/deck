@@ -9,13 +9,14 @@ const (
 	dockMargin = 12
 	dockShade  = 10  // 面板四周留给影子，和 ui/src/dock.css 里一样
 	dockRoom   = 400 // 面板最多这么宽
+	dockRow    = 50  // 几个窗口的入口摞起来，一行占这么高
 )
 
-// placeDock 算出入口面板的位置：右下角对着 corner 往左上长，整个留在工作区里。corner 为 nil 时用屏幕右下角。
-func placeDock(work image.Rectangle, corner *image.Point, size image.Point) image.Rectangle {
+// placeDock 算出入口面板的位置：右下角对着 corner 往左上长，整个留在工作区里。corner 为 nil 时用屏幕右下角，往上让 row 行。
+func placeDock(work image.Rectangle, corner *image.Point, row int, size image.Point) image.Rectangle {
 	size.X = min(size.X, work.Dx())
 	size.Y = min(size.Y, work.Dy())
-	c := work.Max.Sub(image.Pt(dockMargin, dockMargin))
+	c := work.Max.Sub(image.Pt(dockMargin, dockMargin+row*dockRow))
 	if corner != nil {
 		c = *corner
 	}

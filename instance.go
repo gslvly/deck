@@ -14,9 +14,9 @@ func instanceSuffix(host string) string {
 
 func settingsName(host string) string { return "settings" + instanceSuffix(host) + ".json" }
 
-func windowTitle(host string) string {
-	if host == "" {
+func windowTitle(name string) string {
+	if name == "" {
 		return "Deck"
 	}
-	return "Deck — " + host
+	return "Deck — " + name
 }

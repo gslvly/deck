@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path"
 	"strings"
 	"sync"
@@ -42,11 +41,11 @@ type Hub struct {
 	barOff  bool
 }
 
-func NewHub(command func() *exec.Cmd, desktop Desktop, settings *Settings) *Hub {
+func NewHub(launch Launch, desktop Desktop, settings *Settings) *Hub {
 	h := &Hub{desktop: desktop, workspaces: &Workspaces{settings}, settings: settings, changed: make(chan struct{}, 1), stale: make(chan struct{}, 1)}
 	h.sessions = &Sessions{onChange: h.touch}
 	h.files = &Transfer{onChange: h.touch}
-	h.bridge = NewBridge(command, h.fromBridge, h.lost)
+	h.bridge = NewBridge(launch, h.fromBridge, h.lost)
 	h.link = NewLink(h.sessions, h.workspaces)
 	h.link.Dial = func() { _ = h.Connect() }
 	h.link.Kill = func(sid int) { h.bridge.Send(mustJSON(map[string]any{"m": "kill", "sid": sid})) }
@@ -174,6 +173,9 @@ func (h *Hub) Open(dir string) {
 		h.mu.Unlock()
 	}
 }
+
+// ShowPlaces 让主窗口列出可以连的服务器。
+func (h *Hub) ShowPlaces() { h.main.Send([]byte(`{"t":"places"}`)) }
 
 // Dropped 告诉主窗口拖进来的是哪些文件；放在哪个文件夹上只有页面知道，由它再发 shell:drop。
 func (h *Hub) Dropped(files []string) {

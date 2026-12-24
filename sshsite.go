@@ -14,7 +14,7 @@ type sshSite struct {
 	upload func(files []string) ([]string, error)
 }
 
-func (s sshSite) mark() string { return "ssh://" + s.host }
+func (s sshSite) mark() string { return "ssh://" + strings.TrimPrefix(s.host, "ssh://") }
 
 func (s sshSite) ToDesktop(p string) (string, error) { return s.mark() + p, nil }
 

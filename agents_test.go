@@ -34,7 +34,7 @@ func TestSessionsAgent(t *testing.T) {
 func TestSidebarModeRemembered(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	open := func() (*Hub, *fakeConn) {
-		h, c := NewHub(func() *exec.Cmd { return exec.Command("true") }, &fakeDesktop{}, LoadSettings(file)), &fakeConn{}
+		h, c := NewHub(program(func() *exec.Cmd { return exec.Command("true") }), &fakeDesktop{}, LoadSettings(file)), &fakeConn{}
 		h.AttachMain(c, map[string]any{"t": "shell"})
 		return h, c
 	}

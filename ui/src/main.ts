@@ -5,6 +5,7 @@ import './top.css'
 import './style.css'
 import './sidebar.css'
 import './preview.css'
+import './places.css'
 import { AddWorkspace } from './add-workspace'
 import { AgentList } from './agent-list'
 import { Bridge } from './bridge'
@@ -20,6 +21,7 @@ import { runSelfTest } from './selftest'
 import { FilePreview } from './file-preview'
 import { FILE_MANAGER, keyName, MAC, tabCommand } from './platform'
 import { PathDrag } from './path-drag'
+import { Places } from './places'
 import { Sessions } from './sessions'
 import { quote, relative } from './shell-path'
 import { Sidebar } from './sidebar'
@@ -45,6 +47,7 @@ const agentList = new AgentList($('agents')), modes = new ModeSwitch(), head = e
 head.append(modes.el, adder.el)
 $('sidebar').prepend(head)
 new TreeLight($('trees'))
+new Places($('place'), bridge)
 const preview = new FilePreview(remoteFiles(bridge), watch, (url) => void Browser.OpenURL(url))
 $('body').append(preview.el)
 const offline = $('offline'), empty = new EmptyScreen($('empty'), () => newTerminal())

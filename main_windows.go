@@ -28,8 +28,9 @@ func main() {
 		log.Print(err)
 	}
 
+	installed := filepath.Join(filepath.Dir(exe), "config.json")
 	given := o // 写进注册表的命令只带命令行给过的，其余的以后仍从 config.json 读
-	if o, err = o.withConfig(filepath.Join(filepath.Dir(exe), "config.json")); err != nil {
+	if o, err = o.withConfig(installed); err != nil {
 		errorBox("Deck", err.Error())
 		os.Exit(1)
 	}
@@ -90,15 +91,21 @@ func main() {
 		settingsPath = o.Selftest + ".settings"
 	}
 
+	dir, vault := filepath.Dir(settingsPath), Vault{"Deck"}
+	if o.Selftest != "" {
+		vault.service = "DeckWebSelfTest"
+	}
+	servers := &Servers{path: filepath.Join(dir, "servers.json")}
 	settings := LoadSettings(settingsPath)
+	var far Target
+	if o.SSH != "" {
+		far = target(o.SSH, servers, vault, home)
+	}
 	keepFocus()
 	app := application.New(opts)
-	windows = NewWindows(app, settings, guard, windowTitle(o.SSH), o.Background, o.Hidden)
-	remote, bundle := SSH{o.SSH, o.Bridge}, NewBundle(remoteFiles)
-	hub = NewHub(func() *exec.Cmd {
-		if o.SSH != "" {
-			return remote.Connect(bundle)
-		}
+	windows = NewWindows(app, settings, guard, windowTitle(far.Label), far.Row, o.Background, o.Hidden)
+	bundle := NewBundle(remoteFiles)
+	launch := program(func() *exec.Cmd {
 		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
 		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
 			args = append(args, "--socket", fmt.Sprintf("/tmp/deck-web-%d.sock", os.Getpid()), "--trash=/tmp/deck-web-trash")
@@ -106,10 +113,14 @@ func main() {
 		cmd := exec.Command("wsl.exe", args...)
 		hideConsole(cmd)
 		return cmd
-	}, windows, settings)
+	})
+	if o.SSH != "" {
+		launch = far.bridge(o.Bridge, bundle)
+	}
+	hub = NewHub(launch, windows, settings)
 	hub.files.site, hub.files.clip, hub.reveal = wslSite{o.Distro}, winClipboard{}, reveal
 	if o.SSH != "" {
-		useSSH(hub, remote, bundle, winClipboard{})
+		far.wire(hub, bundle, winClipboard{})
 	}
 	if o.Selftest != "" {
 		hub.files.clip, hub.reveal = &memClipboard{}, revealNothing
@@ -124,11 +135,28 @@ func main() {
 	if err := auto.Refresh(); err != nil {
 		log.Printf("更新开机自启失败：%v", err)
 	}
-	windows.Connect(hub, explorer, auto, home)
+	windows.Connect(hub, explorer, auto)
 
-	fromMain := hub.FromMain
+	distro := o.Distro
+	if distro == "" { // 连着服务器的窗口也列得出这台电脑
+		c, _ := readConfig(installed)
+		distro = c.Distro
+	}
+	windows.home = home
+	places := &Places{
+		Self: o.SSH, Here: Here{distro, "WSL"}, Home: home, Servers: servers, Vault: vault, Bundle: bundle,
+		KeyDirs: func() []KeyDir {
+			return append([]KeyDir{{filepath.Join(home, ".ssh"), "Windows"}}, wslKeyDirs(`\\wsl.localhost\`+distro)...)
+		}, Pick: windows.pickFile, Open: openHost,
+		Moved: func(old, id string) {
+			moveSettings(func(id string) string { return filepath.Join(dir, settingsName(id)) }, old, id)
+		},
+		Redial: hub.link.Retry, Reply: hub.reply, Say: func(line []byte) { hub.main.Send(line) }, Next: hub.FromMain,
+	}
+	fromMain := places.FromMain
 	if o.Selftest != "" {
-		fromMain = (&SelfTest{path: o.Selftest, windows: windows, hub: hub, explorer: explorerTest{explorer, filepath.Dir(settingsPath)}, auto: autoStartTest{auto}, next: hub.FromMain}).FromMain
+		places.Open = openTest(o.Selftest)
+		fromMain = (&SelfTest{path: o.Selftest, windows: windows, hub: hub, explorer: explorerTest{explorer, filepath.Dir(settingsPath)}, auto: autoStartTest{auto}, next: places.FromMain}).FromMain
 	}
 	app.HandleStream("main", func(c *application.StreamConn) {
 		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": o.Part, "started": started.UnixMilli()})

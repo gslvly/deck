@@ -87,7 +87,7 @@ func TestDataSid(t *testing.T) {
 
 // 从 bridge 来的输出、从页面来的按键，都要记到
 func TestHubActivity(t *testing.T) {
-	h := NewHub(func() *exec.Cmd { return exec.Command("true") }, &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
+	h := NewHub(program(func() *exec.Cmd { return exec.Command("true") }), &fakeDesktop{}, LoadSettings(filepath.Join(t.TempDir(), "settings.json")))
 	h.sessions.Add(3, "/w", "/w")
 	h.sessions.Update([]SessionInfo{{Sid: 3, Alive: true, Fg: "claude", Busy: true}})
 	quiet := func() bool { return h.sessions.List()[0].Quiet }

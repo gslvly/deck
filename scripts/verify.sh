@@ -5,27 +5,32 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd wsl && go build -o "$OLDPWD/bin/deck" .)
 BRIDGE="$PWD/bin/deck"
-PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock)
+go build -o "$BRIDGE-sshtest" ./sshtest/serve
+PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock places)
 WINTMP=$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null </dev/null | tr -d '\r\n')
 DIR="$(wslpath -u "$WINTMP")/deck-web-verify"
 mkdir -p "$DIR"
 cp bin/DeckWeb.exe scripts/verify.ps1 "$DIR/"
 cd "$DIR"
+rm -f places/{far.json,far.json.settings,servers.json,far.png}
 # 侧栏自测用的目录；设置里先放好两个工作台，当成上次留下的
 FOLDERS=/tmp/deck-web-folders
 AGENTS=/tmp/deck-web-agents
 EXPLORER=/tmp/deck-web-explorer
 AUTOSTART=/tmp/deck-web-autostart
 TRASH=/tmp/deck-web-trash
+PLACES=/tmp/deck-web-places
 PREVIEW=/tmp/deck-web-preview MARKDOWN=/tmp/deck-web-markdown
 cleanup() {
-  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$TRASH"
+  [ -z "${SSHD:-}" ] || { kill "$SSHD"; pkill -f "^$PLACES/home/.local/bin/deck bridge" || true; }
+  [ -z "${KEEP:-}" ] || rm -rf "$KEEP"
+  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$TRASH"
   # verify.ps1 自己会清；这里管它被中途打断的情况
   if [[ " ${PARTS[*]} " = *" explorer "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest' /f </dev/null >/dev/null 2>&1 || true; fi
   if [[ " ${PARTS[*]} " = *" autostart "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest-autostart' /f </dev/null >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
-rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$TRASH"
+rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$TRASH"
 mkdir -p "$AUTOSTART" "$EXPLORER"/{last,"中文 目录"} "$DIR/explorer/冷 启动" "$DIR/explorer/盘 上"
 mkdir -p "$FOLDERS"/{old/web,api/{src/deep,docs,.git,'带 空格'},new/web/sub}
 touch "$FOLDERS"/api/{README.md,go.mod,.env,file2.txt,file10.txt}
@@ -90,6 +95,13 @@ npm install && npm test
 
 [坏链接](javascript:window.hacked=true)
 EOF2
+# 冒充的服务器，家目录是临时的，装 deck 不会碰到真的
+if [[ " ${PARTS[*]} " = *" places "* ]]; then
+  mkdir -p "$PLACES/home/项目"
+  touch "$PLACES/home/.zshrc" # 没有它 zsh 会先开新用户向导
+  KEEP=/tmp/deck-$(id -u); [ ! -e "$KEEP" ] || KEEP=
+  "$BRIDGE-sshtest" "$PLACES/home" "密码 1" > "$PLACES/port" & SSHD=$!
+fi
 run() {
   mkdir -p "$1"
   rm -f "$1"/{result.json,result.json.settings,shot.png,dock.png}
@@ -101,13 +113,19 @@ run() {
   fi
   if [ "$1" = explorer ]; then printf '{"workspaces":["%s/last"],"workspace":"%s/last"}' "$EXPLORER" "$EXPLORER" > "$1/result.json.settings"; fi
   if [ "$1" = autostart ]; then printf '{"workspaces":["%s"],"workspace":"%s"}' "$AUTOSTART" "$AUTOSTART" > "$1/result.json.settings"; fi
+  if [ "$1" = places ]; then
+    until [ -s "$PLACES/port" ]; do sleep .05; done
+    cp "$PLACES/port" "$1/port"
+    printf '{"workspaces":["%s"],"workspace":"%s"}' "$PLACES" "$PLACES" > "$1/result.json.settings"
+  fi
   if [ "$1" = preview ]; then printf '{"workspaces":["%s"],"workspace":"%s"}' "$PREVIEW" "$PREVIEW" > "$1/result.json.settings"; fi
   if [ "$1" = markdown ]; then printf '{"workspaces":["%s"],"workspace":"%s","previewWidth":600}' "$MARKDOWN" "$MARKDOWN" > "$1/result.json.settings"; fi
   timeout 70 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$DIR/verify.ps1")" \
     -Distro "$WSL_DISTRO_NAME" -Bridge "$BRIDGE" -Part "$1" </dev/null 2>&1 | tr -d '\r' > "$1/log.txt"
 }
-for p in "${PARTS[@]}"; do run "$p" & done
-wait
+RUNS=()
+for p in "${PARTS[@]}"; do run "$p" & RUNS+=($!); done
+wait "${RUNS[@]}" || true
 failed=0
 for p in "${PARTS[@]}"; do
   echo "== $p（截图在 $DIR/$p）"
