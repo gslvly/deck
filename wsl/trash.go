@@ -90,15 +90,12 @@ func (t Trash) Clean(now time.Time) {
 	}
 }
 
-// move 用 mv 移到还不存在的 to；不在同一块盘上时，mv 会先全部复制过去再删原来的。
-func move(from, to string) error { return runFileTool("mv", "-T", "--", from, to) }
-
-// runFileTool 运行 cp / mv，出错时取它说的第一行。
+// runFileTool 运行 cp / mv（参数两边不一样，见 filetool_*.go），出错时取它说的第一行。
 func runFileTool(name string, args ...string) error {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	if msg := strings.TrimSpace(string(out)); err != nil && msg != "" {
 		first, _, _ := strings.Cut(msg, "\n")
-		return errors.New(strings.TrimPrefix(first, name+": "))
+		return errors.New(strings.TrimPrefix(first, filepath.Base(name)+": "))
 	}
 	return err
 }

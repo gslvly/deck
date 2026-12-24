@@ -54,16 +54,6 @@ func putInto(home string, srcs []string, dir string, put func(from, to string) e
 	return res, nil
 }
 
-// copyTree 用 cp 复制到还不存在的 dst：保留修改时间和里面的符号链接；src 自己是链接时复制它指向的内容。
-func copyTree(src, dst string) error {
-	args := []string{"-RHT", "--preserve=timestamps"}
-	if onWindowsDisk(src) {
-		// Windows 盘上的文件看起来都是可执行的，不能带过来
-		args = append(args, "--no-preserve=mode")
-	}
-	return runFileTool("cp", append(args, "--", src, dst)...)
-}
-
 // onWindowsDisk 报告路径是不是在 /mnt/c 这样的 Windows 盘上。
 func onWindowsDisk(p string) bool {
 	rest, ok := strings.CutPrefix(p, "/mnt/")
