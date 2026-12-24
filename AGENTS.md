@@ -24,6 +24,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候 xterm 的自动应答不能发出去。
   - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
   - 传文件（`courier.go`、`tarball.go`）用另一条连接跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
+- 目录树里哪些被 git 忽略由 `wsl/ignore.go` 直接问 `git check-ignore`，不自己解析规则；问不到就不标。最暗的只给它们，点开头的只淡一点。
 - 目录树里的拖动（`ui/src/row-drag.ts`，放哪儿算什么在 `put.ts`）是页面自己用指针事件画的，不用浏览器的拖放：那样终端会丢焦点。
   - Windows：鼠标到了别的窗口上，换成系统的拖放，回来再还给页面，手不用松开。跟着鼠标的是 `dragfollow.go`（能在 Linux 上单测），和系统打交道的是 `dragout_windows.go`、`shelldrag_windows.go`，下一步怎么办由 `dragout.go` 的 `judge` 定。
   - macOS：系统的拖放收不回来（`dragout_darwin.go`、`.m`），回到窗口里以后由外壳把鼠标在哪报给页面（`over`、`drop`），页面照样标出放哪。自己的窗口不走系统的「放下」。

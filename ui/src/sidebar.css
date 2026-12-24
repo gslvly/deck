@@ -45,8 +45,10 @@
 .row { position: relative; display: flex; align-items: center; gap: 9px; height: 28px; margin: 0 5px 0 8px; padding: 0 8px 0 var(--x); border-radius: 9px; color: var(--ink); cursor: default; }
 .row .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .hint { flex: 0 1 auto; margin-right: auto; overflow: hidden; color: var(--dim); font-size: 12px; font-weight: 400; white-space: nowrap; }
-.row.dim { color: var(--faint); }
-.row.dim .icon { opacity: .55; }
+/* 点开头的只比平常淡一点，常要打开；最暗的是被 git 忽略的 */
+.row.dotted { color: color-mix(in srgb, var(--ink) 55%, var(--dim)); }
+.row.ignored { color: var(--faint); }
+.row.ignored .icon { opacity: .55; }
 .row.selected { background: color-mix(in srgb, var(--cool) 17%, transparent); color: var(--bright); }
 .row.target { background: #ffffff14; }
 #trees .dropping { border-radius: 12px; background: color-mix(in srgb, var(--cool) 9%, transparent); }

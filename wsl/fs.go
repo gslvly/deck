@@ -13,10 +13,11 @@ import (
 )
 
 type listEntry struct {
-	Name   string `json:"n"`
-	Dir    bool   `json:"d"`
-	Link   bool   `json:"l"`
-	Hidden bool   `json:"h"`
+	Name    string `json:"n"`
+	Dir     bool   `json:"d"`
+	Link    bool   `json:"l"`
+	Hidden  bool   `json:"h"`
+	Ignored bool   `json:"i"` // 被 git 忽略
 }
 
 type listResult struct {
@@ -78,6 +79,7 @@ func listDir(home, p string, hidden bool) (listResult, error) {
 		}
 		return naturalLess(out[i].Name, out[j].Name)
 	})
+	markIgnored(dir, out)
 	return listResult{Path: dir, Entries: out}, nil
 }
 
@@ -344,6 +346,14 @@ func (w *dirWatcher) handleEvent(ev fsnotify.Event) {
 	if parent != name {
 		if rec, ok := w.entries[parent]; ok {
 			w.scheduleLocked(parent, rec)
+		}
+	}
+	// 忽略规则变了，管着下面所有的目录
+	if filepath.Base(name) == ignoreFile {
+		for dir, rec := range w.entries {
+			if strings.HasPrefix(dir, strings.TrimSuffix(parent, "/")+"/") {
+				w.scheduleLocked(dir, rec)
+			}
 		}
 	}
 

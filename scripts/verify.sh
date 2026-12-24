@@ -34,6 +34,8 @@ rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PL
 mkdir -p "$AUTOSTART" "$EXPLORER"/{last,"中文 目录"} "$DIR/explorer/冷 启动" "$DIR/explorer/盘 上"
 mkdir -p "$FOLDERS"/{old/web,api/{src/deep,docs,.git,'带 空格'},new/web/sub}
 touch "$FOLDERS"/api/{README.md,go.mod,.env,file2.txt,file10.txt}
+git init -q "$FOLDERS/api"
+echo file10.txt > "$FOLDERS/api/.git/info/exclude" # 不放 .gitignore，自测里再建
 # 冒充智能体：把参数设成标题，之后每收到一行就当成一次 hook 事件；state= 开头的是报自己的状态
 mkdir -p "$AGENTS"/{shop,blog/web,idle}
 cat > "$AGENTS/claude" <<EOF

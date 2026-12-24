@@ -5,7 +5,8 @@ import { arrange, el } from './label'
 import { scatter } from './light/dust'
 import type { DirWatch } from './watch'
 
-export interface Entry { n: string; d: boolean; h: boolean }
+/** h：名字以点开头；i：被 git 忽略 */
+export interface Entry { n: string; d: boolean; h: boolean; i: boolean }
 /** 树要用到的外部操作 */
 export interface TreeHost {
   /** 在哪台机器上 */
@@ -42,12 +43,11 @@ export class TreeNode {
   private reload = () => void this.load()
   private depth: number
 
-  constructor(private host: TreeHost, readonly path: string, name: string, readonly dir: boolean, hidden = false, readonly parent?: TreeNode) {
+  constructor(private host: TreeHost, readonly path: string, name: string, readonly dir: boolean, readonly parent?: TreeNode) {
     this.depth = parent ? parent.depth + 1 : 0
     this.el = el('div', dir ? 'node' : 'node file')
     this.el.style.setProperty('--depth', String(this.depth))
     this.row.title = path
-    this.row.classList.toggle('dim', hidden)
     this.icon = dir ? folderIcon() : fileIcon(name)
     this.row.append(this.icon, el('span', 'name', name))
     this.el.append(this.row, ...(dir ? [this.kids] : []))
@@ -131,10 +131,13 @@ export class TreeNode {
     const old = new Map(this.children.map((c) => [c.path, c]))
     this.children = entries.map((e) => {
       const path = `${this.path.replace(/\/$/, '')}/${e.n}`
-      const c = old.get(path)
-      if (c?.dir !== e.d) return new TreeNode(this.host, path, e.n, e.d, e.h, this)
-      old.delete(path)
-      if (c.open && c.failed) this.host.watch.renew(path)
+      let c = old.get(path)
+      if (c?.dir === e.d) {
+        old.delete(path)
+        if (c.open && c.failed) this.host.watch.renew(path)
+      } else c = new TreeNode(this.host, path, e.n, e.d, this)
+      c.row.classList.toggle('dotted', e.h)
+      c.row.classList.toggle('ignored', !!e.i) // 服务器上常驻的旧 bridge 不报这个
       return c
     })
     old.forEach((c) => c.pause())
