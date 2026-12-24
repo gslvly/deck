@@ -74,7 +74,7 @@ export class Glow {
     const paths = Array.from({ length: THREADS[figure]! }, (_, n) => this.path(figure, n, x, y, r, 0, 1))
     if (thread && this.reach > 0.01) this.runOut(c, figure, x, y + r * 0.86, r, thread)
     c.strokeStyle = ink
-    const wide = Math.max(1.05, r / 11), base = now.state === 'off' ? 0.62 : 0.3
+    const wide = Math.max(1.05, r / 11), base = now.state === 'off' ? 0.62 : now.state === 'paused' ? 0.5 : 0.3
     for (const [n, path] of paths.entries()) {
       const front = n === 0 ? 1 : 0.62
       stroke(c, path, wide * 7, (0.04 + 0.03 * this.flow + 0.16 * flash) * lit) // 光晕，外面一层更淡

@@ -68,21 +68,25 @@ func (h *Hub) Run() {
 	}
 }
 
-// Restore 把上次连着的服务器都连回来，各连各的，不等它们。
+// Restore 把上次在窗口里的服务器放回来，不连，要用哪台由用户自己点。
 func (h *Hub) Restore() {
 	for _, m := range h.fleet.Restore() {
-		h.start(m)
+		go m.Watch()
 	}
 }
 
-// Join 把一台服务器连进这个窗口，不等它连上。已经在了就什么也不做。
+// Join 把一台服务器连进这个窗口，不等它连上。已经在了、又没断开的，什么也不做。
 func (h *Hub) Join(id string) {
-	if m, fresh := h.fleet.Join(id); fresh {
+	m, fresh := h.fleet.Join(id)
+	switch {
+	case fresh:
 		h.welcome(m)
+	case m.link.Paused():
+		m.link.Retry()
 	}
 }
 
-// Leave 断开一台：从窗口里去掉，终端留在那头跑。
+// Leave 从窗口里去掉一台，终端留在那头跑。
 func (h *Hub) Leave(id string) {
 	if h.fleet.Leave(id) {
 		h.push()
@@ -126,7 +130,7 @@ func (h *Hub) welcome(m *Machine) {
 
 func (h *Hub) start(m *Machine) {
 	go m.Watch()
-	go func() { _ = m.Connect() }()
+	go m.link.dial()
 }
 
 // touch 记下「状态变了」；连着变几次只推最后一次。
@@ -155,7 +159,7 @@ type sessionState struct {
 
 type machineState struct {
 	About
-	State  string `json:"state"` // on、joining、off，见 Link.Status
+	State  string `json:"state"` // on、joining、off、paused，见 Link.Status
 	Text   string `json:"text"`
 	Undo   bool   `json:"undo"`
 	Folded bool   `json:"folded"`

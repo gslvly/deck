@@ -40,10 +40,15 @@ func target(id string, servers *Servers, vault Vault) Target {
 }
 
 // close 断开还留着的连接。系统的 ssh 每次自己连，不用管。
-func (t Target) close() {
+func (t Target) close() { t.each((*Direct).Close) }
+
+// rest 只断开没在用的，正在传的文件接着传。
+func (t Target) rest() { t.each((*Direct).Rest) }
+
+func (t Target) each(do func(*Direct)) {
 	for _, r := range []Remote{t.Line, t.Files} {
 		if d, ok := r.(*Direct); ok {
-			d.Close()
+			do(d)
 		}
 	}
 }
@@ -81,7 +86,7 @@ func (g *Garage) Make(id string) *Machine {
 	m.reveal = func(string, bool) error {
 		return errors.New("它在 " + m.About().Label + " 上，不在这台电脑上")
 	}
-	m.release = far.close
+	m.release, m.rest = far.close, far.rest
 	return m
 }
 

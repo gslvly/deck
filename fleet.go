@@ -5,12 +5,12 @@ import (
 	"sync"
 )
 
-// Fleet 是窗口里的机器，本机永远排第一。连着哪些服务器、在看哪台、折叠着哪些，都记在窗口的设置里。
+// Fleet 是窗口里的机器，本机永远排第一。有哪些服务器、在看哪台、折叠着哪些，都记在窗口的设置里。
 type Fleet struct {
 	settings *Settings
 	Make     func(id string) *Machine // 造一台服务器的
 
-	turn  sync.Mutex // 连进来、断开一件一件做
+	turn  sync.Mutex // 连进来、去掉一件一件做
 	mu    sync.Mutex
 	list  []*Machine
 	slots map[string]slot
@@ -20,7 +20,7 @@ func NewFleet(settings *Settings) *Fleet {
 	return &Fleet{settings: settings, slots: map[string]slot{"": 0}}
 }
 
-// Slot 是 id 的会话编号从哪开始。断开再连进来还是同一个。
+// Slot 是 id 的会话编号从哪开始。去掉再连进来还是同一个。
 func (f *Fleet) Slot(id string) slot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -47,7 +47,7 @@ func (f *Fleet) Find(id string) *Machine {
 	return nil
 }
 
-// Whose 找出 sid 是哪台的，以及它在那头的编号。那台已经断开了就是 nil。
+// Whose 找出 sid 是哪台的，以及它在那头的编号。那台已经去掉了就是 nil。
 func (f *Fleet) Whose(sid int) (*Machine, int) {
 	slot, raw := splitSid(sid)
 	for _, m := range f.List() {
@@ -80,22 +80,24 @@ func (f *Fleet) Join(id string) (m *Machine, fresh bool) {
 	return m, true
 }
 
-// Restore 放上上次连着的那些，返回它们，还没开始连。
+// Restore 放上上次在窗口里的那些，返回它们。都先不连，等用户自己点；所以从本机看起。
 func (f *Fleet) Restore() []*Machine {
 	f.turn.Lock()
 	defer f.turn.Unlock()
 	for _, id := range f.settings.Get().Joined {
 		if f.Find(id) == nil {
 			m := f.Make(id)
+			m.link.Pause()
 			f.mu.Lock()
 			f.list = append(f.list, m)
 			f.mu.Unlock()
 		}
 	}
+	f.SetCurrent("")
 	return slices.DeleteFunc(f.List(), func(m *Machine) bool { return m.link.ID == "" })
 }
 
-// Leave 断开 id。本机不能断开。
+// Leave 断开 id，从窗口里去掉。本机不能去掉。
 func (f *Fleet) Leave(id string) bool {
 	f.turn.Lock()
 	defer f.turn.Unlock()
@@ -152,7 +154,7 @@ func (f *Fleet) Replace(old, id string) (m *Machine, fresh bool) {
 	return m, true
 }
 
-// remember 记下现在连着哪些，顺便做 also。
+// remember 记下现在有哪些，顺便做 also。
 func (f *Fleet) remember(also func(*settingsData)) {
 	joined := []string{}
 	for _, m := range f.List() {

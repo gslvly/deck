@@ -39,10 +39,11 @@ type Machine struct {
 	workspaces *Workspaces
 	files      *Transfer
 	reveal     func(path string, folder bool) error // 在文件管理器中打开，路径是这台电脑上的
-	release    func()                               // 断开以后还要收拾的
+	release    func()                               // 去掉以后还要收拾的
+	rest       func()                               // 用户断开了，没在用的连接不留着
 	out        Outside
 	stale      chan struct{} // 程序报的状态变了，该马上问一次
-	gone       chan struct{} // 断开时关闭
+	gone       chan struct{} // 从窗口里去掉时关闭
 	closed     atomic.Bool
 
 	mu    sync.Mutex
@@ -51,7 +52,7 @@ type Machine struct {
 }
 
 func NewMachine(about About, slot slot, launch Launch, settings *Settings, out Outside) *Machine {
-	m := &Machine{slot: slot, about: about, workspaces: &Workspaces{settings}, out: out, stale: make(chan struct{}, 1), gone: make(chan struct{}), release: func() {}}
+	m := &Machine{slot: slot, about: about, workspaces: &Workspaces{settings}, out: out, stale: make(chan struct{}, 1), gone: make(chan struct{}), release: func() {}, rest: func() {}}
 	host := about.Label
 	if about.ID == "" {
 		host = ""
@@ -61,6 +62,7 @@ func NewMachine(about About, slot slot, launch Launch, settings *Settings, out O
 	m.files = &Transfer{onChange: out.Changed, bridge: m.bridge}
 	m.link = NewLink(about.ID, host, slot, m.sessions, m.workspaces)
 	m.link.Dial = func() { _ = m.Connect() }
+	m.link.Hang = m.bridge.Hang
 	m.link.Kill = func(sid int) { m.bridge.Send(mustJSON(map[string]any{"m": "kill", "sid": sid})) }
 	m.link.OnText = func(event []byte) {
 		if event != nil {
@@ -97,7 +99,7 @@ func (m *Machine) Connect() error {
 	return err
 }
 
-// Close 从窗口里断开。终端留在服务器上跑，刚关掉的那几个会先告诉它。
+// Close 从窗口里去掉。终端留在服务器上跑，刚关掉的那几个会先告诉它。
 func (m *Machine) Close() {
 	if m.closed.Swap(true) {
 		return
@@ -118,12 +120,23 @@ func (m *Machine) lost(reason string) {
 		return
 	}
 	m.send(m.link.Lost(reason))
+	if m.link.Paused() {
+		go m.rest()
+	}
 	m.out.Changed()
+}
+
+// Pause 是用户点了「断开」：还在窗口里，等他自己再连。本机不能断开。
+func (m *Machine) Pause() {
+	if m.link.ID != "" {
+		m.link.Pause()
+		go m.rest() // 正在连的话会等一会儿
+	}
 }
 
 func (m *Machine) connected() bool { return m.bridge.Ready() != nil }
 
-// Watch 每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。断开时返回。
+// Watch 每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。从窗口里去掉时返回。
 func (m *Machine) Watch() {
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
@@ -292,6 +305,8 @@ func (m *Machine) Handle(r request, line []byte) {
 		}
 	case "shell:reconnect":
 		m.link.Retry()
+	case "shell:pause":
+		m.Pause()
 	default:
 		if r.Method == "write" {
 			m.sessions.Typed(r.Sid, r.D)

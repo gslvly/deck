@@ -6,15 +6,15 @@ import type { Kept } from './rejoin'
 export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string }
 export interface SessionState { sid: number; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number }
 
-/** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连。text 是没连上时给人看的说明 */
-export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
+/** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
+export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
 
 /** attach 的回应：从 at 到现在错过的输出。reset 表示接不上了，d 是从头画一遍要的，按 cols×rows 画 */
 export interface Missed { d: string; at: number; cols: number; rows: number; reset: boolean }
 
 /** 在 Deck 里添加的服务器。key 是密钥文件，空的就是用密码 */
 export interface ServerInfo { name?: string; host: string; port: number; user: string; key?: string; /** 外观编号，见 machine/look.ts */ look?: number }
-/** joined：连在这个窗口里 */
+/** joined：在这个窗口里，不一定连着 */
 export interface Place extends ServerInfo { id: string; label: string; look: number; joined: boolean }
 /** hosts 是 ~/.ssh/config 里的 */
 export interface PlaceList { here: { name: string; kind: string }; servers: Place[]; hosts: { id: string; look: number; joined: boolean }[] }

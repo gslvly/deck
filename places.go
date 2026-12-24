@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Places 管「在哪干活」：列出这台电脑和各台服务器，添加、修改、移除服务器，连进窗口、断开。
+// Places 管「在哪干活」：列出这台电脑和各台服务器，添加、修改、移除服务器，连进窗口、从窗口里去掉。
 // 页面发来的 `place:` 开头的请求归它，其余的交给 Next。
 type Places struct {
 	Here    Here
@@ -22,9 +22,9 @@ type Places struct {
 	Looks   *Looks
 	KeyDirs func() []KeyDir
 	Pick    func() (string, error)            // 让用户选一个文件，没选是空的
-	Joined  func() []string                   // 连着哪些
+	Joined  func() []string                   // 窗口里有哪些
 	Open    func(id string)                   // 连进窗口里，不等连上
-	Close   func(id string)                   // 断开
+	Close   func(id string)                   // 从窗口里去掉
 	Saved   func(old, id string)              // 连上并存好了一台；修改的话 old 是改之前的
 	Styled  func(id string)                   // 名字或者外观改了
 	Reply   func(json.RawMessage, any, error) // 回应页面的请求

@@ -17,6 +17,10 @@ var (
 	shellItemFromPath = shell32dll.NewProc("SHCreateItemFromParsingName")
 	shellDoDragDrop   = shell32dll.NewProc("SHDoDragDrop")
 
+	ole32dll        = windows.NewLazySystemDLL("ole32.dll")
+	oleInitialize   = ole32dll.NewProc("OleInitialize")
+	oleUninitialize = ole32dll.NewProc("OleUninitialize")
+
 	iidUnknown    = windows.GUID{Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidDropSource = windows.GUID{Data1: 0x121, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidDataObject = windows.GUID{Data1: 0x10E, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
@@ -98,6 +102,11 @@ var dropSourceMethods = [5]uintptr{
 // shellDrag 拖着 file，一直到放下或取消才返回，返回放下了没有。只在界面线程里调用，期间消息照常处理。
 // 只让对方复制，不让移走：同一块盘上资源管理器默认是移动。
 func shellDrag(hwnd uintptr, file string, next func(esc, held, accepted bool) uintptr) (bool, error) {
+	// Wails 在界面线程上只开了 COM，拖放还要开 OLE，不然报「CoInitialize has not been called」
+	if hr, _, _ := oleInitialize.Call(0); failed(hr) {
+		return false, errors.New("拖不出去：" + syscall.Errno(hr).Error())
+	}
+	defer func() { _, _, _ = oleUninitialize.Call() }()
 	data, err := shellHandler(file, &asDataObject, &iidDataObject)
 	if err != nil {
 		return false, errors.New("拖不出去：" + err.Error())

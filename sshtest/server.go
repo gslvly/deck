@@ -22,6 +22,7 @@ type Server struct {
 	Home           string
 	HostKey        ssh.Signer
 	Logins         atomic.Int32
+	Open           atomic.Int32 // 现在有几条登录着的连接
 
 	listener net.Listener
 	mu       sync.Mutex
@@ -126,6 +127,8 @@ func (s *Server) serve(c net.Conn) {
 	}
 	defer conn.Close()
 	s.Logins.Add(1)
+	s.Open.Add(1)
+	defer s.Open.Add(-1)
 	go ssh.DiscardRequests(reqs)
 	for n := range chans {
 		if n.ChannelType() != "session" {

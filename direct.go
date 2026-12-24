@@ -52,6 +52,17 @@ func (d *Direct) Close() {
 	d.drop(conn)
 }
 
+// Rest 没人在用就马上断开，不等 idle。
+func (d *Direct) Rest() {
+	d.mu.Lock()
+	conn := d.conn
+	if d.users > 0 {
+		conn = nil
+	}
+	d.mu.Unlock()
+	d.drop(conn)
+}
+
 func (d *Direct) drop(conn *ssh.Client) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

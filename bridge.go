@@ -34,6 +34,7 @@ type Bridge struct {
 type bridgeRun struct {
 	input chan []byte
 	leave chan struct{} // 关闭：写完已经排着的就收摊
+	left  bool          // leave 关过了
 	done  chan struct{}
 }
 
@@ -70,10 +71,23 @@ func (b *Bridge) Start() error {
 func (b *Bridge) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.closed && b.run != nil {
+	b.hang()
+	b.closed = true
+}
+
+// Hang 断开这一次，之后还能再起。返回是不是正跑着；是的话，收完摊照常调 onExit。
+func (b *Bridge) Hang() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hang()
+}
+
+func (b *Bridge) hang() bool {
+	if b.run != nil && !b.run.left {
+		b.run.left = true
 		close(b.run.leave)
 	}
-	b.closed = true
+	return b.run != nil
 }
 
 // Wait 等这次运行结束。

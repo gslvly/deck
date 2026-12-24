@@ -1,5 +1,5 @@
 // 没有终端时的样子：同一根光丝，放大了在屏幕中间绕一圈，下面一句话和一个按钮。鼠标能拨它
-import { icon } from './icons'
+import { icon, type IconName } from './icons'
 import { el } from './label'
 import { Loop } from './light/loop'
 import { LAP, type Picture } from './light/picture'
@@ -39,9 +39,9 @@ export class EmptyScreen {
   }
 
   /** action 是按钮上的字，没有就不给按钮 */
-  show(text: string, action = '') {
+  show(text: string, action = '', image: IconName = 'add') {
     this.text.textContent = text
-    if (action && this.button.textContent !== action) this.button.replaceChildren(icon('add'), action)
+    if (action && this.button.textContent !== action) this.button.replaceChildren(icon(image), action)
     this.button.hidden = !action
     if (!this.host.hidden) return
     this.host.hidden = false

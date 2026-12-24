@@ -24,9 +24,11 @@
 .machine-head[data-state=off] .note-line { color: var(--bad); }
 .machine-head .dot { margin-left: auto; }
 .machine-head .act { top: 9px; right: 7px; }
-.machine-head:is(:hover, :focus-within) .act, .machine-head[data-state=off] .act { opacity: 1; }
+.machine-head .act:has(~ .act:not([hidden])) { right: 33px; }
+.machine-head:is(:hover, :focus-within) .act, .machine-head:is([data-state=off], [data-state=paused]) .act { opacity: 1; }
 .machine-head:hover .dot { opacity: 0; }
 .machine-head:hover .fold { padding-right: 36px; }
+.machine-head:hover:has(.act:not([hidden]) ~ .act:not([hidden])) .fold { padding-right: 62px; }
 
 /* 正在用的那台，徽记的光散开一片 */
 .machine-head .fold::before { content: ''; position: absolute; z-index: -1; inset: -10px 0 -4px; background: radial-gradient(170px 29px at 25px 31px, color-mix(in srgb, var(--m) 24%, transparent), transparent); opacity: 0; transition: opacity .4s; pointer-events: none; }

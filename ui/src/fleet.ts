@@ -163,7 +163,7 @@ export class Fleet {
     arrange(this.places.agents, this.stations.map((s) => s.agents.el))
   }
 
-  /** 断开了一台。正在用它的话，换到外壳说的那台：改了地址的是新的那台，别的是本机 */
+  /** 去掉了一台。正在用它的话，换到外壳说的那台：改了地址的是新的那台，别的是本机 */
   private remove(s: Station, next: string) {
     this.stations = this.stations.filter((x) => x !== s)
     this.bridge.abandon(s.id)
@@ -195,7 +195,7 @@ export class Fleet {
     if (s.booted || mine !== s.turn || !this.stations.includes(s)) return
     s.booted = true
     await this.onBoot(s)
-    if (s === this.current && !s.sessions.workspace && s.home) this.show(s, s.home)
+    if (s === this.current && s.sessions.empty && s.home) this.show(s, s.home) // 没连着时可能已经点过一个工作台
     this.onChange()
     this.onReady(s)
   }

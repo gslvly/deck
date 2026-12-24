@@ -15,7 +15,7 @@ export function summary(sessions: Known[], here: Here, alone: boolean): Summary 
   const name = alone ? '' : shorten(here.label)
   if (count('approval')) return { state: 'approval', text: `${count('approval')} 待审批` }
   if (count('done')) return { state: 'done', text: `${count('done')} 已完成` }
-  if (here.state !== 'on') return { state: here.state, text: `${here.state === 'off' ? '未连接' : '正在连接'} ${name}`.trimEnd() }
+  if (here.state !== 'on') return here.state === 'joining' ? { state: 'joining', text: `正在连接 ${name}`.trimEnd() } : { state: 'off', text: `未连接 ${name}`.trimEnd() }
   const busy = sessions.filter((s) => s.run).length
   return busy ? { state: 'busy', text: `${busy} 运行中` } : { state: 'idle', text: name || 'Deck' }
 }

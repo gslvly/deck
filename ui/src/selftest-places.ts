@@ -1,4 +1,4 @@
-// 自测连服务器：像用户那样添加一台，指纹、密码错、装 deck 都走一遍；再在同一个窗口里看两台机器互不影响：终端、断线重连、折叠、断开又连回来、换外观、移除
+// 自测连服务器：像用户那样添加一台，指纹、密码错、装 deck 都走一遍；再在同一个窗口里看两台机器互不影响：终端、断线重连、折叠、断开又连回来、移出侧栏、换外观、移除
 import type { Bridge } from './bridge'
 import type { Fleet } from './fleet'
 import { carryTest } from './selftest-carry'
@@ -136,9 +136,20 @@ export async function placesTest(bridge: Bridge, fleet: Fleet, out: Record<strin
   await sleep(600)
   await bridge.call('test:shot', { arg: 'both' })
 
-  // 断开：分组没了，和只有本机时一样；再点一下连回来，终端还在
-  menu(heads()[1]!, '断开')
-  await until('断开了', () => fleet.stations.length === 1 && !heads().length)
+  // 点开关断开：还列着，不自己连回来；再点一下连上，终端还是那个
+  const power = () => heads()[1]!.querySelector<HTMLElement>('[aria-label^=连接], [aria-label^=断开]')!
+  fleet.go(far())
+  power().click()
+  await until('断开了', () => far().machine.state === 'paused' && heads()[1]!.innerText.includes('未连接'))
+  await sleep(1500) // 自动重连最快一秒
+  check(`断开后不对：${far().machine.state}，${bar.innerText}`, far().machine.state === 'paused' && bar.innerText.includes('已断开 测试机') && here.on)
+  await bridge.call('test:shot', { arg: 'paused' })
+  power().click()
+  await until('又连上，终端还是那个', () => far().on && !bar.offsetParent && far().sessions.active === s, 10000)
+
+  // 移出侧栏：分组没了，和只有本机时一样；从列表里点一下连回来，终端还在
+  menu(heads()[1]!, '移出侧栏')
+  await until('移出了', () => fleet.stations.length === 1 && !heads().length)
   const [, saved] = await listed(2)
   check(`列表里写得不对：${saved!.innerText}`, saved!.innerText.includes('测试机') && saved!.innerText.includes(`me@127.0.0.1:${port}`) && !saved!.innerText.includes(connected))
   saved!.querySelector<HTMLElement>('.go')!.click()

@@ -57,7 +57,7 @@ const modes = new ModeSwitch(), head = el('div', 'head')
 head.append(modes.el, adder.el)
 $('sidebar').prepend(head)
 new TreeLight($('trees'))
-const empty = new EmptyScreen($('empty'), () => newTerminal())
+const empty = new EmptyScreen($('empty'), () => (paused(fleet.current) ? reconnect(fleet.current) : newTerminal()))
 const lonely = el('p', '', '没有正在运行的智能体。在终端里运行 claude、codex 等，就会列在这里。')
 let shell = { selftest: '', started: 0 }, showAgents = false
 /** 从外面打开的文件夹，那台还没连上，先留着 */
@@ -123,16 +123,21 @@ function wire(s: Station) {
     h.onToggle = () => fleet.fold(s, !s.folded)
     h.onAdd = () => adder.open(target(s))
     h.onRetry = () => reconnect(s)
+    h.onPower = () => (paused(s) ? reconnect(s) : pause(s))
     h.onMenu = (e) => ops.openHead(headMenu(s), e, h.el)
   }
 }
 
+const paused = (s: Station) => s.machine.state === 'paused'
 const reconnect = (s: Station) => bridge.send('shell:reconnect', { at: s.id })
+/** 断开，还列在侧栏里。终端留在那头跑 */
+const pause = (s: Station) => bridge.send('shell:pause', { at: s.id })
 const headMenu = (s: Station): MenuItem[][] => [
-  [s.on ? ['add', '添加工作台', () => adder.open(target(s))] : ['retry', '重新连接', () => reconnect(s)]],
+  [s.on ? ['add', '添加工作台', () => adder.open(target(s))] : paused(s) ? ['power', '连接', () => reconnect(s)] : ['retry', '重新连接', () => reconnect(s)]],
   s.id ? [
     ...(places.editable(s.id) ? [['edit', '编辑', () => void places.edit(s.id)] as MenuItem] : [['render', '换外观', () => void places.restyle(s.id)] as MenuItem]),
-    ['close', '断开', () => places.leave(s.id)],
+    ...(s.on || s.machine.state === 'joining' ? [['power', '断开', () => pause(s)] as MenuItem] : []),
+    ['close', '移出侧栏', () => places.leave(s.id)],
   ] : [],
 ]
 
@@ -159,13 +164,14 @@ function refresh() {
   modes.mark(running)
   if (running.length) lonely.remove()
   else if (!lonely.isConnected) $('agents').append(lonely)
-  // 断线条只说正在用的那台，别的看组头。第一次在连的，空着的屏上会说
-  offline.hidden = machine.state === 'on' || (machine.state === 'joining' && !current.booted)
+  // 断线条只说正在用的那台，别的看组头。第一次在连的、用户没让连的，空着的屏上会说
+  offline.hidden = machine.state === 'on' || (machine.state === 'joining' && !current.booted) || (paused(current) && sessions.empty)
   offline.querySelector('span')!.textContent = lost(current)
   places.mark()
   dress()
   if (!sessions.empty || (!current.booted && (current.on || !current.id))) empty.hide()
   else if (machine.state === 'joining') empty.show((!current.booted && machine.text) || `正在连接 ${machine.label}`)
+  else if (paused(current)) empty.show(`没有连接 ${machine.label}`, '连接', 'power')
   else if (machine.state === 'off') empty.show(`没连上 ${machine.label}`)
   else if (sessions.workspace) empty.show('这个工作台里没有打开的终端', '新终端')
   else empty.show(`${alone ? '' : `${machine.label} 上`}还没有工作台，先添加一个文件夹`, '添加工作台')

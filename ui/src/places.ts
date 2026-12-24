@@ -10,10 +10,10 @@ import { pickLook } from './machine/look-dialog'
 import { ServerDialog } from './server-dialog'
 
 interface Row { id: string; look: number; el: HTMLElement; go: HTMLElement; tag: HTMLElement; emblem: Emblem }
-const STATES = { on: '已连接', joining: '连接中', off: '未连接' }
+const STATES = { on: '已连接', joining: '连接中', off: '没连上', paused: '未连接' }
 
 export class Places {
-  /** 要和一台断开了，外层先把开着的文件收好再 then */
+  /** 要从窗口里去掉一台了，外层先把开着的文件收好再 then */
   onLeave = (_id: string, then: () => void) => then()
   private bar = el('button', 'connect')
   private panel = el('div', 'places')
@@ -65,8 +65,8 @@ export class Places {
     })
   }
 
-  /** 从窗口里断开。终端留在那头跑 */
-  leave(id: string) { this.onLeave(id, () => this.ask('没有断开', 'place:close', id)) }
+  /** 从侧栏里去掉。终端留在那头跑 */
+  leave(id: string) { this.onLeave(id, () => this.ask('没有移出', 'place:close', id)) }
 
   /** 机器的情况变了，列表开着就跟着变 */
   mark() {
@@ -141,8 +141,9 @@ export class Places {
   }
 
   private pick(id: string, name: string) {
-    this.fleet.meet(id) // 没连的，连进来时再切过去
-    if (!this.fleet.get(id)?.known) void this.ask(`连不上 ${name}`, 'place:open', id)
+    this.fleet.meet(id) // 不在窗口里的，连进来时再切过去
+    const s = this.fleet.get(id)
+    if (!s?.known || s.machine.state === 'paused') void this.ask(`连不上 ${name}`, 'place:open', id)
   }
 
   private async remove(p: Place) {

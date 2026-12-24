@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"deckweb/sshtest"
 
@@ -195,7 +196,7 @@ func TestTwoServers(t *testing.T) {
 		t.Fatal("终端都留在服务器上，退出不用提醒")
 	}
 
-	// 断开甲：从窗口里没了，会话也没了；再连进来排在最后，编号还是那个
+	// 去掉甲：从窗口里没了，会话也没了；再连进来排在最后，编号还是那个
 	y.send(map[string]any{"m": "shell:fold", "at": a, "folded": true})
 	_, _ = y.places.handle(placeRequest{Method: "place:close", Place: a})
 	s = y.state()
@@ -212,15 +213,26 @@ func TestTwoServers(t *testing.T) {
 		t.Fatalf("%+v", s.Machines)
 	}
 
-	// 退出再启动：都在，顺序、工作台、在看哪台都没变
+	// 退出再启动：都列着，顺序、外观没变，但是一台都不连，从本机看起
 	y.send(map[string]any{"m": "shell:view", "at": b, "ws": "/w", "sid": 0})
 	y.quit(y.hub)
 	y.open()
+	logins := fars[0].Logins.Load() + fars[1].Logins.Load()
 	y.hub.Restore()
-	if s := y.state(); !reflect.DeepEqual(ids(s), []string{"", b, a}) || s.Current != b || s.Machines[2].Look != 1 || !s.Machines[2].Folded {
+	if s := y.state(); !reflect.DeepEqual(ids(s), []string{"", b, a}) || s.Current != "" || s.Machines[2].Look != 1 || !s.Machines[2].Folded {
 		t.Fatalf("%+v", s)
 	}
+	time.Sleep(100 * time.Millisecond)
+	if s := y.state(); s.Machines[1].State != statePaused || s.Machines[2].State != statePaused || fars[0].Logins.Load()+fars[1].Logins.Load() != logins {
+		t.Fatalf("没让它连就连了：%+v", s.Machines)
+	}
+	// 点哪台连哪台
+	y.send(map[string]any{"m": "shell:reconnect", "at": a})
 	y.on(a)
+	if s := y.state(); s.Machines[1].State != statePaused {
+		t.Fatalf("%+v", s.Machines)
+	}
+	_, _ = y.places.handle(placeRequest{Method: "place:open", Place: b}) // 从列表里点也行
 	y.on(b)
 
 	// 移除：先断开再删
@@ -296,7 +308,54 @@ func TestServerDown(t *testing.T) {
 	y.saw(`{"at":"` + a + `","path":"/w/中","t":"open"}`)
 }
 
-// 断开时刚关掉的终端，那头要收到。
+// 用户点「断开」：还列着，连接马上放掉，不自己连回来；再点「连接」，会话接回来。
+func TestPauseServer(t *testing.T) {
+	y := newYard(t)
+	far := &sshtest.Server{Password: "对"}
+	a := y.add(far, "甲", "")
+	y.on(a)
+	y.send(map[string]any{"id": 1, "m": "shell:add", "at": a, "path": "/w"})
+	y.saw(`"list":["/w"]`)
+	y.send(map[string]any{"id": 2, "m": "spawn", "at": a, "ws": "/w", "cwd": "/w"})
+	y.saw(`"id":2,"r":{"sid":1000001`)
+	m := y.hub.fleet.Find(a)
+
+	y.send(map[string]any{"m": "shell:pause", "at": a})
+	if s := y.state(); s.Machines[1].State != statePaused || s.Machines[1].Text != "已断开 甲，终端还在上面跑着。" || len(s.Sessions) != 1 {
+		t.Fatalf("%+v", s)
+	}
+	m.bridge.Wait()
+	eventually(t, "连接放掉了", func() bool { return far.Open.Load() == 0 })
+	logins := far.Logins.Load()
+	time.Sleep(1200 * time.Millisecond) // 自动重连最快一秒
+	if y.state().Machines[1].State != statePaused || far.Logins.Load() != logins {
+		t.Fatal("自己又连上了")
+	}
+
+	y.send(map[string]any{"m": "shell:reconnect", "at": a})
+	y.on(a)
+	if s := y.state(); len(s.Sessions) != 1 || s.Sessions[0].Sid != 1000001 {
+		t.Fatalf("会话没接回来：%+v", s)
+	}
+	// 连着点：以最后一下为准
+	for range 3 {
+		y.send(map[string]any{"m": "shell:pause", "at": a})
+		y.send(map[string]any{"m": "shell:reconnect", "at": a})
+	}
+	y.on(a)
+	eventually(t, "收得到东西", m.connected)
+	y.send(map[string]any{"m": "shell:reconnect", "at": a})
+	y.send(map[string]any{"m": "shell:pause", "at": a})
+	m.bridge.Wait()
+	eventually(t, "停住", func() bool { return y.state().Machines[1].State == statePaused && !m.connected() })
+
+	y.send(map[string]any{"m": "shell:pause", "at": ""}) // 本机不能断开
+	if y.state().Machines[0].State == statePaused {
+		t.Fatal("本机断开了")
+	}
+}
+
+// 从窗口里去掉时，刚关掉的终端那头要收到。
 func TestCloseSendsWhatIsQueued(t *testing.T) {
 	y := newYard(t)
 	far := &sshtest.Server{Password: "对"}

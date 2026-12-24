@@ -8,10 +8,14 @@ import { setLook } from './look'
 type Known = Pick<SessionState, 'alert' | 'run' | 'quiet'>
 export interface HeadInfo { machine: Machine; sessions: Known[]; /** 你正在用这台 */ current: boolean; folded: boolean }
 
+const NOTES: Partial<Record<Machine['state'], string>> = { joining: '连接中', off: '没连上', paused: '未连接' }
+
 export class MachineHead {
   onToggle = () => {}
   onAdd = () => {}
   onRetry = () => {}
+  /** 点了开关：断着就连，连着就断 */
+  onPower = () => {}
   onMenu = (_e: MouseEvent) => {}
   readonly el = el('div', 'machine-head')
   private go = el('button', 'fold')
@@ -20,16 +24,18 @@ export class MachineHead {
   private dot = el('span', 'dot')
   private add = iconButton('add', '添加工作台', { className: 'act' })
   private retry = iconButton('retry', '重新连接', { className: 'act' })
+  private power = iconButton('power', '', { className: 'act' })
   private banner = new Banner(this.el, { x: 25, r: 11.5 })
 
   constructor() {
     this.go.append(this.name, this.note, this.dot)
-    this.el.append(this.go, this.add, this.retry)
+    this.el.append(this.go, this.add, this.retry, this.power)
     this.el.onmousedown = (e) => e.preventDefault() // 不抢终端的焦点
     this.el.oncontextmenu = (e) => { e.preventDefault(); this.onMenu(e) }
     this.go.onclick = () => this.onToggle()
     this.add.onclick = () => this.onAdd()
     this.retry.onclick = () => this.onRetry()
+    this.power.onclick = () => this.onPower()
   }
 
   show({ machine, sessions, current, folded }: HeadInfo) {
@@ -41,7 +47,7 @@ export class MachineHead {
     this.go.ariaExpanded = String(!folded)
     this.go.title = text || `${label}（${kind}）`
     if (this.name.textContent !== label) this.name.textContent = label
-    const note = state === 'joining' ? '连接中' : state === 'off' ? '未连接' : kind
+    const note = NOTES[state] ?? kind
     if (this.note.textContent !== note) this.note.textContent = note
     // 折叠着看不见里面的灯，有事就挂在组头上
     const dot = `dot ${folded && state === 'on' ? waiting : ''}`.trim()
@@ -50,6 +56,8 @@ export class MachineHead {
     this.add.hidden = state !== 'on'
     this.add.title = this.add.ariaLabel = `在 ${label} 上添加工作台`
     this.retry.hidden = state !== 'off'
+    this.power.hidden = !machine.id || state === 'off' // 本机没有开关；没连上的给「重新连接」
+    this.power.title = this.power.ariaLabel = state === 'paused' ? `连接 ${label}` : `断开 ${label}，终端留在上面跑`
     this.banner.show({ look, state, busy })
   }
 

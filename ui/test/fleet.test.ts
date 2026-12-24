@@ -166,3 +166,17 @@ test('发出去的带上是哪台，带会话编号的不带；只收自己的�
   for (const e of [{ path: '本机的' }, { at: FAR, path: '它的' }, { at: '', path: '也是本机的' }]) handlers[0]!(e)
   assert.deepEqual(got, ['它的'])
 })
+
+test('没连着时先点了一个工作台，连上以后直接在里面开终端', async () => {
+  const { fleet, emit, state, spawned } = setup()
+  state(['', 'on'], [FAR, 'paused'])
+  emit('workspaces', { at: FAR, list: ['/root', '/srv'], current: '/root' })
+  const far = fleet.get(FAR)!
+  fleet.go(far)
+  far.sessions.workspace = '/srv'
+  state(['', 'on'], [FAR, 'on'])
+  emit('ready', { at: FAR, home: '', distro: '', keep: true, sessions: [] })
+  await soon()
+  await spawned(BASE + 1)
+  assert.equal(far.sessions.active?.ws, '/srv')
+})

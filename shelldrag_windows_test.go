@@ -19,15 +19,15 @@ var (
 	asFolderView  = windows.GUID{Data1: 0x3981e225, Data2: 0xf559, Data3: 0x11d3, Data4: [8]byte{0x8e, 0x3a, 0x00, 0xc0, 0x4f, 0x68, 0x37, 0xd5}} // BHID_SFUIObject
 )
 
-// inUIThread 占住一个线程，像界面线程那样初始化好。
+// inUIThread 占住一个线程，初始化得和真的界面线程一样：Wails 只开了 COM，没开 OLE。
+// 不能多做：以前这里开了 OLE，拖放在自测里好好的，真用时却拖不出去。
 func inUIThread(t *testing.T) {
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	ole := windows.NewLazySystemDLL("ole32.dll")
-	if hr, _, _ := ole.NewProc("OleInitialize").Call(0); failed(hr) {
-		t.Fatalf("%x", hr)
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _, _ = ole.NewProc("OleUninitialize").Call() })
+	t.Cleanup(windows.CoUninitialize)
 }
 
 // pump 处理消息，直到 ok。

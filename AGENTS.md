@@ -14,7 +14,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
 - 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
 - bridge 在哪由 `Site`（`site.go`）和 `main_*.go` 里起它的命令决定，现在有 WSL、本机和 SSH 三种。别处不要假设 bridge 和窗口在同一台机器上。
-- SSH：连哪台、怎么接线在 `remote.go`。每台的工作台各存一个文件，名字在 `instance.go`；连着哪些、在看哪台记在 `settings.json`，下次启动自动连回来。
+- SSH：连哪台、怎么接线在 `remote.go`。每台的工作台各存一个文件，名字在 `instance.go`；侧栏里有哪些、在看哪台记在 `settings.json`。下次启动还列着，但**不自动连**：连接和断开由用户自己点（`Link` 的 `Pause`、`Retry`），断开后不留连接（正在传的文件传完再断）；只有用户让它连着时，断了才自动重连。
   - 在 Deck 里添加的服务器由 Deck 自己连（`direct.go`、`dial.go`），`~/.ssh/config` 里的用系统的 `ssh`（`ssh.go`），两种都是 `Remote`（`proc.go`）。
   - 添加、修改、连进来、断开归 `places.go`，列表存在设置旁边的 `servers.json`；密码和口令只放系统的凭据库（`vault.go`），不写文件、不进日志。
   - 主机公钥没认过或变了就不登录，由用户在连接窗口里确认，不能悄悄放行。

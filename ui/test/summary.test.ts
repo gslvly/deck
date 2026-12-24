@@ -21,10 +21,11 @@ test('先说要人处理的：待审批、已完成、运行中', () => {
 })
 
 test('有好几台机器时，说出正在用的是哪台；太长的截短', () => {
-  const say = (label: string, state: 'on' | 'joining' | 'off' = 'on', ...list: Parameters<typeof summary>[0]) => summary(list, { label, state }, false).text
+  const say = (label: string, state: 'on' | 'joining' | 'off' | 'paused' = 'on', ...list: Parameters<typeof summary>[0]) => summary(list, { label, state }, false).text
   assert.equal(say('edy'), 'edy')
   assert.equal(say('edy', 'off'), '未连接 edy')
   assert.equal(say('edy', 'joining'), '正在连接 edy')
+  assert.equal(say('edy', 'paused'), '未连接 edy')
   assert.equal(say('edy', 'on', session(true)), '1 运行中')
   assert.equal(say('ssh://me@192.168.100.200:2222'), '192.168.100.200')
   assert.equal(say('me@build-01.internal.example.com'), 'build-01.intern…')

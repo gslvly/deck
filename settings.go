@@ -24,7 +24,7 @@ type settingsData struct {
 	PreviewWidth int          `json:"previewWidth,omitempty"` // 文件预览的宽度，拖过才有
 	ShowAgents   bool         `json:"showAgents,omitempty"`   // 侧栏停在「智能体」模式
 
-	Joined  []string       `json:"joined,omitempty"`  // 连着哪些服务器，按侧栏里的顺序，下次启动自动连回来
+	Joined  []string       `json:"joined,omitempty"`  // 侧栏里有哪些服务器，按顺序；下次启动还列着，但不自动连
 	Machine string         `json:"machine,omitempty"` // 当前在哪台，空的是本机
 	Folded  []string       `json:"folded,omitempty"`  // 哪几台的分组折叠着
 	Looks   map[string]int `json:"looks,omitempty"`   // 不是在 Deck 里添加的那些服务器的外观，见 Looks
