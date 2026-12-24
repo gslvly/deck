@@ -115,3 +115,43 @@ func TestSSHClipboard(t *testing.T) {
 		t.Fatal("没下载成，在 Deck 里照样能粘贴")
 	}
 }
+
+// 启动时把每台的旧下载都清掉，移除了的服务器也算；刚下的、别人的不动。
+func TestSweepDownloads(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	mine, other := filepath.Join(downloads("ssh://me@far:22"), "1"), filepath.Join(temp, "deck-web-verify", "1")
+	fresh := filepath.Join(downloads("ecs"), "2")
+	old := time.Now().Add(-25 * time.Hour)
+	for _, dir := range []string{mine, other, fresh} {
+		_ = os.MkdirAll(dir, 0o700)
+		if dir != fresh {
+			_ = os.Chtimes(dir, old, old)
+		}
+	}
+	sweepDownloads()
+	there := func(dir string) bool { _, err := os.Stat(dir); return err == nil }
+	if there(mine) || !there(other) || !there(fresh) {
+		t.Fatal(there(mine), there(other), there(fresh))
+	}
+}
+
+func TestNoRoom(t *testing.T) {
+	if left, err := diskFree(t.TempDir()); err != nil || left == 0 {
+		t.Fatal(left, err)
+	}
+	defer func(was func(string) (uint64, error)) { freeSpace = was }(freeSpace)
+	freeSpace = func(string) (uint64, error) { return 3 << 20, nil }
+	c, _ := newCourier(t)
+	big, small := filepath.Join(t.TempDir(), "大的"), filepath.Join(t.TempDir(), "小的")
+	writeFile(t, big, "")
+	_ = os.Truncate(big, 5<<20)
+	writeFile(t, small, "你好")
+	if _, err := c.Fetch(context.Background(), big); err == nil || err.Error() != "这台电脑的磁盘空间不够：要 5 MB，只剩 3 MB" {
+		t.Fatal(err)
+	}
+	if _, err := c.Fetch(context.Background(), small); err != nil {
+		t.Fatal(err)
+	}
+}

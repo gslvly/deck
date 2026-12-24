@@ -25,6 +25,10 @@ export interface Tried { trust?: { key: string; print: string; changed: boolean 
 /** 正在传的一件。from、to 是哪台机器，空的是本机；out：拖到窗口外面去的；total 是 0 就是不知道一共多大 */
 export interface Job { id: number; name: string; from: string; to: string; out: boolean; bytes: number; total: number }
 
+/** 拖着目录树里的一行，往窗口外面拖到哪一步了，turn 是页面给这次编的号。out：出了窗口归系统管；back：又回来了；end：在外面放下了或者不拖了。
+ *  macOS 的系统拖放收不回来，回到窗口里以后是 over：鼠标在 x、y；drop：在那里松手了 */
+export interface DragNews { turn: number; state: 'out' | 'back' | 'end' | 'over' | 'drop'; x: number; y: number; copy: boolean }
+
 /** 是哪台机器的，没有就是本机 */
 type At<T> = T & { at?: string }
 
@@ -48,8 +52,7 @@ export interface Events {
   enter: object
   /** 从资源管理器拖进来的文件，Windows 路径 */
   dropped: { files: string[] }
-  /** 拖着目录树里的一行：出了窗口归系统管了，又回来了，在外面放下了或者不拖了 */
-  drag: { state: 'out' | 'back' | 'end' }
+  drag: DragNews
   jobs: { list: Job[] }
   fs: At<{ path: string }>
   activate: { sid: number }

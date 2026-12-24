@@ -139,7 +139,7 @@ func TestShellDragAsks(t *testing.T) {
 func TestWaitForDownload(t *testing.T) {
 	inUIThread(t)
 	done, handled := make(chan error), false
-	p := newParcel("", func(context.Context) error { return <-done })
+	p := newParcel("", func(context.Context) error { return <-done }, nil)
 	p.Begin()
 	timer := windows.NewCallback(func(_, _, _, _ uintptr) uintptr { handled = true; return 0 })
 	if id, _, err := user32dll.NewProc("SetTimer").Call(0, 0, 30, timer); id == 0 {
@@ -151,7 +151,7 @@ func TestWaitForDownload(t *testing.T) {
 	if step := waitFor(p); step != dragLand || !handled {
 		t.Fatal(step, handled)
 	}
-	bad := newParcel("", func(context.Context) error { return errors.New("断了") })
+	bad := newParcel("", func(context.Context) error { return errors.New("断了") }, nil)
 	bad.Begin()
 	if step := waitFor(bad); step != dragQuit {
 		t.Fatal(step)

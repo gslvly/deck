@@ -1,6 +1,6 @@
 // 自测拖放：资源管理器 → 目录树是复制进去，目录树 → 终端是填相对路径。在目录树里拖的见 selftest-carry.ts。真的拖不了，事件是冒充的，拖进来的路径由外壳直接给
 import type { Bridge } from './bridge'
-import { moveTest, tip } from './selftest-carry'
+import { moveTest, outsideTest, tip } from './selftest-carry'
 import { sleep, text, until } from './selftest'
 import type { Session } from './sessions'
 
@@ -15,6 +15,7 @@ export async function dragTest(bridge: Bridge, s: Session, api: string) {
   await dropFiles(bridge, api)
   await dragPath(s, api)
   await moveTest(bridge, api)
+  await outsideTest(bridge, api)
 }
 
 async function dropFiles(bridge: Bridge, api: string) {

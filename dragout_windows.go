@@ -23,72 +23,21 @@ var (
 // 在窗口里拖是页面自己画的（终端不丢焦点），鼠标一到别的窗口上就换成系统的拖放，回来再换回去，手不用松开。
 // 只问系统鼠标下面是谁：别的窗口可能就盖在 Deck 上面，页面自己看不出来。
 type DragOut struct {
+	DragFollower
 	window  *application.WebviewWindow
-	mouse   func() (at image.Point, held bool) // 自测时换成假的
-	tell    func(state string, err error)
 	message uint32
-	busy    atomic.Bool
-	stopped atomic.Bool
 	turn    atomic.Pointer[func()] // 等着在界面线程里做的
 }
 
 func NewDragOut(window *application.WebviewWindow) *DragOut {
 	name, _ := windows.UTF16PtrFromString("Deck.DragOut")
-	return &DragOut{window: window, mouse: realMouse, message: w32.RegisterWindowMessage(name)}
+	d := &DragOut{window: window, message: w32.RegisterWindowMessage(name)}
+	d.mouse, d.home, d.hand = realMouse, d.overMain, d.shell
+	return d
 }
 
-func (d *DragOut) Stop() { d.stopped.Store(true) }
-
-// Follow 前一件松手了还在下载时，不能再往外拖。
-func (d *DragOut) Follow(prepare func() (*Parcel, error)) {
-	if !d.busy.CompareAndSwap(false, true) {
-		return
-	}
-	d.stopped.Store(false)
-	go func() {
-		defer d.busy.Store(false)
-		d.follow(prepare)
-	}()
-}
-
-func (d *DragOut) follow(prepare func() (*Parcel, error)) {
-	var parcel *Parcel
-	var why error
-	prepared := make(chan struct{})
-	go func() { // 先备着，出窗口时就不用等
-		defer close(prepared)
-		parcel, why = prepare()
-	}()
-	landed := false
-	defer func() {
-		if <-prepared; parcel != nil && !landed {
-			parcel.Discard()
-		}
-	}()
-	for at, held := d.mouse(); held && !d.stopped.Load(); at, held = d.mouse() {
-		if d.home(at) {
-			time.Sleep(8 * time.Millisecond)
-			continue
-		}
-		if <-prepared; why != nil {
-			d.tell("end", why)
-			return
-		}
-		parcel.Begin()
-		d.tell("out", nil)
-		last, err := d.hand(parcel)
-		if last == dragReturn {
-			d.tell("back", nil)
-			continue
-		}
-		landed = last == dragLand
-		d.tell("end", err)
-		return
-	}
-}
-
-// home 报告鼠标下面是不是自己的主窗口。
-func (d *DragOut) home(at image.Point) bool {
+// overMain 报告鼠标下面是不是自己的主窗口。
+func (d *DragOut) overMain(at image.Point) bool {
 	const root = 2 // GA_ROOT
 	under, _, _ := windowFromPoint.Call(uintptr(uint32(at.X)) | uintptr(uint32(at.Y))<<32)
 	top, _, _ := getAncestor.Call(under, root)
@@ -106,16 +55,19 @@ func (d *DragOut) Intercept(msg uint32) bool {
 	return true
 }
 
-// hand 交给系统去拖，返回最后是放下了、回来了还是不拖了。
-func (d *DragOut) hand(p *Parcel) (last dragStep, err error) {
+// shell 交给系统去拖，返回最后是放下了、回来了还是不拖了。
+func (d *DragOut) shell(p *Parcel, waiting func()) (last dragStep, err error) {
 	hwnd, done := uintptr(d.window.NativeWindow()), make(chan struct{})
 	last = dragQuit
+	waited := false
 	turn := func() {
 		defer close(done)
 		dropped, failed := shellDrag(hwnd, p.File, func(esc, held, accepted bool) uintptr {
 			at, still := d.mouse()
 			last = judge(esc, held && still, d.home(at), accepted, p)
 			if last == dragWait {
+				waited = true
+				go waiting() // 不占界面线程
 				last = waitFor(p)
 			}
 			switch last {
@@ -126,11 +78,15 @@ func (d *DragOut) hand(p *Parcel) (last dragStep, err error) {
 			}
 			return dragCancel
 		})
-		if err = failed; last == dragLand && !dropped {
-			last = dragQuit
+		if err = failed; err == nil {
+			_, err = p.Ready()
 		}
-		if _, why := p.Ready(); err == nil {
-			err = why
+		switch {
+		case last != dragLand:
+		case err != nil:
+			last = dragQuit
+		case !dropped && waited: // 等的时候那边可能关了、换了地方。有的程序收下了也这么说，所以文件先留着
+			err = errUnsure
 		}
 	}
 	d.turn.Store(&turn)

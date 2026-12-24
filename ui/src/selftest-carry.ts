@@ -80,6 +80,41 @@ export async function moveTest(bridge: Bridge, api: string) {
   row(docs)!.click()
 }
 
+/** 出了窗口以后：松了手页面马上收拾干净；上一次的消息不影响这一次；macOS 上回到窗口里，鼠标在哪由外壳说 */
+export async function outsideTest(bridge: Bridge, api: string) {
+  const file = `${api}/file2.txt`, docs = `${api}/docs`, inside = `${docs}/file2.txt`
+  const [x, y] = middle(row(docs)!), clean = () => !tip() && !$$('.dropping').length && !document.body.matches('.dragging, .can-drop')
+  const say = async (state: string, more: object = {}) => { bridge.send('test:drag', { data: { state, ...more } }); await sleep(120) }
+  const lift = async () => { point('pointerdown', row(file)!, ...middle(row(file)!)); point('pointermove', trees(), x, y); await sleep(60) }
+  await uncaptured(async () => {
+    await lift()
+    await say('out')
+    check('出了窗口还显示着', !tip() && !$$('.dropping').length)
+    await say('end')
+    check('在外面松了手，没收拾干净', clean())
+
+    await lift()
+    await say('end', { turn: -1 })
+    check(`上一次的消息打断了这一次：${tip()}`, tip() === '移动到 docs')
+    await say('out')
+    await say('over', { x, y, copy: true })
+    check(`回来了，没说会复制：${tip()}`, tip() === '复制到 docs')
+    await say('over', { x, y })
+    check(`回来了，没说会移动：${tip()}`, tip() === '移动到 docs' && document.body.classList.contains('can-drop'))
+    point('pointerup', trees(), x, y, { buttons: 0 })
+    check('还在系统手里，页面自己不该放下', !!tip())
+    await say('drop', { x, y })
+    check('放下了，没收拾干净', clean())
+  })
+  await until('移进去', () => visible(inside) && !row(file))
+  undo()
+  await until('移回来', () => visible(file) && !row(inside))
+  point('pointerdown', row(docs)!, x, y) // 拖完以后，重新按下的才算点击
+  point('pointerup', row(docs)!, x, y, { buttons: 0 })
+  row(docs)!.click()
+  check('docs 该收起来了', !row(docs)!.classList.contains('open'))
+}
+
 /** 两台之间：权限和 Windows 上不能用的名字都不变；大的看得到传了多少，能停。用到的文件由 scripts/verify.sh 收拾 */
 export async function carryTest(bridge: Bridge, mine: Session, theirs: Session, here: string, far: string) {
   const run = (s: Session, line: string) => s.view.term.input(`clear; ${line}\r`)

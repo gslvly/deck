@@ -308,6 +308,7 @@ type request struct {
 	From    machineAt       `json:"from"` // shell:carry：从哪台的 Src 来
 	Src     string          `json:"src"`
 	Copy    bool            `json:"copy"`
+	Turn    int             `json:"turn"` // shell:lift：页面第几次拖
 	Job     int             `json:"job"`
 	Name    string          `json:"name"`
 	Folder  bool            `json:"folder"`

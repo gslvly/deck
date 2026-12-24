@@ -56,10 +56,10 @@ export class FileOps {
       },
       insert: (node) => attempt(this.insert(node.path)),
       put: (node, dir, copy) => attempt(this.put(node, dir, copy)),
-      lift: ({ machine, path, dir }) => bridge.send('shell:lift', { at: machine, path, folder: dir }),
+      lift: ({ machine, path, dir }, turn) => bridge.send('shell:lift', { at: machine, path, folder: dir, turn }),
       stop: () => bridge.send('shell:lift-stop'),
     })
-    bridge.on('drag', ({ state }) => drag.outside(state))
+    bridge.on('drag', (e) => drag.outside(e))
   }
 
   open(s: Station, node: TreeNode, root: boolean, e: MouseEvent) {

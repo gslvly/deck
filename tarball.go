@@ -13,7 +13,10 @@ import (
 	"strings"
 )
 
-var errTooBig = errors.New("太大了")
+var (
+	errTooBig = errors.New("太大了")
+	errNoRoom = errors.New("这台电脑的磁盘空间不够")
+)
 
 // pack 把这台电脑上的文件和文件夹打成一个 tar 流。第几个就放在叫几的文件夹里，重名也不会混。
 // 选中的是链接就传它指向的内容，里面的链接照样是链接；套接字、设备之类的跳过。
@@ -81,6 +84,21 @@ func packOne(t *tar.Writer, file, name string, d fs.DirEntry, job *Job) error {
 	return nil
 }
 
+// freeSpace 问 dir 所在的盘还剩多少，单测时换成假的。
+var freeSpace = diskFree
+
+// roomFor 看放不放得下，免得下了半天把盘写满。小文件不问，问不出来就当放得下。
+func roomFor(dir string, size int64) error {
+	const small = 1 << 20
+	if size < small {
+		return nil
+	}
+	if left, err := freeSpace(dir); err == nil && uint64(size) > left {
+		return fmt.Errorf("%w：要 %d MB，只剩 %d MB", errNoRoom, size>>20, left>>20)
+	}
+	return nil
+}
+
 // unpack 把服务器传来的 tar 流解到 dir 里，加起来超过 limit 字节就停下。
 // 名字是那头给的，不能信：os.Root 保证写不到 dir 外面去。
 func unpack(r io.Reader, dir string, limit int64, job *Job) error {
@@ -103,6 +121,9 @@ func unpack(r io.Reader, dir string, limit int64, job *Job) error {
 		}
 		if first && h.Typeflag == tar.TypeReg {
 			job.expect(h.Size)
+		}
+		if err := roomFor(dir, h.Size); err != nil {
+			return err
 		}
 		if err := unpackOne(root, t, h, job); err != nil {
 			return err

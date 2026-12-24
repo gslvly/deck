@@ -26,7 +26,7 @@ type Transfer struct {
 	shell    Remote // 在那头跑 tar，和别的机器直接传文件
 	onChange func()
 	// 先在这台电脑上占个位置，要用时再下载，见 Courier.Promise；文件本来就读得到的是空的
-	promise func(real string, folder bool) (here string, fill func(context.Context, *Job) error, err error)
+	promise func(real string, folder bool, start func(context.Context) (*Job, func())) (*Parcel, error)
 
 	mu    sync.Mutex // 一件一件做：前一件没完就按撤销，等它完了再撤
 	undos []undo

@@ -38,32 +38,34 @@ func (h *Hub) lift(r request) {
 	if m == nil || h.lifter == nil {
 		return
 	}
-	h.lifter.Follow(func() (*Parcel, error) {
+	h.lifter.Follow(r.Turn, func() (*Parcel, error) {
 		real, err := m.files.real(r.Path)
 		if err != nil {
 			return nil, err
 		}
 		if m.files.promise == nil {
 			file, err := m.files.site.ToDesktop(real)
-			return newParcel(file, nil), err
+			return newParcel(file, nil, nil), err
 		}
-		file, fill, err := m.files.promise(real, r.Folder)
-		if err != nil {
-			return nil, err
-		}
-		return newParcel(file, func(ctx context.Context) error {
+		return m.files.promise(real, r.Folder, func(ctx context.Context) (*Job, func()) {
 			job := h.jobs.Start(&Job{Name: path.Base(r.Path), From: m.link.ID, Out: true})
-			defer h.jobs.Finish(job)
-			defer context.AfterFunc(ctx, job.stop)()
-			return fill(job.ctx, job)
-		}), nil
+			unhook := context.AfterFunc(ctx, job.stop)
+			return job, func() { unhook(); h.jobs.Finish(job) }
+		})
 	})
 }
 
-// Dragging 告诉主窗口：out 是出了窗口，交给系统了；back 是又回来了；end 是在外面放下了，或者不拖了。
-func (h *Hub) Dragging(state string, err error) {
-	h.main.Send(mustJSON(map[string]any{"t": "drag", "state": state}))
-	if err != nil && !errors.Is(err, context.Canceled) {
+// Dragging 告诉主窗口往外拖到哪一步了，没拖成就说明原因。
+func (h *Hub) Dragging(news DragNews, err error) {
+	h.main.Send(mustJSON(struct {
+		T string `json:"t"`
+		DragNews
+	}{"drag", news}))
+	switch {
+	case err == nil || errors.Is(err, context.Canceled):
+	case errors.Is(err, errUnsure):
+		h.Tell("不确定放好了没有", err.Error())
+	default:
 		h.Tell("没有拖出去", err.Error())
 	}
 }

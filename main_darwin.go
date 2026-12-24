@@ -70,6 +70,7 @@ func main() {
 	local := hub.NewMachine(About{Label: here.Name, Kind: here.Kind}, program(func() *exec.Cmd { return localBridge(o.Bridge, home) }), settings)
 	local.files.site, local.files.clip, local.reveal = localSite{}, clip, reveal
 	local.files.shell = localShell{}
+	hub.lifter = NewDragOut(windows.main, hub.Dragging)
 	hub.fleet.SetHere(local)
 	garage := &Garage{Hub: hub, Servers: servers, Vault: Vault{"Deck"}, Bundle: NewBundle(remoteFiles), Looks: &Looks{Servers: servers, Settings: settings}, Clip: clip, Home: home, Dir: dir}
 	hub.fleet.Make = garage.Make
@@ -94,6 +95,7 @@ func main() {
 		receive(c, hub.FromDock)
 	})
 
+	go sweepDownloads()
 	hub.Restore()
 	hub.Arrive(o, asIs)
 	if err := local.Connect(); err != nil {

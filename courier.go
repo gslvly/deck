@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -74,44 +75,49 @@ func (c *Courier) Fetch(ctx context.Context, file string) (string, error) {
 	return filepath.Join(dir, path.Base(file)), nil
 }
 
-// Promise 先在这台电脑上占好位置，返回路径；fill 下载完才换成真的。
+// Promise 先在这台电脑上占好位置，开始用时才下载，下载完换成真的。
 // 往外拖的时候，一开始就要告诉系统文件在哪，等不了下载。用户自己要的，多大都下。
-func (c *Courier) Promise(file string, folder bool) (here string, fill func(ctx context.Context, job *Job) error, err error) {
+// start 登记这次下载，在它给的 job 里数传了多少；下完了要叫 finish。
+func (c *Courier) Promise(file string, folder bool, start func(ctx context.Context) (job *Job, finish func())) (*Parcel, error) {
 	name := path.Base(file)
+	bad := errors.New("这台电脑上不能用这个名字：" + name)
 	if name != filepath.Base(name) || !filepath.IsLocal(name) { // 名字是那头给的，里面可能有反斜杠
-		return "", nil, errors.New("这台电脑上不能用这个名字：" + name)
+		return nil, bad
 	}
 	dir, err := c.room()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	here = filepath.Join(dir, name)
+	clear := func() { _ = os.RemoveAll(dir) }
+	here := filepath.Join(dir, name)
 	if folder {
 		err = os.Mkdir(here, 0o700)
 	} else {
 		err = os.WriteFile(here, nil, 0o600)
 	}
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		return "", nil, errors.New("这台电脑上不能用这个名字：" + name)
+		clear()
+		return nil, bad
 	}
-	return here, func(ctx context.Context, job *Job) error {
-		part := filepath.Join(dir, ".part")
-		err := ctx.Err()
-		if err == nil {
-			err = os.Mkdir(part, 0o700)
+	return newParcel(here, func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		job, finish := start(ctx)
+		defer finish()
+		part := filepath.Join(dir, ".part")
+		err := os.Mkdir(part, 0o700)
 		if err == nil {
-			err = c.fetch(ctx, file, part, math.MaxInt64, job)
+			err = c.fetch(job.ctx, file, part, math.MaxInt64, job)
 		}
 		if err == nil {
 			err = swap(filepath.Join(part, name), here)
 		}
 		if err != nil {
-			_ = os.RemoveAll(dir)
+			clear()
 		}
 		return err
-	}, nil
+	}, clear), nil
 }
 
 // swap 用 from 换掉 to。刚写完的文件，杀毒软件可能还占着，等它一会儿。
@@ -153,12 +159,23 @@ func (c *Courier) fetch(ctx context.Context, file, dir string, limit int64, job 
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case got != nil && errors.Is(got, errTooBig):
+	case errors.Is(got, errTooBig), errors.Is(got, errNoRoom): // 是这边不要了，不是那头出错
 		return got
 	case err != nil:
 		return err
 	}
 	return got
+}
+
+// downloads 是从一台服务器下载到哪。
+func downloads(id string) string { return filepath.Join(os.TempDir(), "deck"+instanceSuffix(id)) }
+
+// sweepDownloads 清掉每台服务器一天前下载的，移除了的服务器也算。启动时做一次：不然很久不下载，就一直占着地方。
+func sweepDownloads() {
+	dirs, _ := filepath.Glob(strings.TrimSuffix(downloads("x"), "x") + "*")
+	for _, dir := range dirs {
+		(&Courier{dir: dir}).clean()
+	}
 }
 
 // clean 去掉一天前下载的。刚下载的可能还没粘贴完，不能动。

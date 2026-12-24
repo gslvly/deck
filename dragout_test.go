@@ -9,12 +9,12 @@ import (
 )
 
 func TestJudge(t *testing.T) {
-	there := newParcel("/a", nil)
+	there := newParcel("/a", nil, nil)
 	there.Begin()
 	hold := make(chan error)
-	coming := newParcel("/b", func(context.Context) error { return <-hold })
+	coming := newParcel("/b", func(context.Context) error { return <-hold }, nil)
 	coming.Begin()
-	bad := newParcel("/c", func(context.Context) error { return errors.New("断了") })
+	bad := newParcel("/c", func(context.Context) error { return errors.New("断了") }, nil)
 	bad.Begin()
 	<-bad.done
 	for _, c := range []struct {
@@ -55,15 +55,15 @@ func TestPromise(t *testing.T) {
 
 	lift := func(path string, folder bool) *Parcel {
 		t.Helper()
-		here, fill, err := c.Promise(path, folder)
+		p, err := c.Promise(path, folder, func(ctx context.Context) (*Job, func()) { return &Job{ctx: ctx}, func() {} })
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := os.Stat(here)
-		if err != nil || st.IsDir() != folder || filepath.Base(here) != filepath.Base(path) {
-			t.Fatal("没占好位置", here, err)
+		st, err := os.Stat(p.File)
+		if err != nil || st.IsDir() != folder || filepath.Base(p.File) != filepath.Base(path) {
+			t.Fatal("没占好位置", p.File, err)
 		}
-		return newParcel(here, func(ctx context.Context) error { return fill(ctx, nil) })
+		return p
 	}
 	p := lift(file, false)
 	p.Begin()
@@ -90,11 +90,14 @@ func TestPromise(t *testing.T) {
 		if ready, err := p.Ready(); ready || err == nil {
 			t.Fatal("不该算好了")
 		}
-		if _, err := os.Stat(filepath.Dir(p.File)); err == nil {
-			t.Fatal("占着的位置没收拾")
-		}
+		eventually(t, "收拾占着的位置", func() bool { _, err := os.Stat(filepath.Dir(p.File)); return err != nil })
 	}
-	if _, _, err := c.Promise("/", true); err == nil {
+	p = lift(file, false) // 下好了却没放过去，也要删
+	p.Begin()
+	<-p.done
+	p.Discard()
+	eventually(t, "删掉下好的", func() bool { _, err := os.Stat(filepath.Dir(p.File)); return err != nil })
+	if _, err := c.Promise("/", true, nil); err == nil {
 		t.Fatal("根目录没法拖")
 	}
 }

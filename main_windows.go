@@ -157,6 +157,7 @@ func main() {
 		receive(c, hub.FromDock)
 	})
 
+	go sweepDownloads()
 	hub.Restore()
 	hub.Arrive(o, inWSL)
 	if err := local.Connect(); err != nil {

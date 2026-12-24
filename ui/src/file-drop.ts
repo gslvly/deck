@@ -9,7 +9,7 @@ export class FileDrop {
   constructor(trees: HTMLElement, actions: AimActions) {
     const aim = new FolderAim(trees, actions)
     trees.addEventListener('dragover', (e) => {
-      if (!e.dataTransfer?.types.includes('Files')) return
+      if (!e.dataTransfer?.types.includes('Files') || document.body.classList.contains('dragging')) return // 目录树自己的那行又回来了，归 row-drag.ts
       const at = e.target as Element
       aim.point(at, e.clientY, aim.find(at))
       // Wails 只收落在带这个标记的元素上的文件，没有它鼠标就显示「禁止」

@@ -1,5 +1,6 @@
 // 拖目录树里的一行：放进别的文件夹、放进终端，或者拖到窗口外面去。
 // 用指针事件，不用浏览器自带的拖放：那样按下时终端会丢焦点。鼠标到了别的窗口上，由外壳换成系统的拖放，回来再接着
+import type { DragNews } from './bridge'
 import { FolderAim, type AimActions } from './folder-aim'
 import { el } from './label'
 import { setLook } from './machine/look'
@@ -16,8 +17,8 @@ export interface RowDragActions extends AimActions {
   name(node: TreeNode): Hint
   insert(node: TreeNode): void
   put(node: TreeNode, dir: TreeNode, copy: boolean): void
-  /** 开始拖了；页面这边放下了，或者不拖了 */
-  lift(node: TreeNode): void
+  /** 开始拖了，turn 是第几次；页面这边放下了，或者不拖了 */
+  lift(node: TreeNode, turn: number): void
   stop(): void
 }
 
@@ -27,8 +28,10 @@ export class RowDrag {
   private aim: FolderAim
   private last?: { x: number; y: number; copy: boolean }
   private drop?: () => void
-  /** 出了窗口，归系统管 */
-  private out = false
+  /** 现在听谁的：page 是页面自己的指针事件；out 是出了窗口，归系统管；shell 是回来了但还在系统手里，鼠标在哪由外壳说 */
+  private by: 'page' | 'out' | 'shell' = 'page'
+  /** 第几次拖。上一次在外面的可能还没完，它的消息不能算到这次头上 */
+  private turn = 0
   /** 拖过就不算点击，免得松手时又打开文件 */
   private dragged = false
 
@@ -38,28 +41,37 @@ export class RowDrag {
     trees.addEventListener('click', (e) => { if (this.dragged) e.stopPropagation() }, true)
     addEventListener('pointermove', (e) => this.move(e), true)
     addEventListener('pointerup', () => this.release(), true)
-    addEventListener('pointercancel', () => { if (!this.out) this.end() }, true)
-    addEventListener('blur', () => { if (!this.out) this.end() })
+    addEventListener('pointercancel', () => { if (this.by === 'page') this.end() }, true)
+    addEventListener('blur', () => { if (this.by === 'page') this.end() })
     for (const type of ['keydown', 'keyup'] as const) addEventListener(type, (e) => this.key(e), true)
   }
 
-  /** 外壳说：out 出了窗口，back 又回来了，end 在外面放下了或者不拖了 */
-  outside(state: 'out' | 'back' | 'end') {
-    if (!this.from) return
+  /** 外壳说往外拖到哪一步了，见 DragNews */
+  outside({ turn, state, x, y, copy }: DragNews) {
+    if (!this.from || !this.tip || turn !== this.turn) return
     if (state === 'end') return this.end(false)
-    this.out = state === 'out'
-    if (this.out) { this.tip!.hidden = true; this.point() }
+    this.by = state === 'out' ? 'out' : state === 'back' ? 'page' : 'shell'
+    if (state === 'back') return
+    this.tip.hidden = state === 'out'
+    if (state === 'out') return this.point()
+    this.last = { x, y, copy }
+    this.look()
+    if (state !== 'drop') return
+    const { drop } = this
+    this.end(false)
+    drop?.()
   }
 
   private press(e: PointerEvent) {
     this.end()
+    this.turn++
     this.dragged = false
     const at = e.target as Element, node = TreeNode.at(at)
     if (e.button === 0 && node?.row.contains(at) && !at.closest('button')) this.from = { node, x: e.clientX, y: e.clientY }
   }
 
   private move(e: PointerEvent) {
-    if (!this.from || this.out) return // 刚出窗口时还会来几条迟到的
+    if (!this.from || this.by !== 'page') return // 刚出窗口时还会来几条迟到的
     if (!(e.buttons & 1)) return this.end() // 在窗口外面松的手
     const { node, x, y } = this.from
     if (!this.tip) {
@@ -68,7 +80,7 @@ export class RowDrag {
       this.tip = el('div', 'drag-tip')
       document.body.append(this.tip)
       document.body.classList.add('dragging')
-      this.actions.lift(node)
+      this.actions.lift(node, this.turn)
     }
     this.tip.hidden = false
     this.hold(e.pointerId)
@@ -85,7 +97,7 @@ export class RowDrag {
   /** 看看指着哪，放下会怎样 */
   private look() {
     const { from, last, tip } = this
-    if (!from || !last || !tip || this.out) return
+    if (!from || !last || !tip || this.by === 'out') return
     const at = document.elementFromPoint(last.x, last.y), { node } = from, { copy } = last
     let hint: Hint | undefined, dir: TreeNode | undefined
     this.drop = undefined
@@ -126,8 +138,8 @@ export class RowDrag {
   }
 
   private release() {
-    const { drop, out } = this
-    if (out) return
+    const { drop } = this
+    if (this.by !== 'page') return
     this.end()
     setTimeout(() => { this.dragged = false }) // 点击事件紧跟在松手后面
     drop?.()
@@ -137,7 +149,7 @@ export class RowDrag {
   private end(tell = true) {
     if (this.tip && tell) this.actions.stop()
     this.from = this.last = this.drop = undefined
-    this.out = false
+    this.by = 'page'
     this.tip?.remove()
     this.tip = undefined
     this.point()

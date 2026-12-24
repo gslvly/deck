@@ -66,7 +66,7 @@ func (g *Garage) Make(id string) *Machine {
 	launch := func(said io.Writer) (*Proc, error) { return far.Line.Start(connectScript(g.Bundle), said) }
 	m := g.Hub.NewMachine(about, launch, LoadSettings(g.settings(id)))
 	m.link.Install = func(arch string) error { return g.Bundle.Install(far.Line, arch) }
-	courier := &Courier{remote: far.Files, dir: filepath.Join(os.TempDir(), "deck"+instanceSuffix(id)), stage: func() (dir string, err error) {
+	courier := &Courier{remote: far.Files, dir: downloads(id), stage: func() (dir string, err error) {
 		err = m.bridge.Call("stage", nil, &dir)
 		return dir, err
 	}}

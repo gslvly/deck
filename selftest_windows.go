@@ -24,6 +24,7 @@ type SelfTest struct {
 	next     func([]byte)
 	start    func(exe, last string) string // 再次启动自己的命令
 	pointer  atomic.Pointer[testMouse]
+	turn     atomic.Int64 // 页面最近一次拖的编号
 }
 
 // testMouse 是假的鼠标：自测不碰真的。
@@ -51,6 +52,7 @@ func (t *SelfTest) FromMain(line []byte) {
 		Arg  string          `json:"arg"`
 		JS   string          `json:"js"`
 		Data json.RawMessage `json:"data"`
+		Turn int             `json:"turn"`
 	}
 	if json.Unmarshal(line, &r) != nil {
 		return
@@ -77,6 +79,14 @@ func (t *SelfTest) FromMain(line []byte) {
 		t.hub.Dropped(files)
 	case "test:dock": // 在入口页面里点按钮
 		t.windows.dock.window.ExecJS(r.JS)
+	case "shell:lift":
+		t.turn.Store(int64(r.Turn))
+		t.next(line)
+	case "test:drag": // 冒充系统的拖放报消息，turn 是和最近一次差多少
+		var news DragNews
+		_ = json.Unmarshal(r.Data, &news)
+		news.Turn += int(t.turn.Load())
+		t.hub.Dragging(news, nil)
 	case "test:mouse":
 		var m testMouse
 		_ = json.Unmarshal(r.Data, &m)
