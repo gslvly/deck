@@ -2,10 +2,12 @@
 import type { Line } from './line'
 
 export class DirWatch {
+  private line: Line
   private dirs = new Map<string, Set<() => void>>()
 
-  constructor(private line: Line) {
-    line.on('fs', ({ path }) => this.renew(path))
+  constructor(line: Line) {
+    this.line = line
+    line.on('fs', ({ path }) => this.notify(path))
   }
 
   add(path: string, fn: () => void) {
@@ -22,7 +24,14 @@ export class DirWatch {
     this.line.send('unwatch', { path })
   }
 
-  /** 重新登记并通知。目录删掉又建回来时，原来的登记已经失效 */
+  /** 收到磁盘变化：直接通知订阅者，不拆掉重挂 */
+  private notify(path: string) {
+    const fns = this.dirs.get(path)
+    if (!fns) return
+    for (const fn of [...fns]) fn()
+  }
+
+  /** 重新登记并通知。断线重连，或目录打不开后又恢复时用 */
   renew(path: string) {
     const fns = this.dirs.get(path)
     if (!fns) return

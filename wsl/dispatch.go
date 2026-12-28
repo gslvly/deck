@@ -33,7 +33,13 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 
 	// Potentially slow filesystem / /proc queries run concurrently so keystrokes never stall.
 	case "list":
-		b.slow(out, req.ID, func() (any, error) { return listDir(home, req.Path, req.Hidden) })
+		b.slow(out, req.ID, func() (any, error) {
+			res, err := listDir(home, req.Path, req.Hidden)
+			if err == nil {
+				b.watcher.Ensure(res.Path)
+			}
+			return res, err
+		})
 	case "stat":
 		b.slow(out, req.ID, func() (any, error) { return statPath(home, req.Path), nil })
 	case "read":

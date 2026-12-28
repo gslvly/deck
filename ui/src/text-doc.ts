@@ -1,6 +1,6 @@
 // 正在编辑的一个文本文件：改没改过、存回去、磁盘上被别处改了怎么办。不碰界面，能单独测
 export interface Stamp { mtime: number; size: number }
-export interface FileRead extends Stamp { path: string; truncated: boolean; binary: boolean; invalid_utf8?: boolean; text?: string; data?: string }
+export interface FileRead extends Stamp { path: string; real_path?: string; truncated: boolean; binary: boolean; invalid_utf8?: boolean; text?: string; data?: string }
 export interface FileIO {
   /** 文件没了返回 null */
   stamp(path: string): Promise<Stamp | null>

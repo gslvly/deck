@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"unicode/utf8"
 )
 
@@ -18,6 +19,7 @@ const (
 
 type readResult struct {
 	Path      string `json:"path"`
+	RealPath  string `json:"real_path,omitempty"` // 软链接指向的真实路径，和 Path 一样时不填
 	Size      int64  `json:"size"`
 	Mtime     int64  `json:"mtime"` // Unix 毫秒
 	Truncated bool   `json:"truncated"`
@@ -63,6 +65,11 @@ func readFile(home, p string, max int, raw bool) (readResult, error) {
 		Path:  full,
 		Size:  st.Size(),
 		Mtime: st.ModTime().UnixMilli(),
+	}
+	if real, err := filepath.EvalSymlinks(full); err == nil {
+		if real = filepath.Clean(real); real != full {
+			res.RealPath = real
+		}
 	}
 	if len(buf) > max {
 		res.Truncated = true

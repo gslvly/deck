@@ -28,6 +28,21 @@ func TestReadFileText(t *testing.T) {
 	if res.Size != int64(len("# 标题\nline2\n")) || res.Mtime <= 0 {
 		t.Fatalf("size/mtime wrong: %+v", res)
 	}
+	if res.RealPath != "" {
+		t.Fatalf("普通文件不该填 RealPath: %+v", res)
+	}
+
+	link := filepath.Join(home, "alias.md")
+	if err := os.Symlink(p, link); err != nil {
+		t.Fatal(err)
+	}
+	lres, err := readFile(home, link, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lres.Path != link || lres.RealPath != p {
+		t.Fatalf("软链文件 RealPath 不对: %+v", lres)
+	}
 }
 
 func TestReadFileTruncatesOnRuneBoundary(t *testing.T) {

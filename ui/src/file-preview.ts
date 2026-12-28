@@ -47,6 +47,7 @@ export class FilePreview {
 
   private source?: Source
   private path = ''
+  private extraWatch = ''
   private seq = 0
   private doc?: TextDoc
   private view?: TextEditor | MarkdownView
@@ -137,6 +138,8 @@ export class FilePreview {
   private reset(path: string, source?: Source) {
     this.seq++
     if (this.path) this.source!.watch.remove(parent(this.path), this.changed)
+    if (this.extraWatch) this.source!.watch.remove(this.extraWatch, this.changed)
+    this.extraWatch = ''
     this.path = path
     this.source = source
     this.drop()
@@ -163,6 +166,11 @@ export class FilePreview {
     try {
       const file = await (mime ? source.files.readRaw(path) : source.files.read(path))
       if (seq !== this.seq) return
+      const realDir = file.real_path ? parent(file.real_path) : ''
+      if (realDir && realDir !== parent(path)) {
+        this.extraWatch = realDir
+        source.watch.add(realDir, this.changed)
+      }
       this.stamp = file
       if (mime) this.showImage(file, mime)
       else if (file.binary) this.message(`二进制文件，${size(file.size)}，不能预览`)
