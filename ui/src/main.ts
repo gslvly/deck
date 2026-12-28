@@ -18,6 +18,7 @@ import { FilePreview } from './file-preview'
 import { Fleet } from './fleet'
 import { Jobs } from './jobs'
 import { base, el } from './label'
+import { hideLost } from './light/lost'
 import { setLook } from './machine/look'
 import { machineTag } from './machine/tag'
 import { ModeSwitch } from './mode-switch'
@@ -32,6 +33,7 @@ import { TreeLight } from './tree-light'
 
 const $ = (id: string) => document.getElementById(id)!
 document.documentElement.classList.toggle('mac', MAC)
+hideLost(document)
 const bridge = new Bridge('main')
 const terms = $('terms'), offline = $('offline')
 const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, terms)

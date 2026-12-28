@@ -1,7 +1,7 @@
 // 自测侧栏「智能体」模式。用同名的脚本冒充 claude、codex（会设标题、发真实 hook），目录由 scripts/verify.sh 备好
 import type { Bridge } from './bridge'
 import { sleep, text, until } from './selftest'
-import { bright, flat, glowOf, ring } from './selftest-light'
+import { bright, flat, glowOf, lostTest, ring } from './selftest-light'
 import type { Session, Sessions } from './sessions'
 
 const ROOT = '/tmp/deck-web-agents'
@@ -62,6 +62,7 @@ export async function agentsTest(bridge: Bridge, sessions: Sessions, out: Record
   const cool = await ring(), [on, off] = [await glowOf($('#tabs .tab.active')), await glowOf($('#tabs .tab:not(.active)'))]
   check(`在忙时圈应该是冷光：${cool}`, bright(cool) > 40 && cool[2] > cool[0])
   check(`激活的标签不比别的亮：${on}，${off}`, bright(on) > bright(off) + 12)
+  await lostTest(() => bridge.call('test:shot', { arg: 'lost' }))
   press(group(IDLE))
   await until('点工作台也能切过去', () => sessions.workspace === IDLE && sessions.active?.ws === IDLE)
 

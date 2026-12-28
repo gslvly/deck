@@ -48,6 +48,7 @@ export class EmptyScreen {
     this.reach = 0
     try {
       this.stage ??= new Stage(this.host.querySelector('canvas')!, 30)
+      this.stage.onBack = () => this.wake()
     } catch (e) {
       return console.warn('空着的屏幕不带光', e)
     }

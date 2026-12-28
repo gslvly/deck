@@ -9,6 +9,7 @@ import { DockLight, MARK } from './dock-light'
 import { icon, type IconName } from './icons'
 import { base, el, label, occupied, urgent } from './label'
 import { lamp } from './lamp'
+import { hideLost } from './light/lost'
 import { threadsOf } from './light/weave'
 import { setLook } from './machine/look'
 import { machineTag } from './machine/tag'
@@ -17,6 +18,7 @@ import { BOOTING, summary } from './summary'
 import { Unfold } from './unfold'
 
 const $ = (id: string) => document.getElementById(id)!
+hideLost(document)
 const bridge = new Bridge('dock')
 const root = $('dock'), list = $('list'), bar = $('bar')
 const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
