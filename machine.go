@@ -290,6 +290,11 @@ func (m *Machine) Handle(r request, line []byte) {
 			path, err := m.files.Create(r.Path, r.Name, r.Folder)
 			m.out.Reply(r.ID, path, err)
 		}()
+	case "shell:rename":
+		go func() {
+			path, err := m.files.Rename(r.Path, r.Name)
+			m.out.Reply(r.ID, path, err)
+		}()
 	case "shell:delete":
 		go func() { m.out.Reply(r.ID, nil, m.files.Delete(r.Path)) }()
 	case "shell:reveal": // 第一次访问 \\wsl.localhost 可能要等一会儿
@@ -301,7 +306,10 @@ func (m *Machine) Handle(r request, line []byte) {
 			m.out.Reply(r.ID, nil, err)
 		}()
 	case "shell:undo":
-		go func() { m.out.Reply(r.ID, nil, m.files.Undo()) }()
+		go func() {
+			back, err := m.files.Undo()
+			m.out.Reply(r.ID, back, err)
+		}()
 	case "shell:seen":
 		if m.connected() { // 断着的时候打的字没送到，还得等用户处理
 			m.sessions.Take(r.Sid)

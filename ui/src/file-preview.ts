@@ -107,6 +107,29 @@ export class FilePreview {
   /** 一台机器已经从窗口里去掉了。没保存的修改留着，连回来还能存 */
   lost(machine: string) { if (this.machine === machine && !this.doc?.dirty) this.shut() }
 
+  /** 一个文件或文件夹从 from 改名成了 to：开着的是它，或在它里面，就跟过去。没保存的修改还在 */
+  follow(machine: string, from: string, to: string) {
+    if (this.machine !== machine || (this.path !== from && !this.path.startsWith(`${from}/`))) return
+    const source = this.source!, old = this.path, path = to + old.slice(from.length)
+    const { doc, view } = this, kind = extension(path) !== extension(old)
+    if (!this.stamp || (kind && !doc?.dirty)) return void this.load(source, path) // 还没读到，或换了一种文件，重新打开
+    if (parent(path) !== parent(old)) {
+      source.watch.remove(parent(old), this.changed)
+      source.watch.add(parent(path), this.changed)
+    }
+    this.path = path
+    if (doc) doc.path = path
+    this.head()
+    if (view && (kind || view instanceof MarkdownView)) { // 语言、文档里的相对路径都跟着路径走
+      const { scroll } = view
+      this.show(view instanceof MarkdownView && !kind ? 'markdown' : 'text')
+      this.view!.scroll = scroll
+    }
+    if (this.unsaved !== undefined) this.onUnsaved(path, machine)
+    this.render()
+    void this.refresh() // 可能已经当成被删了
+  }
+
   /** 开着的文件在哪台机器上，没开着就没有 */
   get machine() { return this.path ? this.source?.line.machine : undefined }
 
@@ -154,12 +177,7 @@ export class FilePreview {
     this.reset(path, source)
     this.onSource()
     this.el.hidden = false
-    const icon = fileIcon(base(path))
-    this.icon.replaceWith(icon)
-    this.icon = icon
-    this.name.textContent = base(path)
-    this.hint.textContent = parent(path)
-    this.name.title = this.hint.title = path
+    this.head()
     source.watch.add(parent(path), this.changed) // 先盯着再读，中间的变化不会漏
     const { seq } = this
     const mime = IMAGES[extension(path)]
@@ -183,6 +201,16 @@ export class FilePreview {
     if (anchor && this.view instanceof MarkdownView) this.view.jump(anchor)
     if (focus) this.view?.focus()
     this.render()
+  }
+
+  /** 顶上的图标、名字和位置 */
+  private head() {
+    const { path } = this, icon = fileIcon(base(path))
+    this.icon.replaceWith(icon)
+    this.icon = icon
+    this.name.textContent = base(path)
+    this.hint.textContent = parent(path)
+    this.name.title = this.hint.title = path
   }
 
   private message(text: string) { this.body.replaceChildren(el('p', 'message', text)) }

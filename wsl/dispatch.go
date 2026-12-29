@@ -50,6 +50,8 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 		b.slow(out, req.ID, func() (any, error) { return formatText(ctx, home, req.Path, req.Text) })
 	case "create":
 		b.slow(out, req.ID, func() (any, error) { return createIn(home, req.Path, req.Name, req.Folder) })
+	case "rename":
+		b.slow(out, req.ID, func() (any, error) { return renameTo(home, req.Path, req.Name) })
 	case "copy":
 		b.slow(out, req.ID, func() (any, error) { return putInto(home, req.Srcs, req.Path, b.trash.PutStaged) })
 	case "move":

@@ -145,6 +145,7 @@ const headMenu = (s: Station): MenuItem[][] => [
 
 ops.onWorkspace = addWorkspace
 ops.onCreated = (s, path) => void preview.open(s.reach, path, '', true)
+ops.onMoved = (machine, from, to) => preview.follow(machine, from, to)
 places.onLeave = (id, then) => preview.release(id, then)
 preview.onClose = () => fleet.focus()
 preview.onUnsaved = (path, at) => bridge.send('shell:unsaved', { path, at }) // 退出前外壳要问

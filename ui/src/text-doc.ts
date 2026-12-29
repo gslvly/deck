@@ -36,7 +36,8 @@ export function toDisk(raw: string, text: string) {
 }
 
 export class TextDoc {
-  readonly path: string
+  /** 改了名由外层换掉 */
+  path: string
   /** 输入框里的内容，由外层随时更新 */
   text = ''
   /** 有没保存的修改时，磁盘上的文件是不是被别处改了、删了 */

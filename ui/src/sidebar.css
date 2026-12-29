@@ -110,6 +110,9 @@
 .naming .error { color: var(--bad); }
 .naming .error:empty { display: none; }
 .naming { animation: arrive-down .25s var(--out); }
+/* 改名：就在原来那一行上填 */
+.naming.over { animation: none; }
+.naming.over + .row { position: absolute; visibility: hidden; }
 .naming input { flex: 1; min-width: 0; height: 24px; margin: 0 -4px 0 -5px; padding: 0 8px; border-radius: 7px; }
 
 /* 智能体：一行一个，两层字 */

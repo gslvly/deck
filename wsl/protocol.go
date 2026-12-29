@@ -26,7 +26,7 @@ type Request struct {
 	Size   int64    `json:"size"`   // save：调用方读到的大小，和 mtime 一起核对
 	Srcs   []string `json:"srcs"`   // copy、move：要放到 path 里的文件和文件夹；trash：要删的
 	Trash  string   `json:"trash"`  // restore：在临时目录里的位置，path 是原来的位置
-	Name   string   `json:"name"`   // create：在 path 里新建的名字
+	Name   string   `json:"name"`   // create：在 path 里新建的名字；rename：path 要改成的名字
 	Folder bool     `json:"folder"` // create：建的是文件夹
 
 	// PTY params

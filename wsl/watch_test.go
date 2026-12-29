@@ -166,3 +166,32 @@ func TestDirWatcherSymlinkRetarget(t *testing.T) {
 	}
 	waitPaths(t, told, 2*time.Second, link)
 }
+
+// 文件夹改名时，里面盯着的子目录也换到新路径；之后取消老路径，不能把新的一起取消。
+func TestDirWatcherRenamedAbove(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, p) }
+	if err := os.MkdirAll(at("old/sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan string, 16)
+	w, err := newDirWatcher(30*time.Millisecond, func(p string) { told <- p })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if !w.Watch(root) || !w.Watch(at("old/sub")) {
+		t.Fatal("watch 失败")
+	}
+	if err := os.Rename(at("old"), at("new")); err != nil {
+		t.Fatal(err)
+	}
+	waitPaths(t, told, 2*time.Second, root, at("old/sub"))
+	if !w.Watch(at("new/sub")) || !w.Unwatch(at("old/sub")) {
+		t.Fatal("换不到新路径")
+	}
+	if err := os.WriteFile(at("new/sub/f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitPaths(t, told, 2*time.Second, at("new/sub"))
+}

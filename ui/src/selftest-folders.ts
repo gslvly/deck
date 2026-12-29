@@ -3,6 +3,7 @@ import { getTransport, setTransport } from '@wailsio/runtime'
 import type { Bridge } from './bridge'
 import { dragTest } from './selftest-drag'
 import { dialog, sleep, text, until } from './selftest'
+import { renameTest } from './selftest-rename'
 import { vineTest } from './selftest-light'
 import type { Sessions } from './sessions'
 
@@ -10,13 +11,13 @@ const ROOT = '/tmp/deck-web-folders'
 const API = `${ROOT}/api`, OLD = `${ROOT}/old/web`, NEW = `${ROOT}/new/web`
 
 const $$ = <T extends HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)]
-const row = (path: string) => $$('.row').find((r) => r.title === path)
+export const row = (path: string) => $$('.row').find((r) => r.title === path)
 /** 正在收起的不算看得见 */
-const visible = (path: string) => { const r = row(path); return !!r?.offsetParent && !r.closest('.kids:not(.out)') }
+export const visible = (path: string) => { const r = row(path); return !!r?.offsetParent && !r.closest('.kids:not(.out)') }
 const button = (path: string, name: string) => [...row(path)!.querySelectorAll('button')].find((b) => b.ariaLabel === name)!
 const names = () => $$('#tabs .name').map((n) => n.textContent).join(',')
 const current = () => $$('.row.current').map((r) => r.title).join(',')
-function check(what: string, ok: boolean) { if (!ok) throw new Error(what) }
+export function check(what: string, ok: boolean) { if (!ok) throw new Error(what) }
 
 export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Record<string, unknown>) {
   const ready = async (n: number) => {
@@ -74,6 +75,7 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
 
   await menuTest(bridge, run)
   await createTest(run)
+  await renameTest(bridge, API, run)
   await dragTest(bridge, s, API)
 
   // 在指定目录开终端；+ 跟着当前终端所在的目录
@@ -160,8 +162,8 @@ export async function foldersTest(bridge: Bridge, sessions: Sessions, out: Recor
   run(`touch ${API}/src/重连后`)
   await until('重连后继续更新', () => visible(`${API}/src/重连后`))
   row(`${API}/README.md`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })) // 亮着给截图看
-  pick(`${API}/src`, '新建文件') // 开着给截图看
-  naming()!.value = 'again'
+  pick(`${API}/src/again`, '重命名') // 开着给截图看
+  naming()!.value = 'later'
   press('Enter')
   await until('提示重名', () => /已经有/.test(document.querySelector('.naming .error')!.textContent!))
   rightClick(`${API}/docs`)
@@ -174,13 +176,13 @@ const menu = () => $$('.menu button').map((b) => b.textContent).join()
 function rightClick(path: string) {
   row(path)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))
 }
-function pick(path: string, name: string) {
+export function pick(path: string, name: string) {
   rightClick(path)
   $$('.menu button').find((b) => b.textContent === name)!.click()
 }
 
-const naming = () => document.querySelector<HTMLInputElement>('.naming input')
-const press = (key: string, more: KeyboardEventInit = {}) => naming()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+export const naming = () => document.querySelector<HTMLInputElement>('.naming input')
+export const press = (key: string, more: KeyboardEventInit = {}) => naming()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
 const clickAway = () => document.getElementById('terms')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
 /** 新建：回车或点别处就建，Esc 取消，重名有提示，能撤销 */
@@ -311,9 +313,9 @@ async function menuTest(bridge: Bridge, run: (cmd: string) => void) {
     rightClick(API)
     check(`工作台的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,在资源管理器中打开')
     rightClick(`${API}/README.md`)
-    check(`文件的菜单：${menu()}`, menu() === '复制,复制路径,在资源管理器中打开,删除')
+    check(`文件的菜单：${menu()}`, menu() === '复制,复制路径,在资源管理器中打开,重命名,删除')
     rightClick(`${API}/docs`)
-    check(`文件夹的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,新开为工作台,在资源管理器中打开,删除')
+    check(`文件夹的菜单：${menu()}`, menu() === '新建文件,新建文件夹,复制,复制路径,粘贴,新开为工作台,在资源管理器中打开,重命名,删除')
     check('没标出点的是哪行', $$('.row.target').map((r) => r.title).join() === `${API}/docs`)
     // Esc 只收菜单，不能传给终端里的程序
     let leaked = false

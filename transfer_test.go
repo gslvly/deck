@@ -26,6 +26,9 @@ while read -r x; do
   *'"m":"move"'*) r='{"paths":["/y/b c"]}' ;;
   *'"m":"trash"'*) r='[{"path":"/x/b","trash":"/t/b"}]' ;;
   *'"m":"create"'*) r='"/x/新"' ;;
+  *'"m":"rename"'*'/旧的'*) printf '\002{"id":"s%d","e":"unknown method rename"}\n' $n; continue ;;
+  *'"m":"rename"'*'"name":"重名"'*) printf '\002{"id":"s%d","e":"这里已经有「重名」了"}\n' $n; continue ;;
+  *'"m":"rename"'*) r='"/x/改 后"' ;;
   *'"m":"restore"'*) r='"/x/b"' ;;
   *) exit ;;
   esac
@@ -112,7 +115,7 @@ done`
 	// 在目录树里拖：同一台上是移动，撤销就移回去；按着 Ctrl 是复制
 	reply(`{"id":30,"m":"shell:carry","at":"","path":"/y","from":"","src":"/x/b c"}`, `{"id":30,"r":["/y/b c"]}`)
 	sent(`"m":"move","path":"/y","srcs":["/x/b c"]`)
-	reply(`{"id":31,"m":"shell:undo"}`, `{"id":31,"r":null}`)
+	reply(`{"id":31,"m":"shell:undo"}`, `{"id":31,"r":[{"from":"/y/b c","to":"/x/b c"}]}`)
 	sent(`"m":"move","path":"/x","srcs":["/y/b c"]`)
 	reply(`{"id":32,"m":"shell:carry","at":"","path":"/y","from":"","src":"/x/重名"}`, `{"e":"已经有 重名","id":32}`)
 	reply(`{"id":33,"m":"shell:carry","at":"","path":"/y","from":"","src":"/旧的"}`, `{"e":"那台上跑着的 deck 还是旧的`)
@@ -132,6 +135,16 @@ done`
 	}
 	reply(`{"id":18,"m":"shell:reveal","path":"/mnt/c/d","folder":true}`, `{"id":18,"r":null}`)
 	reply(`{"id":19,"m":"shell:reveal","path":"/$a.txt"}`, `{"e":"打不开 \\\\wsl.localhost\\Ubuntu\\$a.txt","id":19}`)
+	// 改名：撤销就改回去，还告诉页面改回了哪；没改成的不能撤
+	reply(`{"id":40,"m":"shell:rename","path":"/x/改 前","name":"改 后"}`, `{"id":40,"r":"/x/改 后"}`)
+	sent(`"m":"rename","name":"改 后","path":"/x/改 前"`)
+	reply(`{"id":41,"m":"shell:undo"}`, `{"id":41,"r":[{"from":"/x/改 后","to":"/x/改 前"}]}`)
+	sent(`"m":"rename","name":"改 前","path":"/x/改 后"`)
+	reply(`{"id":42,"m":"shell:rename","path":"/x/a","name":"重名"}`, `{"e":"这里已经有「重名」了","id":42}`)
+	reply(`{"id":43,"m":"shell:rename","path":"/旧的","name":"b"}`, `{"e":"那台上跑着的 deck 还是旧的`)
+	if m.files.CanUndo() {
+		t.Fatal("没改成，没什么可撤的")
+	}
 	// 新建的也能撤
 	reply(`{"id":10,"m":"shell:create","path":"/x","name":"新","folder":true}`, `{"id":10,"r":"/x/新"}`)
 	sent(`"folder":true`)

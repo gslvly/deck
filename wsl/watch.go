@@ -272,21 +272,36 @@ func (w *dirWatcher) handleEvent(ev fsnotify.Event) {
 	// 3. 被监控的真实目录自身被改、删或移走
 	if vdirs, ok := w.byReal[name]; ok {
 		if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-			_ = w.fsw.Remove(name)
-			delete(w.byReal, name)
-			for vdir := range vdirs {
-				if rec, ok := w.entries[vdir]; ok {
-					rec.real = ""
-					w.scheduleLocked(vdir, rec)
-				}
-			}
+			w.dropRealLocked(name, vdirs)
 		} else {
 			w.scheduleRealLocked(name)
 		}
 	}
 
-	// 4. 父目录里的变动正好落在某个已登记目录上（目录重建、原子替换或软链改了目标）
+	// 4. 文件夹改了名或移走，下面盯着的收不到通知，还挂在老路径上。
+	// 不摘掉的话，再盯新路径时是同一个 wd，之后取消老的会把新的一起取消
+	if ev.Op&fsnotify.Rename != 0 {
+		for real, vdirs := range w.byReal {
+			if strings.HasPrefix(real, name+"/") {
+				w.dropRealLocked(real, vdirs)
+			}
+		}
+	}
+
+	// 5. 父目录里的变动正好落在某个已登记目录上（目录重建、原子替换或软链改了目标）
 	w.recheckCandidatesLocked(name, parent, ev.Op)
+}
+
+// dropRealLocked 摘掉一个已经不在原处的真实目录，登记留着，等它重建。
+func (w *dirWatcher) dropRealLocked(real string, vdirs map[string]struct{}) {
+	_ = w.fsw.Remove(real)
+	delete(w.byReal, real)
+	for vdir := range vdirs {
+		if rec, ok := w.entries[vdir]; ok {
+			rec.real = ""
+			w.scheduleLocked(vdir, rec)
+		}
+	}
 }
 
 func (w *dirWatcher) scheduleRealLocked(real string) {

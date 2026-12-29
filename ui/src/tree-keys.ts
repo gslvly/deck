@@ -1,4 +1,4 @@
-// 目录树里的 Ctrl+C / Ctrl+V / Ctrl+Z。键盘焦点一直在终端，所以按最后点的是哪里来分：
+// 目录树里的 Ctrl+C / Ctrl+V / Ctrl+Z 和改名的 F2。键盘焦点一直在终端，所以按最后点的是哪里来分：
 // 点中的那行亮着，这几个键就归它；点了别处或按了别的键就不亮了，按键还给终端、编辑框。
 // 撤销归最后点的那台机器
 import { command } from './platform.ts'
@@ -9,6 +9,7 @@ const MODIFIERS = ['Control', 'Shift', 'Alt', 'Meta']
 export interface TreeActions {
   copy(node: TreeNode): void
   paste(node: TreeNode): void
+  rename(node: TreeNode): void
   undo(machine: string): void
   /** 点的地方属于哪台机器 */
   owner(at: Element): string
@@ -37,7 +38,7 @@ export class TreeKeys {
     node.row.classList.add('selected')
   }
 
-  /** 刚做完一次新建、粘贴或删除，不用再点一下目录树就能撤销 */
+  /** 刚做完一次新建、改名、粘贴或删除，不用再点一下目录树就能撤销 */
   arm(machine: string) { this.armed = machine }
 
   /** 按键还给终端、编辑框 */
@@ -70,6 +71,7 @@ export class TreeKeys {
     }
     if (node && code === 'KeyC') run(() => this.actions.copy(node))
     else if (node && code === 'KeyV') run(() => { this.arm(node.machine); this.actions.paste(node) }) // 没粘完就按 Ctrl+Z，也是撤这次粘贴
+    else if (node?.parent && e.key === 'F2' && !(e.ctrlKey || e.shiftKey || e.altKey || e.metaKey)) run(() => this.actions.rename(node)) // 工作台那一行不能改
     // 撤完了还多按的也拦下，不然会把终端里的程序挂到后台。在别的输入框里打字，撤的是字
     else if (armed !== undefined && !typing && code === 'KeyZ') run(() => this.actions.undo(armed))
     else this.release()

@@ -18,7 +18,7 @@ type FileClipboard interface {
 	Serial() int              // 剪贴板的编号，内容每变一次都不一样
 }
 
-// Transfer 管目录树里的新建、复制、粘贴、拖入、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
+// Transfer 管目录树里的新建、改名、复制、粘贴、拖入、删除和撤销。剪贴板里放的是文件本身，和资源管理器、微信等互通。
 type Transfer struct {
 	clip     FileClipboard
 	site     Site
@@ -38,15 +38,18 @@ type Transfer struct {
 // copied 是最近一次复制：file 是放进剪贴板的路径，path 是在目录树里点的那个，可能是链接。
 type copied struct{ file, path string }
 
-// undo 是一步可以撤销的操作：放回删掉的，拿走新建、粘贴出来的，或者把移走的移回去。
+// undo 是一步可以撤销的操作：放回删掉的，拿走新建、粘贴出来的，或者把移走的、改了名的弄回去。
 type undo struct {
 	deleted []trashed
 	made    []string
 	moved   []moved
 }
 
-// moved 是一个移走的文件：原来在哪，现在在哪。
-type moved struct{ from, to string }
+// moved 是一个移走或改了名的文件：原来在哪，现在在哪。
+type moved struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
 
 // trashed 是一个删掉的文件：原来在哪，现在在临时目录的哪里。
 type trashed struct {
@@ -136,13 +139,34 @@ func (t *Transfer) Move(dir, src string) ([]string, error) {
 func (t *Transfer) move(dir, src string) ([]string, error) {
 	var made struct{ Paths []string }
 	err := t.call("move", map[string]any{"path": dir, "srcs": []string{src}}, &made)
-	if err != nil && strings.HasPrefix(err.Error(), "unknown method") { // 服务器上的终端开着时，常驻的那个不会换
-		err = errors.New("那台上跑着的 deck 还是旧的。把它的终端都关掉，断开再连上，就会换成新的")
-	}
 	if err == nil && len(made.Paths) != 1 {
 		err = errors.New("没有移过去")
 	}
-	return made.Paths, err
+	return made.Paths, outdated(err)
+}
+
+// outdated 把「不认识这个请求」说成人话：服务器上的终端开着时，常驻的那个 deck 不会换。
+func outdated(err error) error {
+	if err != nil && strings.HasPrefix(err.Error(), "unknown method") {
+		return errors.New("那台上跑着的 deck 还是旧的。把它的终端都关掉，断开再连上，就会换成新的")
+	}
+	return err
+}
+
+// Rename 给一个文件或文件夹改名，返回改完的路径。不覆盖重名的。
+func (t *Transfer) Rename(path, name string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	to, err := t.rename(path, name)
+	if err == nil {
+		t.remember(undo{moved: []moved{{path, to}}})
+	}
+	return to, err
+}
+
+func (t *Transfer) rename(path, name string) (to string, err error) {
+	err = t.call("rename", map[string]any{"path": path, "name": name}, &to)
+	return to, outdated(err)
 }
 
 // Duplicate 把同一台上的 src 复制一份到 dir 里。
@@ -203,24 +227,33 @@ func (t *Transfer) Delete(path string) error {
 
 func (t *Transfer) CanUndo() bool { return t.left.Load() > 0 }
 
-// Undo 撤销最近一次新建、粘贴、移动或删除；没有可撤的就什么也不做。
+// Undo 撤销最近一次新建、改名、粘贴、移动或删除；没有可撤的就什么也不做。返回哪些从哪回到了哪，页面里开着的文件要跟着。
 // 撤不了的不再留着，免得挡住更早的；只有 WSL 断开时留着，连上还能再撤。
-func (t *Transfer) Undo() error {
+func (t *Transfer) Undo() ([]moved, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.undos) == 0 {
-		return nil
+		return nil, nil
 	}
 	last := t.undos[len(t.undos)-1]
 	t.setUndos(t.undos[:len(t.undos)-1])
 	var err error
+	var back []moved
 	for _, item := range last.deleted {
 		var to string
 		err = errors.Join(err, t.call("restore", map[string]any{"path": item.Path, "trash": item.Trash}, &to))
 	}
 	for _, item := range last.moved {
-		_, back := t.move(path.Dir(item.from), item.to)
-		err = errors.Join(err, back)
+		var failed error
+		if dir := path.Dir(item.From); dir == path.Dir(item.To) {
+			_, failed = t.rename(item.To, path.Base(item.From))
+		} else {
+			_, failed = t.move(dir, item.To)
+		}
+		if failed == nil {
+			back = append(back, moved{item.To, item.From})
+		}
+		err = errors.Join(err, failed)
 	}
 	if len(last.made) > 0 {
 		// 可能已经改过，也是移到临时目录，不直接删
@@ -229,7 +262,7 @@ func (t *Transfer) Undo() error {
 	if errors.Is(err, errBridgeDown) {
 		t.remember(last)
 	}
-	return err
+	return back, err
 }
 
 func (t *Transfer) remember(u undo) { t.setUndos(append(t.undos, u)) }

@@ -9,10 +9,18 @@ import (
 	"strings"
 )
 
+// checkName 看名字能不能用来新建、改名。
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return errors.New("名字不能是空的、. 或 ..，也不能有 /")
+	}
+	return nil
+}
+
 // createIn 在 dir 里新建一个空文件或文件夹，返回完整路径。已经有同名的就报错，不动它。
 func createIn(home, dir, name string, folder bool) (string, error) {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
-		return "", errors.New("名字不能是空的、. 或 ..，也不能有 /")
+	if err := checkName(name); err != nil {
+		return "", err
 	}
 	p := filepath.Join(expandPath(home, dir), name)
 	var err error

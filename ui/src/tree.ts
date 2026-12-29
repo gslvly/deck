@@ -1,7 +1,7 @@
 // 目录树里的一个节点，根节点就是工作台。展开时才读目录，展开着就跟着磁盘更新
 import { fileIcon, folderIcon } from './file-icons'
 import { iconButton } from './icons'
-import { arrange, el } from './label'
+import { arrange, base, el } from './label'
 import { scatter } from './light/dust'
 import type { DirWatch } from './watch'
 
@@ -38,6 +38,8 @@ export class TreeNode {
   private children: TreeNode[] = []
   private open = false
   private failed = false
+  /** 改了名的：新名字 → 原来那个。新的那一行出来时照着它展开 */
+  private twins = new Map<string, TreeNode>()
   private seq = 0
   private reveal = ''
   private reload = () => void this.load()
@@ -88,6 +90,26 @@ export class TreeNode {
     this.row.after(row) // 不放进 kids：磁盘一有变化那里会重排，输入框就丢了焦点
   }
 
+  /** 在原地盖上一行，比如改名时填名字的；拿掉以后，原来的又露出来 */
+  cover(row: HTMLElement) {
+    row.classList.add('over')
+    this.row.before(row)
+  }
+
+  /** 改名，run 去真的改，返回新路径。磁盘变化的通知可能先到，所以改之前就记下 */
+  async rename(name: string, run: () => Promise<string>) {
+    const { twins } = this.parent!
+    twins.set(name, this)
+    try {
+      const path = await run()
+      this.row.querySelector('.name')!.textContent = name // 重新读到之前，别又露出老名字
+      this.parent!.refresh(path)
+    } catch (e) {
+      twins.delete(name)
+      throw e
+    }
+  }
+
   /** 展开并重新读一遍：/mnt 下的变化不一定有通知。reveal 是读到后要滚到看得见的那个 */
   refresh(reveal = '') {
     this.reveal = reveal
@@ -135,7 +157,16 @@ export class TreeNode {
       if (c?.dir === e.d) {
         old.delete(path)
         if (c.open && c.failed) this.host.watch.renew(path)
-      } else c = new TreeNode(this.host, path, e.n, e.d, this)
+      } else {
+        c = new TreeNode(this.host, path, e.n, e.d, this)
+        const twin = this.twins.get(e.n)
+        this.twins.delete(e.n)
+        if (twin?.dir === e.d) {
+          old.delete(twin.path)
+          twin.pause() // 先放开老路径，再盯新的：在那头是同一个目录
+          c.like(twin)
+        }
+      }
       c.row.classList.toggle('dotted', e.h)
       c.row.classList.toggle('ignored', !!e.i) // 服务器上常驻的旧 bridge 不报这个
       return c
@@ -147,6 +178,12 @@ export class TreeNode {
     this.unfold()
     if (this.reveal) this.children.find((c) => c.path === this.reveal)?.row.scrollIntoView({ block: 'nearest' })
     this.reveal = ''
+  }
+
+  /** 和改名前一样：展开过的还展开着，里面的读到了再照着来 */
+  private like(twin: TreeNode) {
+    for (const c of twin.children) this.twins.set(base(c.path), c)
+    if (twin.open) this.toggle(true)
   }
 
   private note(text: string) {

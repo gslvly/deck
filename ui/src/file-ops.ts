@@ -1,4 +1,4 @@
-// 目录树里能做的事：右键菜单，复制、粘贴、撤销、新建、删除，拖进来、拖到别处。每样都对着那一行所在的机器做
+// 目录树里能做的事：右键菜单，复制、粘贴、撤销、新建、改名、删除，拖进来、拖到别处。每样都对着那一行所在的机器做
 import { Clipboard } from '@wailsio/runtime'
 import type { Bridge } from './bridge'
 import { ContextMenu, type MenuItem } from './context-menu'
@@ -22,6 +22,8 @@ export class FileOps {
   readonly keys: TreeKeys
   /** 刚新建的，打开就能打字 */
   onCreated = (_s: Station, _path: string) => {}
+  /** 改了名，或者撤销时放回去了 */
+  onMoved = (_machine: string, _from: string, _to: string) => {}
   onWorkspace = async (_s: Station, _path: string) => {}
   private menu = new ContextMenu()
   private copying: Promise<unknown> = Promise.resolve()
@@ -32,7 +34,8 @@ export class FileOps {
     this.keys = new TreeKeys(trees, {
       copy: (node) => attempt(this.copy(node)),
       paste: (node) => attempt(this.paste(node.dir ? node : node.parent!)), // 选中文件就粘贴到它旁边
-      undo: (machine) => attempt(bridge.call('shell:undo', { at: machine }, machine)),
+      rename: (node) => this.rename(node),
+      undo: (machine) => attempt(this.undo(machine)),
       owner,
       undoable: (machine) => !!fleet.get(machine)?.machine.undo,
     })
@@ -71,7 +74,7 @@ export class FileOps {
         ...(dir && !root ? [['workspace', '新开为工作台', () => attempt(this.onWorkspace(s, path))] as MenuItem] : []),
         ...(far ? [] : [['reveal', `在${FILE_MANAGER}中打开`, () => attempt(this.call(node, 'shell:reveal', { path, folder: dir }))] as MenuItem]), // 别的机器上的，这台电脑打不开
       ],
-      root ? [] : [['trash', '删除', () => attempt(this.remove(node)), true]],
+      root ? [] : [['rename', '重命名', () => this.rename(node)], ['trash', '删除', () => attempt(this.remove(node)), true]],
     ], e, node.row)
   }
 
@@ -118,7 +121,7 @@ export class FileOps {
   }
 
   private create(s: Station, dir: TreeNode, folder: boolean) {
-    const naming = new NameInput(folder, async (name, entered) => {
+    const naming = new NameInput(folder, '', async (name, entered) => {
       const path = await this.call<string>(dir, 'shell:create', { path: dir.path, name, folder })
       dir.refresh(path)
       this.keys.arm(dir.machine)
@@ -126,6 +129,23 @@ export class FileOps {
     }, () => this.fleet.focus())
     dir.insert(naming.el)
     naming.focus()
+  }
+
+  private rename(node: TreeNode) {
+    const { machine, path } = node
+    const naming = new NameInput(node.dir, base(path), (name) => node.rename(name, async () => {
+      const to = await this.call<string>(node, 'shell:rename', { path, name })
+      this.onMoved(machine, path, to)
+      this.keys.arm(machine)
+      return to
+    }), () => this.fleet.focus())
+    node.cover(naming.el)
+    naming.focus()
+  }
+
+  private async undo(machine: string) {
+    const back = await this.bridge.call<{ from: string; to: string }[] | null>('shell:undo', { at: machine }, machine)
+    for (const { from, to } of back ?? []) this.onMoved(machine, from, to)
   }
 
   private async remove(node: TreeNode) {

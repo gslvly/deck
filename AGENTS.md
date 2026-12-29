@@ -73,8 +73,11 @@ scripts/build.sh && scripts/verify.sh     # 真窗口自测，约 25 秒，带�
 
 新功能要有单测；看得见的功能要加进自测（`ui/src/selftest*.ts`），并看一眼截图。
 
+## 做完以后
+
+改完并检查通过后，问用户要不要立即部署并重启 Deck；同意了才做。重启会结束本机正在跑的终端，问的时候说清楚。
+
 ## 别动
 
-- 用户正在用的 Deck 进程和 `deck bridge` 进程；不运行 `scripts/install.sh`（带 `--check` 的可以），不碰 `%LOCALAPPDATA%\Programs`。
+- 用户没同意部署时：不动正在用的 Deck 进程和 `deck bridge` 进程，不运行 `scripts/install.sh`（带 `--check` 的可以），不碰 `%LOCALAPPDATA%\Programs`。
 - 端口 8686、8688 上的服务。
-- 不提交 git，除非用户要求。

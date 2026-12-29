@@ -20,7 +20,7 @@ function setup() {
     row: { isConnected: true, classList: { add: () => lit.add(name), remove: () => lit.delete(name) } },
   }) as unknown as TreeNode
   const keys = new TreeKeys({ contains: (at: { inside?: boolean }) => !!at.inside } as unknown as HTMLElement, {
-    copy: (n) => did.push(`复制 ${n.path}`), paste: (n) => did.push(`粘贴 ${n.path}`), undo: (m) => did.push(`撤销${m && ` ${m}`}`),
+    copy: (n) => did.push(`复制 ${n.path}`), paste: (n) => did.push(`粘贴 ${n.path}`), rename: (n) => did.push(`改名 ${n.path}`), undo: (m) => did.push(`撤销${m && ` ${m}`}`),
     owner: (at) => (at as unknown as { machine?: string }).machine ?? '', undoable: (m) => undoable.has(m),
   })
   const click = (n: TreeNode) => { heard.mousedown!({ target: spot(true, '', n.machine) }); keys.select(n) }
@@ -42,6 +42,19 @@ test('点中的行亮着，按键归它', () => {
   assert.ok(ctrl('KeyC') && ctrl('KeyV') && ctrl('KeyZ'))
   assert.ok(ctrl('KeyV', { repeat: true })) // 按住不放只算一次，但也不漏给终端
   assert.deepEqual(did, ['复制 b', '粘贴 b', '撤销'])
+})
+
+test('F2 改名：工作台那一行、带着 Ctrl 的不算', () => {
+  const { did, node, click, ctrl } = setup()
+  const f2 = (more: object = {}) => ctrl('F2', { key: 'F2', ctrlKey: false, ...more })
+  const root = node('w'), file = Object.assign(node('a'), { parent: root })
+  assert.equal(f2(), false)
+  click(root)
+  assert.equal(f2(), false)
+  click(file)
+  assert.ok(f2())
+  assert.deepEqual(did, ['改名 a'])
+  assert.equal(f2({ ctrlKey: true }), false)
 })
 
 test('点别处、按别的键，按键还回去', () => {

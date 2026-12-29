@@ -1,4 +1,4 @@
-// 目录树里新建时填名字的那一行。回车或点别处就创建，留空或按 Esc 就算了
+// 目录树里新建、改名时填名字的那一行。回车或点别处就做，留空、没改或按 Esc 就算了
 import { fileIcon, folderIcon } from './file-icons'
 import { el } from './label'
 
@@ -9,11 +9,12 @@ export class NameInput {
   private opened = new AbortController()
   private busy = false
 
-  /** create 失败时抛出的错误直接显示给用户，entered 是按回车创建的；onClose 在收起、焦点没处去时调用 */
-  constructor(folder: boolean, private create: (name: string, entered: boolean) => Promise<void>, private onClose: () => void) {
-    this.input.placeholder = folder ? '文件夹名字，回车创建' : '文件名字，回车创建'
+  /** old 是改名前的名字，新建时是空的。done 失败时抛出的错误直接显示给用户，entered 是按回车做的；onClose 在收起、焦点没处去时调用 */
+  constructor(private folder: boolean, private old: string, private done: (name: string, entered: boolean) => Promise<void>, private onClose: () => void) {
+    this.input.placeholder = `${folder ? '文件夹' : '文件'}名字，回车${old ? '改名' : '创建'}`
+    this.input.value = old
     const row = el('div', 'row')
-    let icon = folder ? folderIcon() : fileIcon('')
+    let icon = folder ? folderIcon() : fileIcon(old)
     row.append(icon, this.input)
     this.el.append(row, this.error)
     this.input.oninput = () => {
@@ -31,17 +32,21 @@ export class NameInput {
 
   focus() {
     this.input.focus()
+    // 改名多半只改前面，后缀不选中。.env 这样的整个是名字
+    const { folder, old } = this, dot = folder ? -1 : old.lastIndexOf('.')
+    this.input.setSelectionRange(0, dot > 0 ? dot : old.length)
     this.el.scrollIntoView({ block: 'nearest' })
   }
 
   private async submit(entered: boolean) {
     if (this.busy || this.opened.signal.aborted) return
     const name = this.input.value.trim()
-    // 已经提示过建不了，还点别处，就是不建了
+    if (this.old && (name === this.old || this.input.value === this.old)) return this.close()
+    // 已经提示过不行，还点别处，就是不做了
     if (!name || !this.el.isConnected || (!entered && this.error.textContent)) return this.close()
     this.busy = true
     try {
-      await this.create(name, entered)
+      await this.done(name, entered)
       this.close()
     } catch (e) {
       this.error.textContent = (e as Error).message
