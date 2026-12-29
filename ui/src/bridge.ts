@@ -1,7 +1,8 @@
 // 页面到外壳的连接：请求带 id 等回应，事件按类型分发。shell: / dock: / place: 开头的由外壳处理，其余转给 deck bridge。
 // 一个窗口里有好几台机器，各有各的 bridge，在 WSL、本机或者 SSH 那头；和某一台打交道用 line.ts
-import { JSONStream } from '@wailsio/runtime'
+import { Stream, type WailsSocket } from '@wailsio/runtime'
 import type { Kept } from './rejoin'
+import { Wire, type Dialer } from './wire'
 
 export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string }
 export interface SessionState { sid: number; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number }
@@ -41,7 +42,6 @@ export interface Events {
   /** keep：断线后终端还在那头跑，sessions 是还开着的；fresh：那头是新起的，以前的终端都不在了 */
   ready: At<{ home: string; distro: string; keep?: boolean; fresh?: boolean; sessions?: Kept[] | null }>
   open: At<{ path: string }>
-  new: object
   /** 从托盘点了「连接服务器」 */
   places: object
   /** 切到这台：命令行 --ssh 要的 */
@@ -68,15 +68,29 @@ export interface Events {
 
 export type Handler<K extends keyof Events> = (e: Events[K]) => void
 
+/** 连接卡住时 close() 自己也会卡着，所以用它里面的 _closed：马上放手，停掉还没回应的请求 */
+const dialer = (name: string): Dialer => ({
+  dial: () => Stream(name) as WailsSocket,
+  drop: (s) => {
+    const socket = s as WailsSocket & { _closed?: (code: number, why: string, clean: boolean) => void }
+    if (socket._closed) socket._closed(1006, '', false)
+    else socket.close()
+  },
+})
+
 export class Bridge {
-  private stream
+  /** 和外壳断了有一会儿了，正在重连。发的东西都留着，接上再送 */
+  down = false
+  onDown = () => {}
+  private wire: Wire
   private nextId = 1
   private waiting = new Map<number, PromiseWithResolvers<any> & { m: string; machine: string }>()
   private handlers = new Map<string, ((e: any) => void)[]>()
 
   constructor(name: 'main' | 'dock') {
-    this.stream = JSONStream(name)
-    this.stream.onmessage = (ev: MessageEvent) => this.receive(ev.data)
+    this.wire = new Wire(dialer(name))
+    this.wire.onmessage = (msg) => this.receive(msg)
+    this.wire.onDown = (down) => { this.down = down; this.onDown() }
     this.on('bridge-exit', ({ at = '' }) => this.abandon(at))
   }
 
@@ -89,14 +103,17 @@ export class Bridge {
     const id = this.nextId++
     const p = Promise.withResolvers<T>()
     this.waiting.set(id, { ...p, m, machine })
-    this.stream.send({ id, m, ...args })
+    this.wire.send({ id, m, ...args })
     return p.promise
   }
 
   /** 不等回应 */
   send(m: string, args: object = {}) {
-    this.stream.send({ m, ...args })
+    this.wire.send({ m, ...args })
   }
+
+  /** 连过几次，自测用 */
+  get tries() { return this.wire.tries }
 
   /** 一台机器断开了，发给它的请求不会再有回应。管服务器的归外壳，断着的时候正要用 */
   abandon(machine: string) {

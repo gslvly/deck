@@ -56,6 +56,7 @@ func main() {
 		return guard.Intercept(hwnd, msg, wParam, lParam)
 	}
 	settingsPath := filepath.Join(os.Getenv("APPDATA"), "DeckWeb", settingsName(""))
+	logPath := filepath.Join(filepath.Dir(settingsPath), "deck.log")
 	home, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatal(err)
@@ -89,8 +90,9 @@ func main() {
 		// 窗口被盖住也照常渲染，否则测不准
 		opts.Windows.DisabledFeatures = []string{"CalculateNativeWinOcclusion"}
 		opts.Windows.WebviewUserDataPath = os.TempDir() + `\deck-web-selftest-` + o.Part
-		settingsPath = o.Selftest + ".settings"
+		settingsPath, logPath = o.Selftest+".settings", o.Selftest+".log"
 	}
+	opts.Logger = startLog(logPath)
 
 	dir, vault := filepath.Dir(settingsPath), Vault{"Deck"}
 	if o.Selftest != "" {
@@ -146,15 +148,15 @@ func main() {
 		windows.move.mouse, windows.out.mouse = test.mouse, test.mouse
 		fromMain = test.FromMain
 	}
-	app.HandleStream("main", func(c *application.StreamConn) {
-		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": o.Part, "started": started.UnixMilli()})
-		defer hub.main.Detach(c)
-		receive(c, fromMain)
+	serve(app, "main", func(w *Wire) {
+		hub.AttachMain(w, map[string]any{"t": "shell", "selftest": o.Part, "started": started.UnixMilli()})
+		defer hub.main.Detach(w)
+		w.Each(fromMain)
 	})
-	app.HandleStream("dock", func(c *application.StreamConn) {
-		hub.AttachDock(c)
-		defer hub.dock.Detach(c)
-		receive(c, hub.FromDock)
+	serve(app, "dock", func(w *Wire) {
+		hub.AttachDock(w)
+		defer hub.dock.Detach(w)
+		w.Each(hub.FromDock)
 	})
 
 	go sweepDownloads()

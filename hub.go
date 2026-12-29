@@ -423,9 +423,6 @@ func (h *Hub) FromDock(line []byte) {
 		h.desktop.FocusDock()
 	case "dock:show":
 		h.desktop.ShowMain()
-	case "dock:new":
-		h.desktop.ShowMain()
-		h.main.Send([]byte(`{"t":"new"}`))
 	case "dock:open":
 		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
 		h.desktop.ShowMain()

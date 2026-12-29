@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 自测：各开一个不抢焦点的窗口同时测终端、侧栏、文件预览、资源管理器右键打开、开机自启和右下角入口，量数据、截图、统计内存，完了只结束自己开的。
+# 自测：各开一个不抢焦点的窗口同时测终端、侧栏、文件预览、资源管理器右键打开、开机自启、右下角入口和断线重连，量数据、截图、统计内存，完了只结束自己开的。
 # 不碰键鼠，不动正在用的 Deck。只测一部分：scripts/verify.sh dock
 set -euo pipefail
 cd "$(dirname "$0")/.."
 (cd wsl && go build -o "$OLDPWD/bin/deck" .)
 BRIDGE="$PWD/bin/deck"
 go build -o "$BRIDGE-sshtest" ./sshtest/serve
-PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock places)
+PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock places wire)
 WINTMP=$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null </dev/null | tr -d '\r\n')
 DIR="$(wslpath -u "$WINTMP")/deck-web-verify"
 mkdir -p "$DIR"
@@ -106,7 +106,7 @@ if [[ " ${PARTS[*]} " = *" places "* ]]; then
 fi
 run() {
   mkdir -p "$1"
-  rm -f "$1"/{result.json,result.json.settings} "$1"/*.png "$1"/*.want
+  rm -f "$1"/{result.json,result.json.settings,result.json.log} "$1"/*.png "$1"/*.want
   if [ "$1" = folders ]; then
     printf '{"workspaces":["%s/old/web","%s/api"],"workspace":"%s/api"}' "$FOLDERS" "$FOLDERS" "$FOLDERS" > "$1/result.json.settings"
   fi
@@ -132,6 +132,7 @@ failed=0
 for p in "${PARTS[@]}"; do
   echo "== $p（截图在 $DIR/$p）"
   cat "$p/log.txt"
+  [ ! -s "$p/result.json.log" ] || { echo "-- deck.log"; tail -20 "$p/result.json.log"; }
   if ! [ -s "$p/result.json" ] || grep -q '"error"' "$p/result.json"; then failed=1; echo "!! $p 没通过"; fi
 done
 exit $failed

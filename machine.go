@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -119,6 +121,7 @@ func (m *Machine) lost(reason string) {
 	if m.closed.Load() {
 		return
 	}
+	log.Printf("%s 的 bridge 断了：%.300q", m.About().Label, cmp.Or(reason, "没说原因"))
 	m.send(m.link.Lost(reason))
 	if m.link.Paused() {
 		go m.rest()

@@ -1,4 +1,4 @@
-// 自测分几部分，各开一个窗口同时跑：terminal 量启动、按键回显、大量输出和中文宽度；folders、agents 测侧栏的两种模式；preview、markdown 测文件预览和编辑；explorer 测资源管理器右键打开；autostart 测开机自启；dock 测右下角入口；places 添加一台服务器，和本机放在一个窗口里用
+// 自测分几部分，各开一个窗口同时跑：terminal 量启动、按键回显、大量输出和中文宽度；folders、agents 测侧栏的两种模式；preview、markdown 测文件预览和编辑；explorer 测资源管理器右键打开；autostart 测开机自启；dock 测右下角入口；places 添加一台服务器，和本机放在一个窗口里用；wire 故意弄坏页面和外壳之间的请求
 import type { Bridge } from './bridge'
 import type { Fleet } from './fleet'
 import { agentsTest } from './selftest-agents'
@@ -10,6 +10,7 @@ import { flat } from './selftest-light'
 import { markdownTest } from './selftest-markdown'
 import { placesTest } from './selftest-places'
 import { previewTest } from './selftest-preview'
+import { wireTest } from './selftest-wire'
 import type { Session, Sessions } from './sessions'
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -77,7 +78,8 @@ export async function runSelfTest(part: string, bridge: Bridge, fleet: Fleet, st
     if (part === 'terminal') {
       await terminalTest(bridge, s, out)
       await reconnectTest(bridge, sessions, s)
-    } else await dockTest(bridge, sessions, s, out)
+    } else if (part === 'wire') await wireTest(bridge, sessions, s, out)
+    else await dockTest(bridge, sessions, s, out)
   } catch (e) {
     out.error = String(e)
   }

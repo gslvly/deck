@@ -167,8 +167,9 @@ function refresh() {
   if (running.length) lonely.remove()
   else if (!lonely.isConnected) $('agents').append(lonely)
   // 断线条只说正在用的那台，别的看组头。第一次在连的、用户没让连的，空着的屏上会说
-  offline.hidden = machine.state === 'on' || (machine.state === 'joining' && !current.booted) || (paused(current) && sessions.empty)
-  offline.querySelector('span')!.textContent = lost(current)
+  offline.hidden = !bridge.down && (machine.state === 'on' || (machine.state === 'joining' && !current.booted) || (paused(current) && sessions.empty))
+  offline.querySelector('span')!.textContent = bridge.down ? '界面和后台的连接断了，正在自动重连。终端还在跑，这时打的字接上后会补发。' : lost(current)
+  offline.querySelector('button')!.hidden = bridge.down
   places.mark()
   dress()
   if (!sessions.empty || (!current.booted && (current.on || !current.id))) empty.hide()
@@ -247,9 +248,9 @@ bridge.on('open', ({ at = '', path }) => {
   if (s?.booted) void openPath(s, path)
   else wanting.push({ at, path })
 })
-bridge.on('new', newTerminal)
 bridge.on('activate', ({ sid }) => activate(sid))
 bridge.on('tell', ({ title, text }) => void tell(title, text))
+bridge.onDown = refresh
 const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))
 bridge.on('enter', () => entrance.play())
 offline.querySelector('button')!.onclick = () => reconnect(fleet.current)

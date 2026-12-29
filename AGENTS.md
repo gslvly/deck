@@ -10,6 +10,9 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - `hub.go` 是中枢：把请求分给对的那台，把各台的状态合起来推给两个页面（主窗口 `ui/index.html`、右下角入口 `ui/dock.html`），窗口自己的事也归它。有哪些机器、连进来、断开归 `fleet.go`。
   - 和页面说话时，机器用 `at`（本机是空字符串，永远在、排第一）。`attach` 和 `data` 里的 `at` 是数字，说的是输出到哪了，不是机器。
   - 各台 bridge 的会话编号会重，给页面的是「槽 × 1000000 + 原编号」，进出页面时在 `sid.go` 里换；`Machine` 里面用的都是原编号。输出是最热的路，不要整行解析。
+  - 页面和外壳之间隔着 `wire.go`、`ui/src/wire.ts`，不直接用 Wails 的 stream：它的请求出错一次就永久关掉，一直没回应也不说，还会悄悄丢一批。每条带编号，对方说收到了才扔；断了由页面自动重连，从对方收到的地方补发。
+    - 处理请求时会回话，所以外壳这头的 `Send` 不能等，只有终端输出积得太多才等。断着时 `state` 只留最新的。
+    - 扔掉卡住的连接用的是 Wails 里面的 `_closed`，升级 `@wailsio/runtime` 时看一眼还在不在；`verify.sh wire` 会故意弄坏请求来测。
   - 外观编号由 `looks.go` 分，分好就存住；颜色和图形在 `ui/src/machine/look.ts`。
 - **状态归 Go 管，页面只照着显示**：主窗口关掉只是收起来，页面会被降速，不能靠它记事或计时。
 - 只能在 Windows 上跑的代码放 `*_windows.go`，macOS 的放 `*_darwin.go`（Objective-C 在 `native_darwin.m`），两边共用、要开窗口的加 `//go:build windows || darwin`，其余的要能在 Linux 上单测。
@@ -38,7 +41,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。
-- 设置存在 `%APPDATA%\DeckWeb\settings.json`（`settings.go`）。
+- 设置存在 `%APPDATA%\DeckWeb\settings.json`（`settings.go`）。旁边的 `deck.log`（`logfile.go`）记连接为什么断、Wails 报的错，满 1 MB 换一个；不记终端内容、打的字和密码。
 - 颜色、字体、动法、状态灯都定在 `ui/src/base.css`，两个页面共用，别处用变量（编辑器里选中、查找那几种底色除外，在 `preview.css`）。颜色有固定的意思：暖光是在等人，绿是已完成，红是出错和删除，各台机器都一样；在忙和你在哪用那台机器自己的颜色。
 - 每台机器有自己的颜色和徽记，都在 `ui/src/machine/`：`look.ts` 定图形和颜色（和 `machine.css` 对着），`glow.ts` 画，`head.ts` 是侧栏组头。要染成哪台的颜色，在元素上用 `setLook`，里面照常用 `--cool`；本机固定是 0，不给服务器用同样的颜色。
 - 光在 `ui/src/light/`，一个会话一束光丝，颜色随它所在的机器：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。

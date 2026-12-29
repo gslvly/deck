@@ -6,7 +6,6 @@ import { System } from '@wailsio/runtime'
 import { Bridge, type Machine, type SessionState } from './bridge'
 import { Cards } from './cards'
 import { DockLight, MARK } from './dock-light'
-import { icon, type IconName } from './icons'
 import { base, el, label, occupied, urgent } from './label'
 import { lamp } from './lamp'
 import { hideLost } from './light/lost'
@@ -67,18 +66,12 @@ function render() {
   sign.show(now.text)
   light.show(threadsOf(live), now.state !== 'off', alone ? undefined : here?.look)
   if (!showBar) { close(); list.hidden = true }
+  if (!sessions.length) close()
   if (open) {
-    const action = (name: string, m: string, picture: IconName) => {
-      const b = el('button', 'item action')
-      b.append(icon(picture), el('span', '', name))
-      b.onclick = () => { close(); bridge.send(m); render() }
-      return b
-    }
-    const items = sessions.map((s) => [s, row(s)] as const)
-    const rows = [...items.map(([, r]) => r), action('打开 Deck', 'dock:show', 'open'), action('新终端', 'dock:new', 'add')]
+    const items = sessions.map((s) => [s, row(s)] as const), rows = items.map(([, r]) => r)
     if (opening) rows.forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - 1 - i, 10) * 30}ms` })
     const groups = machines.flatMap((m) => { const mine = items.filter(([s]) => (s.at ?? '') === m.id).map(([, r]) => r); return mine.length ? [group(m, mine)] : [] })
-    list.replaceChildren(...(alone ? rows : [...groups, ...rows.slice(items.length)]))
+    list.replaceChildren(...(alone ? rows : groups))
   }
   opening = false
   fit()
@@ -120,7 +113,13 @@ bar.onpointermove = (e) => {
 bar.addEventListener('pointermove', (e) => light.touch(...at(e)))
 bar.onpointerleave = () => light.touch()
 const at = (e: MouseEvent): [number, number] => { const r = bar.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
-bar.onclick = () => { if (dragged) return; light.glow(); toggle(); render() }
+bar.onclick = () => {
+  if (dragged) return
+  light.glow()
+  if (!sessions.length) return bridge.send('dock:show') // 没有可列的，直接打开主窗口
+  toggle()
+  render()
+}
 
 cards.onAction = (sid, a, text) => {
   if (a === 'open' || a === 'dismiss') bridge.send(`dock:${a}`, { sid })

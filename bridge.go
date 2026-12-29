@@ -218,8 +218,10 @@ func (r *bridgeRun) write(p *Proc) {
 	for {
 		select {
 		case line := <-r.input:
-			if !send(line) {
-				return // 进程正在退出，done 随后关闭
+			if !send(line) { // 多半是正在退出；没退的话也用不了了，结束它，不然后面打的字都没人收，也没人知道
+				defer time.AfterFunc(leaveWait, p.Kill).Stop()
+				<-r.done
+				return
 			}
 		case <-r.leave:
 			defer time.AfterFunc(leaveWait, p.Kill).Stop()

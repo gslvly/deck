@@ -6,6 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { Missed } from './bridge'
 import { command, MAC, tabCommand } from './platform'
+import { sweepTyped } from './typed-rest'
 
 /** 底色就是 base.css 的 --screen；十六种颜色和代码配色同一套 */
 const THEME = {
@@ -33,12 +34,14 @@ export class TerminalView {
     this.term.loadAddon(new Unicode11Addon())
     this.term.unicode.activeVersion = '11'
     this.term.open(this.el)
+    const clearTyped = sweepTyped(this.term.textarea!)
     this.useWebgl()
     this.term.attachCustomKeyEventHandler((e) => this.key(e))
     this.term.onData((d) => { if (!this.replaying) onInput(d) })
     this.term.onResize(({ cols, rows }) => { if (!this.replaying) onResize(cols, rows) })
     this.el.addEventListener('contextmenu', (e) => {
       e.preventDefault()
+      clearTyped()
       if (!this.copy()) void this.paste()
     })
     new ResizeObserver(() => { if (!this.replaying) this.fit.fit() }).observe(this.el)

@@ -36,10 +36,12 @@ func main() {
 		log.Fatal(err)
 	}
 
+	dir := filepath.Join(home, "Library/Application Support/Deck")
 	var hub *Hub
 	var windows *Windows
 	app := application.New(application.Options{
 		Name:   "Deck",
+		Logger: startLog(filepath.Join(dir, "deck.log")),
 		Icon:   iconPNG,
 		Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
 		ShouldQuit: func() bool {
@@ -61,7 +63,6 @@ func main() {
 			},
 		},
 	})
-	dir := filepath.Join(home, "Library/Application Support/Deck")
 	servers := &Servers{path: filepath.Join(dir, "servers.json")}
 	settings := LoadSettings(filepath.Join(dir, settingsName("")))
 	windows = NewWindows(app, settings, o.Hidden)
@@ -84,15 +85,15 @@ func main() {
 	places.Pick = windows.pickFile
 	places.KeyDirs = func() []KeyDir { return []KeyDir{{filepath.Join(home, ".ssh"), here.Name}} }
 
-	app.HandleStream("main", func(c *application.StreamConn) {
-		hub.AttachMain(c, map[string]any{"t": "shell", "selftest": "", "started": started.UnixMilli()})
-		defer hub.main.Detach(c)
-		receive(c, places.FromMain)
+	serve(app, "main", func(w *Wire) {
+		hub.AttachMain(w, map[string]any{"t": "shell", "selftest": "", "started": started.UnixMilli()})
+		defer hub.main.Detach(w)
+		w.Each(places.FromMain)
 	})
-	app.HandleStream("dock", func(c *application.StreamConn) {
-		hub.AttachDock(c)
-		defer hub.dock.Detach(c)
-		receive(c, hub.FromDock)
+	serve(app, "dock", func(w *Wire) {
+		hub.AttachDock(w)
+		defer hub.dock.Detach(w)
+		w.Each(hub.FromDock)
 	})
 
 	go sweepDownloads()
