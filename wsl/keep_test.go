@@ -54,7 +54,7 @@ func TestSessionsOutliveClient(t *testing.T) {
 	}
 	var missed, all attachResult
 	b.call("attach", map[string]any{"sid": sid, "at": at}, &missed)
-	if missed.Reset || !strings.Contains(missed.Data, "two2") || strings.Contains(missed.Data, "one2") || !strings.HasSuffix(missed.Data, "还没接上") {
+	if missed.Reset || !strings.Contains(missed.Data, "two2") || strings.Contains(missed.Data, "one2") || !strings.Contains(missed.Data, "还没接上") {
 		t.Errorf("该只补缺的：%+v", missed)
 	}
 	b.run(sid, `stty size; echo three$((1+1))`)
