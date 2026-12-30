@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -97,4 +98,32 @@ func findProcessInGroup(pgid, excludePID int) int {
 		}
 	}
 	return 0
+}
+
+// procsUnder 是这几个终端里各有哪些进程，按终端的 shell 分。/proc 只翻一遍。
+func procsUnder(shells []int) map[int][]int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	found := map[int][]int{}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			continue
+		}
+		// 最后一个 ")" 后面依次是状态、父进程、进程组、会话；会话的编号就是 shell 的
+		fields := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+		if len(fields) < 4 {
+			continue
+		}
+		if shell, _ := strconv.Atoi(fields[3]); slices.Contains(shells, shell) {
+			found[shell] = append(found[shell], pid)
+		}
+	}
+	return found
 }

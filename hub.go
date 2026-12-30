@@ -444,7 +444,9 @@ func (h *Hub) FromDock(line []byte) {
 	case "dock:door": // 秘书要用的服务器没连着，用户点了连接，或者不连
 		h.doors.Answer(r.Job, r.Action == "approve")
 	case "dock:open":
-		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
+		if r.Sid != 0 { // 没说哪个终端，就只打开主窗口
+			h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
+		}
 		h.desktop.ShowMain()
 	case "dock:dismiss", "dock:answer":
 		m, sid := h.fleet.Whose(r.Sid)

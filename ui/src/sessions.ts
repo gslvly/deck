@@ -297,4 +297,4 @@ export class Sessions {
   }
 }
 
-const blank = ({ sid, ws, cwd, role }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, role, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, look: 0, view })
+const blank = ({ sid, ws, cwd, role }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, role, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, empty: false, look: 0, view })

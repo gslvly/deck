@@ -106,6 +106,17 @@ func TestHubSpawnSignalAnswerReconnect(t *testing.T) {
 	h.FromMain([]byte("{\"m\":\"x\"}")) // 让冒充的 bridge 自己结束
 }
 
+// 终端都空着时，入口里只剩「打开 Deck」：只打开主窗口，不去动正在看哪个终端
+func TestDockOpensMainAlone(t *testing.T) {
+	desk, main := &fakeDesktop{}, &fakeConn{}
+	h, _ := newHub(nil, desk, &Settings{})
+	h.AttachMain(main, map[string]any{"t": "shell"})
+	h.FromDock([]byte(`{"m":"dock:open"}`))
+	if desk.shown.Load() != 1 || main.has("activate") {
+		t.Fatalf("shown=%d，页面收到 %v", desk.shown.Load(), main.lines)
+	}
+}
+
 func TestSessionsCards(t *testing.T) {
 	s := &Sessions{onChange: func() {}}
 	s.Add(1, "/w", "/a")

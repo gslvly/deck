@@ -91,3 +91,22 @@ func findProcessInGroup(pgid, excludePID int) int {
 	}
 	return 0
 }
+
+// procsUnder 是这几个终端里各有哪些进程，按终端的 shell 分。
+func procsUnder(shells []int) map[int][]int {
+	found := map[int][]int{}
+	for _, shell := range shells {
+		p, err := unix.SysctlKinfoProc("kern.proc.pid", shell)
+		if err != nil {
+			continue
+		}
+		list, err := unix.SysctlKinfoProcSlice("kern.proc.tty", int(p.Eproc.Tdev))
+		if err != nil {
+			continue
+		}
+		for _, q := range list {
+			found[shell] = append(found[shell], int(q.Proc.P_pid))
+		}
+	}
+	return found
+}

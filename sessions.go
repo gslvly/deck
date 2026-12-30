@@ -283,7 +283,7 @@ func (s *Sessions) List() []Session {
 	out := make([]Session, len(s.list))
 	for i, x := range s.list {
 		out[i] = *x
-		out[i].Run = x.running()
+		out[i].Run, out[i].Empty = x.running(), x.vacant()
 		out[i].Card = x.Alert != nil && (x.Alert.Subtype == subtypeTrust || !x.dismissed && !(s.focused && s.active == x.Sid))
 	}
 	return out

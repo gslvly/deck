@@ -7,7 +7,7 @@ import { Wire, type Dialer } from './wire'
 export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string; /** 信任卡片问的是哪个文件夹 */ dir?: string }
 export type Role = 'secretary' | 'worker'
 /** role：秘书，或者它派的工人；普通终端没有 */
-export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number; /** 卡片上写给它的话，还有几句没交过去 */ held?: number }
+export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; /** 空终端：停在提示符上，里面什么都没剩，也没有事找人 */ empty: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number; /** 卡片上写给它的话，还有几句没交过去 */ held?: number }
 
 /** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
 export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }

@@ -24,7 +24,7 @@ html, body { background: transparent; }
 .item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .dir { flex: none; max-width: 110px; overflow: hidden; color: var(--dim); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 /* 秘书没事的时候画它自己的图标，占着灯的位置 */
-.item.boss > .icon { position: absolute; left: 10px; color: var(--dim); }
+.item > .icon { position: absolute; left: 10px; color: var(--dim); }
 .item.boss .dir { max-width: 190px; }
 /* 好几台机器时，一台一组 */
 #list .group { margin-bottom: 8px; }

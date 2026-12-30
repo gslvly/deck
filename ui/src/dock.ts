@@ -53,7 +53,15 @@ function secretary(s?: SessionState) {
   return r
 }
 
-/** 一台机器的会话。没有会话的不列；只有一台时不标是哪台 */
+/** 一个终端都没列时，从这里回主窗口 */
+function home() {
+  const r = el('button', 'item home')
+  r.append(icon('terminal'), el('span', 'name', '打开 Deck'))
+  r.onclick = () => { close(); bridge.send('dock:open'); render() }
+  return r
+}
+
+/** 一台机器的会话，空终端不算。没有会话的不列；只有一台时不标是哪台 */
 function group(m: Machine, rows: HTMLElement[]) {
   const box = el('div', 'group'), key = `${m.label} ${m.look} ${m.state}`
   let tag = tags.get(m.id)
@@ -80,10 +88,10 @@ function render() {
   if (!showBar) { close(); list.hidden = true }
   if (open) {
     const boss = secretary(sessions.find((s) => s.role === 'secretary'))
-    const items = sessions.filter((s) => s.role !== 'secretary').map((s) => [s, row(s)] as const), rows = items.map(([, r]) => r)
+    const items = sessions.filter((s) => s.role !== 'secretary' && !s.empty).map((s) => [s, row(s)] as const), rows = items.length ? items.map(([, r]) => r) : [home()]
     if (opening) [boss, ...rows].forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - i, 10) * 30}ms` })
     const groups = machines.flatMap((m) => { const mine = items.filter(([s]) => (s.at ?? '') === m.id).map(([, r]) => r); return mine.length ? [group(m, mine)] : [] })
-    list.replaceChildren(boss, ...(alone ? rows : groups))
+    list.replaceChildren(boss, ...(alone || !items.length ? rows : groups))
   }
   opening = false
   fit()

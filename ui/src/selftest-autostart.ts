@@ -71,14 +71,30 @@ export async function autostartTest(bridge: Bridge, sessions: Sessions, out: Rec
 
   // 从入口打开主窗口，终端大小没变、能用
   const dock = (js: string) => bridge.send('test:dock', { js })
+  let empty: boolean | undefined
+  bridge.on('state', (e) => { empty = e.sessions[0]?.empty })
+  s.view.term.input('sleep 300\r')
+  await until('终端里跑着东西', () => empty === false)
   dock(`document.getElementById('bar').click()`)
   await sleep(300)
   dock(`document.querySelector('.item:not(.boss)').click()`)
   await sleep(500)
   check('从入口打不开主窗口', (await where()).main)
   check('显示后终端大小变了', `${s.view.term.cols}x${s.view.term.rows}` === size)
+  s.view.term.input('\x03')
   s.view.term.input('expr 40 + 2\r')
   await until('终端能用', () => /^42$/m.test(text(s)))
+
+  // 终端都空着，一个也不列，还能从入口回主窗口
+  await until('终端空了', () => empty === true)
+  closeWindow()
+  await sleep(500)
+  await onlyDock('终端都空着时')
+  dock(`document.getElementById('bar').click()`)
+  await sleep(300)
+  dock(`document.querySelector('.item.home').click()`)
+  await sleep(500)
+  check('终端都空着时，从入口打不开主窗口', (await where()).main)
 
   // 一个终端都没有时，入口里还列着「秘书」，点它打开主窗口
   s.view.term.input(' exit\r')
@@ -93,4 +109,6 @@ export async function autostartTest(bridge: Bridge, sessions: Sessions, out: Rec
   dock(`document.querySelector('.item.boss').click()`)
   await sleep(500)
   check('没有终端时，从入口打不开主窗口', (await where()).main)
+  dock(`document.getElementById('bar').click()`) // 留着列表给截图看
+  await sleep(500)
 }

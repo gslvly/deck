@@ -46,6 +46,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 每台机器有自己的颜色和徽记，都在 `ui/src/machine/`：`look.ts` 定图形和颜色（和 `machine.css` 对着），`glow.ts` 画，`head.ts` 是侧栏组头。要染成哪台的颜色，在元素上用 `setLook`，里面照常用 `--cool`；本机固定是 0，不给服务器用同样的颜色。
 - 光在 `ui/src/light/`，一个会话一束光丝，颜色随它所在的机器：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。
 - 「运行中」只算真的在运行的，由 `running.go` 判断：智能体按它自己报的状态（OSC 7501，见 `wsl/status.go`），打开着没干活不算；普通程序没退出就算。
+- 右下角入口的列表不列空终端：停在提示符上，里面什么都没剩才算空，由 `wsl/empty.go` 看终端里的进程判断。宁可多列，不能漏掉没关的智能体（挂起、放后台、包在脚本里的都算没关）。一个都没列时留一行「打开 Deck」。
 - 没有动静就停下，不空转：有没有动静由 `activity.go` 记，5 秒没输出算安静，等人的一分钟，打字的回显不算。转圈的灯和光丝共用一个节拍（`light/loop.ts`），同一帧里画。
 - 秘书（设计见 `docs/DESIGN-secretary.md`）：一个用 `deck task` 派活的 claude，跑在本机，工人是普通终端标签。
   - 外壳：`secretary.go` 管秘书开关和补报，`tasks.go` 管任务和排队（存在设置旁边的 `tasks.json`），`errands.go` 办 `deck task`，`crew.go` 接到机器上。只认本机秘书的终端，别的机器发来的 `task` 不理。

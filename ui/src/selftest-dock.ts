@@ -108,6 +108,26 @@ export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, o
   await sleep(600)
   const closed = await where()
   if (opened.h <= folded.h || closing.h !== opened.h || closed.h !== folded.h) throw new Error(`入口没有平滑展开收起：${[folded, opened, closing, closed].map((b) => b.h)}`)
+  // 空终端不列；里面跑起东西才列出来，结束了又不列
+  const bare = await sessions.open('~/deck')
+  let empty: boolean | undefined
+  bridge.on('state', (e) => { empty = e.sessions.find((x) => x.sid === bare.sid)?.empty })
+  const listed = async (what: string, isEmpty: boolean, h: (h: number) => boolean) => {
+    await until(what, () => empty === isEmpty, 6000)
+    await sleep(500)
+    const now = await where()
+    if (!h(now.h)) throw new Error(`${what}，入口列得不对：原来高 ${opened.h}，现在 ${now.h}`)
+  }
+  bar()
+  await listed('空终端', true, (h) => h === opened.h)
+  bare.view.term.input('sleep 300\r')
+  await listed('跑着东西', false, (h) => h > opened.h)
+  bare.view.term.input('\x03')
+  await listed('又空了', true, (h) => h === opened.h)
+  bar()
+  await sessions.close(bare)
+  sessions.activate(s)
+  await sleep(600)
   // 拖动：窗口自己跟着鼠标走，松手就停；松手时的那一下不算点击
   const mouse = (x: number, y: number, Held: boolean) => bridge.send('test:mouse', { data: { X: x, Y: y, Held } })
   const pointer = (type: string, x: number, buttons: number) => dock(`document.getElementById('bar').dispatchEvent(new PointerEvent('${type}', { bubbles: true, button: 0, buttons: ${buttons}, screenX: ${x}, screenY: 0 }))`)

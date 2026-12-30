@@ -20,24 +20,6 @@ type spawnResult struct {
 	Shell string `json:"shell"`
 }
 
-type deadInfoItem struct {
-	Sid   int  `json:"sid"`
-	Alive bool `json:"alive"`
-}
-
-type aliveInfoItem struct {
-	Sid   int     `json:"sid"`
-	Alive bool    `json:"alive"`
-	Cwd   *string `json:"cwd"`
-	Fg    *string `json:"fg"`
-	Busy  bool    `json:"busy"`
-	Shell string  `json:"shell"`
-	Title string  `json:"title"` // terminal title set by the current foreground program, "" if none
-	// 前台程序自己报的状态（OSC 7501），没报过是空；Keys 见 ReadsKeys
-	Status string `json:"status"`
-	Keys   bool   `json:"keys"`
-}
-
 type ptySession struct {
 	sid        int
 	pid        int
@@ -453,19 +435,6 @@ func (m *ptyManager) Kept() []keptSession {
 		}
 	}
 	return kept
-}
-
-func (m *ptyManager) Info(sids []int) []any {
-	res := make([]any, 0, len(sids))
-	for _, sid := range sids {
-		s := m.Get(sid)
-		if s == nil {
-			res = append(res, deadInfoItem{Sid: sid, Alive: false})
-			continue
-		}
-		res = append(res, inspectSessionProc(s))
-	}
-	return res
 }
 
 func (m *ptyManager) KillAllAndWait(timeout time.Duration) {
