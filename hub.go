@@ -27,6 +27,8 @@ type Hub struct {
 	settings   *Settings
 	desktop    Desktop
 	jobs       *Jobs
+	tasks      *Tasks
+	secretary  *Secretary
 	lifter     Lifter // 空的就是不能往窗口外面拖
 	main, dock Page
 	changed    chan struct{}
@@ -46,6 +48,9 @@ type openFolder struct {
 func NewHub(desktop Desktop, settings *Settings) *Hub {
 	h := &Hub{desktop: desktop, settings: settings, fleet: NewFleet(settings), changed: make(chan struct{}, 1)}
 	h.jobs = &Jobs{show: func(line []byte) { h.main.Send(line) }}
+	h.tasks = LoadTasks(settings.Beside("tasks.json"), h.crewAt)
+	h.secretary = &Secretary{settings: settings, tasks: h.tasks, here: func() *Machine { return h.fleet.Find("") }, onChange: h.touch}
+	h.secretary.errands = &Errands{tasks: h.tasks, fleet: h.fleet}
 	return h
 }
 
@@ -55,6 +60,7 @@ func (h *Hub) NewMachine(about About, launch Launch, settings *Settings) *Machin
 		Send: h.main.Send, Reply: h.reply, Changed: h.touch,
 		CheckFocus: h.CheckFocus, Alerted: h.desktop.Attention, Show: h.desktop.ShowMain,
 		Open: func(path string) { h.deliver(openFolder{about.ID, path}) },
+		Crew: h.crewWatch(about.ID),
 	})
 }
 
@@ -180,7 +186,7 @@ func (h *Hub) state() []byte {
 			sessions = append(sessions, sessionState{s, about.ID, about.Look})
 		}
 	}
-	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar})
+	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar, "secretary": h.secretary.State()})
 }
 
 // SetBar 决定右下角入口平时显不显示；有卡片时总会弹出来。
@@ -321,6 +327,7 @@ type request struct {
 	Rows    int             `json:"rows"`
 	Focused bool            `json:"focused"`
 	Agents  bool            `json:"agents"`
+	Fresh   bool            `json:"fresh"` // shell:secretary：开新对话，不接着聊
 	Folded  bool            `json:"folded"`
 	Action  string          `json:"action"`
 	Text    string          `json:"text"`
@@ -359,6 +366,8 @@ func (h *Hub) FromMain(line []byte) {
 		}
 	case "shell:job-stop":
 		h.jobs.Stop(r.Job)
+	case "shell:secretary":
+		h.secretary.Open(r.Cols, r.Rows, r.Fresh, func(sid int, err error) { h.reply(r.ID, sid, err) })
 	case "shell:painted":
 		h.desktop.MainPainted()
 	default:

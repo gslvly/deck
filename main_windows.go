@@ -106,7 +106,8 @@ func main() {
 	launch := program(func() *exec.Cmd {
 		args := []string{"-d", o.Distro, "--cd", "~", "--exec", o.Bridge, "bridge"}
 		if o.Selftest != "" { // 默认的 socket 和临时目录留给用户正在用的
-			args = append(args, "--socket", fmt.Sprintf("/tmp/deck-web-%d.sock", os.Getpid()), "--trash=/tmp/deck-web-trash")
+			args = append(args, "--socket", fmt.Sprintf("/tmp/deck-web-%d.sock", os.Getpid()), "--trash=/tmp/deck-web-trash",
+				"--claude=/tmp/deck-web-secretary/claude", "--secretary=/tmp/deck-web-secretary/home") // 不碰真的 claude
 		}
 		cmd := exec.Command("wsl.exe", args...)
 		hideConsole(cmd)

@@ -24,6 +24,8 @@ type settingsData struct {
 	PreviewWidth int          `json:"previewWidth,omitempty"` // 文件预览的宽度，拖过才有
 	ShowAgents   bool         `json:"showAgents,omitempty"`   // 侧栏停在「智能体」模式
 
+	Secretary string `json:"secretary,omitempty"` // 秘书正在聊的那次对话，claude 的编号
+
 	Joined  []string       `json:"joined,omitempty"`  // 侧栏里有哪些服务器，按顺序；下次启动还列着，但不自动连
 	Machine string         `json:"machine,omitempty"` // 当前在哪台，空的是本机
 	Folded  []string       `json:"folded,omitempty"`  // 哪几台的分组折叠着
@@ -41,6 +43,9 @@ func LoadSettings(path string) *Settings {
 	}
 	return s
 }
+
+// Beside 是放在设置旁边的另一个文件。
+func (s *Settings) Beside(name string) string { return filepath.Join(filepath.Dir(s.path), name) }
 
 // Get 里的列表和表都不要改，要改的先复制一份，再用 Change 换上。
 func (s *Settings) Get() settingsData {

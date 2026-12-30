@@ -29,6 +29,7 @@ type Outside struct {
 	Alerted    func()            // 有用户没看到的提醒
 	Open       func(path string) // 让页面打开这台上的一个目录
 	Show       func()            // 把主窗口叫出来
+	Crew       CrewWatch
 }
 
 // Machine 是窗口里的一台机器：自己的连接、会话、工作台和文件。一台断了、连不上，不影响别的。
@@ -120,6 +121,9 @@ func (m *Machine) send(line []byte) bool { return !m.closed.Load() && m.out.Send
 func (m *Machine) lost(reason string) {
 	if m.closed.Load() {
 		return
+	}
+	if !m.link.Keeps() {
+		m.out.Crew.Lost("Deck 的后台断了")
 	}
 	log.Printf("%s 的 bridge 断了：%.300q", m.About().Label, cmp.Or(reason, "没说原因"))
 	m.send(m.link.Lost(reason))
@@ -213,8 +217,11 @@ func (m *Machine) fromBridge(line []byte) {
 			m.out.Show()
 		}
 		return
+	case m.crewLine(line):
+		return
 	case isEvent(line, "exit"):
 		sid := readSid(line)
+		m.crewExit(sid, line)
 		m.link.Ended(sid)
 		m.sessions.Remove(sid)
 		m.send(m.slot.outLine(line))
@@ -266,7 +273,7 @@ func (m *Machine) Handle(r request, line []byte) {
 	case "spawn":
 		m.spawn(r)
 	case "kill":
-		m.kill(r.Sid)
+		m.kill(r.Sid, "它的终端被关掉了")
 	case "info":
 		m.info(r)
 	case "shell:add":
@@ -338,7 +345,11 @@ func (m *Machine) addWorkspace(r request) {
 		m.out.Reply(r.ID, nil, errors.New("打不开这个位置：只支持当前 WSL 发行版和本机磁盘上的文件夹"))
 		return
 	}
-	m.bridge.Request("stat", map[string]any{"path": r.Path}, func(result json.RawMessage, err error) {
+	m.addFolder(r.Path, func(path string, err error) { m.out.Reply(r.ID, path, err) })
+}
+
+func (m *Machine) addFolder(path string, done func(path string, err error)) {
+	m.bridge.Request("stat", map[string]any{"path": path}, func(result json.RawMessage, err error) {
 		var st struct {
 			Path        string
 			Exists, Dir bool
@@ -356,7 +367,7 @@ func (m *Machine) addWorkspace(r request) {
 			m.workspaces.Add(st.Path)
 			m.sendWorkspaces()
 		}
-		m.out.Reply(r.ID, st.Path, err)
+		done(st.Path, err)
 	})
 }
 
@@ -365,13 +376,15 @@ func (m *Machine) removeWorkspace(path string) {
 	m.workspaces.Remove(path)
 	for _, s := range m.sessions.List() {
 		if s.Ws == path {
-			m.kill(s.Sid)
+			m.kill(s.Sid, "工作台被移除了")
 		}
 	}
 	m.sendWorkspaces()
 }
 
-func (m *Machine) kill(sid int) {
+// kill 结束一个终端，why 是说给秘书听的原因。
+func (m *Machine) kill(sid int, why string) {
+	m.out.Crew.Ended(sid, why)
 	m.sessions.Remove(sid)
 	m.link.End(sid)
 }
@@ -390,7 +403,7 @@ func (m *Machine) spawn(r request) {
 			m.sessions.Add(s.Sid, r.Ws, s.Cwd)
 			// 开的过程中工作台被移除了。先登记再查，和 removeWorkspace 总有一边能收掉它
 			if !m.workspaces.Has(r.Ws) {
-				m.kill(s.Sid)
+				m.kill(s.Sid, "工作台被移除了")
 				err = errors.New("工作台已移除")
 			}
 		}

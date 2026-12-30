@@ -50,7 +50,8 @@ func (a Alert) gist() string {
 // Session 是一个终端。Card 表示要不要弹卡片：正在看着它，或者已经收起，就不弹。
 type Session struct {
 	Sid   int    `json:"sid"`
-	Ws    string `json:"ws"` // 属于哪个工作台；在终端里 cd 到别处也不变
+	Ws    string `json:"ws"`             // 属于哪个工作台；在终端里 cd 到别处也不变
+	Role  string `json:"role,omitempty"` // 秘书、工人，见 crew.go；普通的是空
 	Cwd   string `json:"cwd"`
 	Fg    string `json:"fg"`
 	Title string `json:"title"`
@@ -88,9 +89,11 @@ type Sessions struct {
 	focused bool
 }
 
-func (s *Sessions) Add(sid int, ws, cwd string) {
+func (s *Sessions) Add(sid int, ws, cwd string) { s.AddCrew(sid, ws, cwd, "") }
+
+func (s *Sessions) AddCrew(sid int, ws, cwd, role string) {
 	s.change(func() bool {
-		s.list = append(s.list, &Session{Sid: sid, Ws: ws, Cwd: cwd})
+		s.list = append(s.list, &Session{Sid: sid, Ws: ws, Cwd: cwd, Role: role})
 		return true
 	})
 }

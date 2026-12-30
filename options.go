@@ -25,7 +25,7 @@ func parseOptions(args []string) (o Options, err error) {
 	f.StringVar(&o.Bridge, "bridge", "", "用 WSL 里的哪个 deck，不给就用装好的")
 	f.StringVar(&o.SSH, "ssh", "", "打开后连上这台 SSH 主机，写法和 ssh 命令一样")
 	f.StringVar(&o.Selftest, "selftest", "", "自测：把结果写到这个文件")
-	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart、dock、places 或 wire")
+	f.StringVar(&o.Part, "part", "", "自测哪一部分：terminal、folders、agents、preview、markdown、explorer、autostart、dock、places、secretary 或 wire")
 	f.BoolVar(&o.Background, "background", false, "不抢焦点（自测用）")
 	f.BoolVar(&o.Hidden, "hidden", false, "启动后只显示右下角入口")
 	open := f.String("open", "", "要打开的文件夹，URL 编码（任务栏「最近工作台」里用的）")
