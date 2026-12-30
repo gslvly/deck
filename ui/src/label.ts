@@ -2,10 +2,12 @@
 import type { SessionState } from './bridge'
 
 const SHELLS = ['bash', 'zsh', 'fish', 'sh']
+/** 秘书的终端不在哪个工作台里，用它占着工作台的位置，不会和路径重。外壳 crew.go 里也是这个 */
+export const SECRETARY = 'deck:secretary'
 export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || '/'
 /** 开着 shell 以外的程序，不一定在干活 */
 export const occupied = (s: Pick<SessionState, 'fg'>) => !!s.fg && !SHELLS.includes(s.fg)
-export const label = (s: Pick<SessionState, 'fg' | 'title' | 'cwd'>) => (occupied(s) ? s.title || s.fg : base(s.cwd))
+export const label = (s: Pick<SessionState, 'role' | 'fg' | 'title' | 'cwd'>) => (s.role === 'secretary' ? '秘书' : occupied(s) ? s.title || s.fg : base(s.cwd))
 export const dotClass = (s: Pick<SessionState, 'alert' | 'run' | 'quiet'>) => `dot ${urgent([s])}`
 
 /** 几个会话里最要紧的状态：待审批优先，其次已完成、运行中。这些会话都有一阵没动静了，后面带上 quiet */

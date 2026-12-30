@@ -17,13 +17,14 @@ import { FileOps } from './file-ops'
 import { FilePreview } from './file-preview'
 import { Fleet } from './fleet'
 import { Jobs } from './jobs'
-import { base, el } from './label'
+import { base, el, SECRETARY } from './label'
 import { hideLost } from './light/lost'
 import { setLook } from './machine/look'
 import { machineTag } from './machine/tag'
 import { ModeSwitch } from './mode-switch'
 import { MAC, tabCommand } from './platform'
 import { Places } from './places'
+import { SecretaryEntry } from './secretary'
 import { runSelfTest } from './selftest'
 import type { Station } from './station'
 import { BOOTING, summary } from './summary'
@@ -35,6 +36,9 @@ const $ = (id: string) => document.getElementById(id)!
 document.documentElement.classList.toggle('mac', MAC)
 hideLost(document)
 const bridge = new Bridge('main')
+/** 秘书开着没有。要在 fleet 之前接上，它一收到就会重新显示 */
+let assistant = { on: false, why: '' }
+bridge.on('state', (e) => { assistant = e.secretary ?? assistant })
 const terms = $('terms'), offline = $('offline')
 const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, terms)
 const trees = el('div'), agents = el('div')
@@ -55,11 +59,12 @@ const jobs = new Jobs(bridge, { name: (id) => fleet.get(id)?.machine.label || '�
 $('place').before(jobs.el)
 const places = new Places($('place'), bridge, fleet)
 const adder = new AddWorkspace(() => target(fleet.current), () => fleet.focus())
+const secretary = new SecretaryEntry($('secretary'))
 const modes = new ModeSwitch(), head = el('div', 'head')
 head.append(modes.el, adder.el)
 $('sidebar').prepend(head)
 new TreeLight($('trees'))
-const empty = new EmptyScreen($('empty'), () => (paused(fleet.current) ? reconnect(fleet.current) : newTerminal()))
+const empty = new EmptyScreen($('empty'), () => (paused(fleet.current) ? reconnect(fleet.current) : watching() ? void openSecretary() : newTerminal()))
 const lonely = el('p', '', '没有正在运行的智能体。在终端里运行 claude、codex 等，就会列在这里。')
 let shell = { selftest: '', started: 0 }, showAgents = false
 /** 从外面打开的文件夹，那台还没连上，先留着 */
@@ -89,6 +94,7 @@ function show(s: Station, ws: string) {
 }
 
 function newTerminal() {
+  if (watching()) return // 秘书只有一个
   ops.keys.release()
   const { current } = fleet
   if (current.sessions.workspace) void current.sessions.openHere()
@@ -100,10 +106,31 @@ function activate(sid: number) {
   fleet.activate(sid)
 }
 
+/** 正在看秘书 */
+const watching = () => fleet.current.sessions.workspace === SECRETARY
+
+/** 秘书的终端由外壳开，开好了会自己出现在页面上 */
+async function openSecretary(fresh = false) {
+  const { offsetWidth: w, offsetHeight: h } = terms
+  const size = fleet.current.sessions.list[0]?.view.term ?? { cols: Math.max(40, Math.floor(w / 8.5)), rows: Math.max(10, Math.floor(h / 18)) }
+  await bridge.call('shell:secretary', { cols: size.cols, rows: size.rows, fresh }).catch((e: Error) => tell('秘书没打开', e.message))
+}
+function showSecretary() {
+  ops.keys.release()
+  fleet.showSecretary()
+}
+secretary.onOpen = showSecretary
+secretary.onFresh = async () => {
+  if (!await ask({ title: '和秘书开新对话吗？', detail: '原来的对话不再接着聊。派出去的活不受影响。', yes: '新对话' })) return
+  await openSecretary(true)
+  showSecretary()
+}
+
 /** 接上一台机器的侧栏、会话 */
 function wire(s: Station) {
   const { sessions, sidebar, agentList } = s
   sessions.onActivate = () => { view(); refresh() }
+  sessions.onSecretary = () => { if (!assistant.on) void openSecretary() }
   // 终端自己发的应答（焦点、光标位置）以 ESC [ 开头，不算用户操作
   sessions.onInput = (x, d) => { if (x.alert && !/^\x1b[[\]P]/.test(d)) { x.alert = undefined; bridge.send('shell:seen', { sid: x.sid }) } }
   agentList.onAgent = activate
@@ -163,7 +190,8 @@ function refresh() {
   terms.classList.toggle('asking', sessions.active?.alert?.kind === 'approval')
   terms.classList.toggle('quiet', !!sessions.active?.quiet)
   for (const s of fleet.stations) s.render(s === current, alone, showAgents)
-  const running = fleet.stations.flatMap((s) => s.sessions.list).filter((s) => s.agent)
+  const running = fleet.stations.flatMap((s) => s.sessions.list).filter((s) => s.agent && s.role !== 'secretary')
+  secretary.show(fleet.stations[0]!.sessions.list.find((s) => s.role === 'secretary'), watching())
   modes.mark(running)
   if (running.length) lonely.remove()
   else if (!lonely.isConnected) $('agents').append(lonely)
@@ -177,6 +205,7 @@ function refresh() {
   else if (machine.state === 'joining') empty.show((!current.booted && machine.text) || `正在连接 ${machine.label}`)
   else if (paused(current)) empty.show(`没有连接 ${machine.label}`, '连接', 'power')
   else if (machine.state === 'off') empty.show(`没连上 ${machine.label}`)
+  else if (watching()) empty.show(assistant.on ? '正在打开秘书' : assistant.why ? `秘书没开起来：${assistant.why}` : '秘书没开着，再打开会接着聊', assistant.on ? '' : '打开')
   else if (sessions.workspace) empty.show('这个工作台里没有打开的终端', '新终端')
   else empty.show(`${alone ? '' : `${machine.label} 上`}还没有工作台，先添加一个文件夹`, '添加工作台')
 }

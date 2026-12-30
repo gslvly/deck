@@ -2,7 +2,7 @@
 // 每台一份，标签条和终端屏是共用的，只有你正在用的那台（front）往上放东西
 import type { Missed, SessionState } from './bridge'
 import { ask } from './dialog'
-import { label } from './label'
+import { label, SECRETARY } from './label'
 import type { Line } from './line'
 import { type Inbox, type Kept, rejoin } from './rejoin'
 import type { TabStrip } from './tab-strip'
@@ -25,6 +25,8 @@ export class Sessions {
   private opening = new Map<string, number>()
   onInput = (_s: Session, _data: string) => {}
   onActivate = (_s?: Session) => {}
+  /** 切到秘书，它还没开着 */
+  onSecretary = () => {}
   private front = false
   private typed = { sid: 0, at: 0 }
   /** 用来认出这台的那段编号 */
@@ -86,11 +88,14 @@ export class Sessions {
   }
 
   /** 在当前终端所在的目录再开一个 */
-  openHere() { return this.open(this.active?.cwd ?? this.workspace) }
+  openHere() { if (this.workspace === SECRETARY) return; return this.open(this.active?.cwd ?? this.workspace) }
 
   /** 切到一个工作台，里面没有终端就在根目录开一个 */
   show(ws: string) {
-    if (ws && !this.list.some((s) => s.ws === ws) && !this.opening.get(ws)) void this.openIn(ws, ws)
+    if (ws === SECRETARY) {
+      this.switchTo(ws)
+      if (!this.active) this.onSecretary()
+    } else if (ws && !this.list.some((s) => s.ws === ws) && !this.opening.get(ws)) void this.openIn(ws, ws)
     else this.switchTo(ws)
   }
 
@@ -113,7 +118,7 @@ export class Sessions {
   /** 只留这些工作台的会话。被去掉的由外壳结束，这里只收掉界面 */
   keep(workspaces: string[]) {
     this.owed = this.owed.filter((o) => workspaces.includes(o.ws))
-    for (const s of this.list.filter((s) => !workspaces.includes(s.ws))) {
+    for (const s of this.list.filter((s) => s.role !== 'secretary' && !workspaces.includes(s.ws))) {
       this.drop(s)
       if (this.active === s) this.active = undefined
     }
@@ -141,6 +146,19 @@ export class Sessions {
     if (view.term.cols !== cols || view.term.rows !== rows) this.resize(s)
     this.inbox.open(s.sid).forEach((d) => view.term.write(d))
     return s
+  }
+
+  /** 外壳自己开的：秘书、工人。只加上标签，不把人拉过去；正等着秘书的话就切给他看 */
+  join(k: Kept) {
+    if (this.find(k.sid)) return
+    let s: Session | undefined
+    const view = this.view(() => s)
+    this.list.push(s = blank(k, view))
+    this.known = k.sid
+    this.resize(s)
+    this.inbox.open(k.sid).forEach((d) => view.term.write(d))
+    if (k.ws === this.workspace && !this.active) this.activate(s)
+    else this.render()
   }
 
   /** 建一个终端的界面。知道是哪个会话之前，who 返回空 */
@@ -177,7 +195,9 @@ export class Sessions {
   }
 
   async close(s: Session) {
-    if (s.busy && !await ask({ title: `「${label(s)}」还在运行，要关闭吗？`, detail: `${s.fg || '里面的程序'} 会一起结束。`, yes: '关闭终端' })) return
+    // 秘书关了再开还能接着聊，不用问
+    const detail = s.role === 'worker' ? '它是秘书派的工人，活没干完的话会算中断。' : `${s.fg || '里面的程序'} 会一起结束。`
+    if (s.busy && s.role !== 'secretary' && !await ask({ title: `「${label(s)}」还在运行，要关闭吗？`, detail, yes: '关闭终端' })) return
     if (!this.list.includes(s)) return // 问的时候它自己结束了
     this.line.send('kill', { sid: s.sid })
     this.remove(s)
@@ -220,7 +240,7 @@ export class Sessions {
   /** 重新连上，原来的终端都没了：在原来的目录里重开所有标签 */
   async reopen() {
     const old = this.list.splice(0), last = new Set(this.last.values())
-    this.owed.push(...old.map((o) => ({ cwd: o.cwd, ws: o.ws, front: last.has(o) })))
+    this.owed.push(...old.filter((o) => !o.role).map((o) => ({ cwd: o.cwd, ws: o.ws, front: last.has(o) })))
     old.forEach((s) => s.view.dispose())
     if (this.known !== undefined) this.inbox.forget(this.known)
     this.active = undefined
@@ -243,7 +263,7 @@ export class Sessions {
     }))
   }
 
-  render() { if (this.front) this.tabs.show(this.visible, this.active?.sid, !!this.workspace) }
+  render() { if (this.front) this.tabs.show(this.visible, this.active?.sid, !!this.workspace, this.workspace !== SECRETARY) }
 
   private remove(s: Session) {
     const i = this.visible.indexOf(s)
@@ -277,4 +297,4 @@ export class Sessions {
   }
 }
 
-const blank = ({ sid, ws, cwd }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, look: 0, view })
+const blank = ({ sid, ws, cwd, role }: Kept, view: TerminalView): Session => ({ sid, ws, cwd, role, fg: '', title: '', busy: false, agent: false, run: false, quiet: false, look: 0, view })

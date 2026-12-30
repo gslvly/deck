@@ -5,7 +5,9 @@ import type { Kept } from './rejoin'
 import { Wire, type Dialer } from './wire'
 
 export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string }
-export interface SessionState { sid: number; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number }
+export type Role = 'secretary' | 'worker'
+/** role：秘书，或者它派的工人；普通终端没有 */
+export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number }
 
 /** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
 export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
@@ -38,7 +40,7 @@ export interface Events {
   shell: { selftest: string; started: number; current: string; workspace: string; agents: boolean; previewWidth: number; open?: At<{ path: string }>[] | null }
   /** current 是那台上次的当前工作台 */
   workspaces: At<{ list: string[]; current?: string }>
-  state: { sessions: SessionState[]; machines: Machine[]; current: string; bar: boolean }
+  state: { sessions: SessionState[]; machines: Machine[]; current: string; bar: boolean; /** 秘书开着没有；why 是没起来的原因 */ secretary?: { on: boolean; why: string } }
   /** keep：断线后终端还在那头跑，sessions 是还开着的；fresh：那头是新起的，以前的终端都不在了 */
   ready: At<{ home: string; distro: string; keep?: boolean; fresh?: boolean; sessions?: Kept[] | null }>
   open: At<{ path: string }>
@@ -58,6 +60,8 @@ export interface Events {
   activate: { sid: number }
   /** 这里的 at 不是机器，是到这一段为止一共出了多少，接回时从这里补 */
   data: { sid: number; d: string; at?: number }
+  /** 外壳自己开的终端：秘书、工人 */
+  opened: At<{ sid: number; ws: string; cwd: string; role: Role }>
   exit: { sid: number; code: number }
   /** kept：终端还在那头跑着 */
   'bridge-exit': At<{ text?: string; kept?: boolean }>

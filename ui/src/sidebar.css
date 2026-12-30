@@ -139,3 +139,15 @@
 .job:not(.known) .thread { width: 40%; animation: stream 1.4s infinite var(--out); }
 @keyframes stream { from { translate: -100% 0; } to { translate: 250% 0; } }
 @keyframes arrive-up { from { opacity: 0; translate: 0 8px; } }
+
+/* 秘书：固定在最上面，不跟着下面滚 */
+#secretary { position: relative; flex: none; margin: 4px 5px 2px 8px; }
+#secretary .row { width: 100%; height: 34px; margin: 0; padding: 0 10px 0 8px; border-radius: 11px; background: #ffffff0a; color: var(--ink); font-weight: 600; text-align: left; transition: background .16s; }
+#secretary .row:hover { background: #ffffff14; }
+#secretary .row.current { background: color-mix(in srgb, var(--cool) 15%, transparent); box-shadow: inset 0 1px #ffffff14; color: var(--bright); }
+#secretary .icon { color: var(--dim); }
+#secretary .current .icon { color: var(--cool); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--cool) 70%, transparent)); }
+#secretary .act { top: 6px; }
+#secretary:hover .act { opacity: 1; }
+#secretary:hover .dot { opacity: 0; }
+#secretary.asleep .act { display: none; }

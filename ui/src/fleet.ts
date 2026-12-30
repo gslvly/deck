@@ -1,6 +1,6 @@
 // 窗口里的所有机器：谁在、谁先谁后、你正在用哪台，把外壳的消息分给各台。只有一台时和不分机器一样
 import type { Bridge, Events, Machine } from './bridge'
-import { arrange } from './label'
+import { arrange, SECRETARY } from './label'
 import { Line } from './line'
 import { Inbox } from './rejoin'
 import type { Session } from './sessions'
@@ -51,6 +51,7 @@ export class Fleet {
       if (!sessions?.echoing(sid)) this.onOutput(sid, d.length)
       if (this.inbox.take(sid, d, at)) sessions?.find(sid)?.view.term.write(d)
     })
+    bridge.on('opened', ({ at = '', ...e }) => this.ensure(at).sessions.join(e))
     bridge.on('exit', ({ sid }) => {
       this.inbox.drop(sid)
       this.holding(sid)?.sessions.exited(sid)
@@ -79,6 +80,12 @@ export class Fleet {
     this.face(s)
     s.sessions.show(ws)
     s.sidebar.expand(ws)
+  }
+
+  /** 切到秘书，它在本机上 */
+  showSecretary() {
+    this.face(this.stations[0]!)
+    this.current.sessions.show(SECRETARY)
   }
 
   /** 切到一台：回到上次在它那里看的 */

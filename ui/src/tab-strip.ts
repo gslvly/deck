@@ -8,7 +8,7 @@ import type { Box } from './light/picture'
 import { Spring } from './light/spring'
 import { keyName } from './platform'
 
-export type TabInfo = Pick<SessionState, 'sid' | 'cwd' | 'fg' | 'title' | 'run' | 'quiet' | 'alert' | 'look'>
+export type TabInfo = Pick<SessionState, 'sid' | 'role' | 'cwd' | 'fg' | 'title' | 'run' | 'quiet' | 'alert' | 'look'>
 interface Item { el: HTMLElement; x: number; w: number; slide: Spring; moved?: boolean }
 interface Tab extends Item { sid: number; dot: HTMLElement; name: HTMLElement }
 
@@ -40,11 +40,12 @@ export class TabStrip {
     new ResizeObserver(() => { this.measure(false); this.onChange() }).observe(host)
   }
 
-  /** 列出这些标签。canAdd：有工作台才开得了终端 */
-  show(list: TabInfo[], active: number | undefined, canAdd: boolean) {
+  /** 列出这些标签。on：有工作台才显示；canAdd：给不给「新终端」，秘书那里没有 */
+  show(list: TabInfo[], active: number | undefined, on: boolean, canAdd = true) {
     const old = new Map(this.tabs.map((t) => [t.sid, t])), before = this.active
-    let changed = this.host.hidden === canAdd
-    this.host.hidden = !canAdd
+    let changed = this.host.hidden === on || this.add.el.hidden === canAdd
+    this.host.hidden = !on
+    this.add.el.hidden = !canAdd
     this.tabs = list.map((s) => old.get(s.sid) ?? this.create(s))
     list.forEach((s, i) => { if (this.update(this.tabs[i]!, s)) changed = true })
     // 关掉的一两个化成光点散掉；整批换掉的是切了工作台，不用
@@ -80,8 +81,8 @@ export class TabStrip {
 
   /** 现在看上去各在哪儿，按标题栏左上角算 */
   get picture() {
-    const { box, add } = this, end = add.x + add.w + add.slide.value + PAD
-    if (!box.w) return { tabs: [] }
+    const { box } = this, last = this.add.el.hidden ? this.tabs.at(-1) : this.add, end = last ? last.x + last.w + last.slide.value + PAD : 0
+    if (!box.w || !last) return { tabs: [] }
     const x0 = box.x + this.view.x - this.scroll.value, y = box.y + PAD, h = box.h - PAD * 2
     const tray = { ...box, w: end }, left = box.x + this.view.x
     // 那头还有滚出去的，就在边上淡掉（和 .more-left、.more-right 一致）；没有就放到外面去，不碍着玻璃边上的光

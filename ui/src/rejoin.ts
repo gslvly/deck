@@ -1,7 +1,9 @@
 // 断线后接回还在跑的终端：哪些收掉、哪些接回，以及怎么把错过的输出补齐，不乱、不漏、不重
 
+import type { Role } from './bridge'
+
 /** 那头还开着的终端 */
-export interface Kept { sid: number; ws: string; cwd: string }
+export interface Kept { sid: number; ws: string; cwd: string; role?: Role }
 
 /** gone 是已经不在的；all 是接下来该有的，按编号排，标签也是这个顺序 */
 export function rejoin(have: number[], kept: Kept[]): { gone: number[]; all: Kept[] } {

@@ -180,3 +180,36 @@ test('没连着时先点了一个工作台，连上以后直接在里面开终�
   await spawned(BASE + 1)
   assert.equal(far.sessions.active?.ws, '/srv')
 })
+
+test('外壳开的工人：多一个标签，不把人拉过去；秘书切过去才开', async () => {
+  const { fleet, emit, spawned, tabs, view, sent, waiting } = await both()
+  const here = fleet.get('')!
+  let asked = 0
+  here.sessions.onSecretary = () => { asked++ }
+  emit('data', { sid: 5, d: '早到的' })
+  emit('opened', { sid: 5, ws: '/root', cwd: '/root/api', role: 'worker' })
+  assert.equal(fleet.current.id, FAR)
+  assert.equal(view(5).written, '早到的')
+  assert.ok(sent.some((m) => m.m === 'resize' && m.sid === 5))
+
+  fleet.showSecretary()
+  assert.equal(asked, 1)
+  assert.deepEqual([fleet.current.id, tabs()], ['', []])
+  emit('opened', { sid: 6, ws: 'deck:secretary', cwd: '/s', role: 'secretary' })
+  assert.ok(view(6).shown)
+  assert.deepEqual(tabs(), [6])
+  fleet.showSecretary()
+  assert.equal(asked, 1)
+  emit('workspaces', { at: '', list: ['/root'] }) // 工作台变了不碍着它
+  assert.ok(view(6).shown)
+  fleet.show(here, '/root')
+  assert.deepEqual(tabs(), [1, 5])
+
+  // 后台断了再连上：工人和秘书不能变成普通终端重开
+  emit('bridge-exit', { at: '' })
+  emit('ready', { at: '', home: '', distro: '' })
+  await soon()
+  assert.equal(waiting.filter((w) => w.m === 'spawn').length, 1)
+  await spawned(1)
+  assert.deepEqual(tabs(), [1])
+})

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 (cd wsl && go build -o "$OLDPWD/bin/deck" .)
 BRIDGE="$PWD/bin/deck"
 go build -o "$BRIDGE-sshtest" ./sshtest/serve
-PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock places wire)
+PARTS=("$@"); [ $# -gt 0 ] || PARTS=(terminal folders agents preview markdown explorer autostart dock places secretary wire)
 WINTMP=$(cd /mnt/c && cmd.exe /c 'echo %TEMP%' 2>/dev/null </dev/null | tr -d '\r\n')
 DIR="$(wslpath -u "$WINTMP")/deck-web-verify"
 mkdir -p "$DIR"
@@ -20,17 +20,18 @@ EXPLORER=/tmp/deck-web-explorer
 AUTOSTART=/tmp/deck-web-autostart
 TRASH=/tmp/deck-web-trash
 PLACES=/tmp/deck-web-places
+SECRETARY=/tmp/deck-web-secretary
 PREVIEW=/tmp/deck-web-preview MARKDOWN=/tmp/deck-web-markdown
 cleanup() {
   [ -z "${SSHD:-}" ] || { kill "$SSHD"; pkill -f "^$PLACES/home/.local/bin/deck bridge" || true; }
   [ -z "${KEEP:-}" ] || rm -rf "$KEEP"
-  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$TRASH"
+  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$TRASH"
   # verify.ps1 自己会清；这里管它被中途打断的情况
   if [[ " ${PARTS[*]} " = *" explorer "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest' /f </dev/null >/dev/null 2>&1 || true; fi
   if [[ " ${PARTS[*]} " = *" autostart "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest-autostart' /f </dev/null >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
-rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$TRASH"
+rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$TRASH"
 mkdir -p "$AUTOSTART" "$EXPLORER"/{last,"中文 目录"} "$DIR/explorer/冷 启动" "$DIR/explorer/盘 上"
 mkdir -p "$FOLDERS"/{old/web,api/{src/deep,docs,.git,'带 空格'},new/web/sub}
 touch "$FOLDERS"/api/{README.md,go.mod,.env,file2.txt,file10.txt}
@@ -47,6 +48,10 @@ done
 EOF
 chmod +x "$AGENTS/claude"
 cp "$AGENTS/claude" "$AGENTS/codex"
+# 秘书自测用的：两个仓库，和会按剧本回答的假 claude
+mkdir -p "$SECRETARY"/shop/{api,web}
+git init -q "$SECRETARY/shop/api"; git init -q "$SECRETARY/shop/web"
+cp "$OLDPWD/wsl/testdata/claude.sh" "$SECRETARY/claude"
 # 预览自测用的文件：各种换行、编码、大小
 mkdir -p "$PREVIEW" "$MARKDOWN/docs"
 printf 'function add(a, b) {\n  return a + b\n}\n' > "$PREVIEW/a.js"
@@ -106,7 +111,7 @@ if [[ " ${PARTS[*]} " = *" places "* ]]; then
 fi
 run() {
   mkdir -p "$1"
-  rm -f "$1"/{result.json,result.json.settings,result.json.log} "$1"/*.png "$1"/*.want
+  rm -f "$1"/{result.json,result.json.settings,result.json.log,tasks.json} "$1"/*.png "$1"/*.want
   if [ "$1" = folders ]; then
     printf '{"workspaces":["%s/old/web","%s/api"],"workspace":"%s/api"}' "$FOLDERS" "$FOLDERS" "$FOLDERS" > "$1/result.json.settings"
   fi
@@ -120,6 +125,7 @@ run() {
     cp "$PLACES/port" "$1/port"
     printf '{"workspaces":["%s"],"workspace":"%s"}' "$PLACES" "$PLACES" > "$1/result.json.settings"
   fi
+  if [ "$1" = secretary ]; then printf '{"workspaces":["%s/shop"],"workspace":"%s/shop"}' "$SECRETARY" "$SECRETARY" > "$1/result.json.settings"; fi
   if [ "$1" = preview ]; then printf '{"workspaces":["%s"],"workspace":"%s"}' "$PREVIEW" "$PREVIEW" > "$1/result.json.settings"; fi
   if [ "$1" = markdown ]; then printf '{"workspaces":["%s"],"workspace":"%s","previewWidth":600}' "$MARKDOWN" "$MARKDOWN" > "$1/result.json.settings"; fi
   timeout 70 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$DIR/verify.ps1")" \
