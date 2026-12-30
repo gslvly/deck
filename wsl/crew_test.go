@@ -326,11 +326,10 @@ func TestSecretaryGate(t *testing.T) {
 		{"Read", "file_path", "/tmp/s-1/tasks/../../x.output", "ask"},
 		{"Read", "file_path", "/home/me/.ssh/id_rsa", "ask"},
 		{"Skill", "skill", "deck:tasks", "allow"},
-		{"Read", "file_path", "/h/sec/.claude/skills/pr/list.md", "allow"},
-		{"Read", "file_path", "/h/sec/.deck/skills/tasks/SKILL.md", "allow"},
-		{"Read", "file_path", "/h/sec/.claude/skills/../../../me/.ssh/id_rsa", "ask"},
-		{"Read", "file_path", "/h/sec/.claude/settings.json", "ask"},
-		{"Read", "file_path", ".claude/skills/a", "ask"},
+		{"Read", "file_path", "/h/sec/skills/pr/list.md", "allow"},
+		{"Read", "file_path", "/h/sec/skills/../../me/.ssh/id_rsa", "ask"},
+		{"Read", "file_path", "/h/sec/settings.json", "ask"},
+		{"Read", "file_path", "skills/a", "ask"},
 	} {
 		if got, _ := ask(c.tool, map[string]any{c.key: c.value}); got != c.want {
 			t.Errorf("%s %s：得到 %s", c.tool, c.value, got)

@@ -51,7 +51,8 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 外壳：`secretary.go` 管秘书开关和补报，`tasks.go` 管任务和排队（存在设置旁边的 `tasks.json`），`errands.go` 办 `deck task`，`crew.go` 接到机器上。只认本机秘书的终端，别的机器发来的 `task` 不理。
   - 服务器上的工人：断线、重连、重开后怎么对上在 `tasks_far.go`，没连着时请用户点连接的卡片在 `doors.go`。派活、交话都带编号，断在半路要用同一个编号再发，那头（`wsl/once.go`）只办一次。
   - **服务器发来的不可信**：都先过 `guard.go`，只放行认得的种类和字段，新加消息要在那里写明；给秘书看的要经 `errands_text.go` 圈起来。连接、信任、审批只能由用户点。
-  - `wsl/`：`hire.go` 开 claude，`fit.go` 开之前看装没装、登没登录；`desk.go` 备好秘书的文件夹和启动参数；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。职责在 `secretary/duty.md`，每次都带着，保持短；详细用法写在 `secretary/skills/`。
+  - `wsl/`：`hire.go` 开 claude，`fit.go` 开之前看装没装、登没登录；`desk.go` 备好秘书的文件夹和启动参数，`desk_settings.go` 合并它的设置；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。自带的提示词、skill 在 `secretary/`，摆法和用户那边一样：职责在 `SYSTEM.md`，每次都带着，保持短；详细用法写在 `skills/`。
+  - 秘书**只加载自己文件夹里的**，用户改过的不能覆盖；不要加会读到 `~/.claude` 或上层文件夹的启动参数。
   - **等审批时绝不能往里打字**：给工人打字只走 `crew.Tell`，它和 `PreToolUse` 用同一把锁。不要另开写入的路。
   - 信任文件夹：`deck hire` 先来问 bridge（`consent.go`），没信任过就弹卡片，用户点了才由 `trust.go` 记进 Claude 的 `.claude.json`。**不能加别的能记信任的路**。
   - 在卡片上写给秘书、工人的话走 `mail.go`，不能打字时留着，不直接 `write`。

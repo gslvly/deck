@@ -51,6 +51,9 @@ func TestRealClaude(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	o.press(o.task(1).Sid, "approve", "")
+	o.reads(o.task(1).Sid, "Makeautomodeyourdefault") // Claude 只推荐这一次，点掉才算停下。秘书那里不弹，它不读用户平时的设置
+	time.Sleep(500 * time.Millisecond)
+	o.types(o.task(1).Sid, "\x1b")
 	o.reads(boss, "汇报：任务1「修登录x$y」（shop/api）停下了")
 	o.reads(boss, "登录修好了")
 
@@ -184,9 +187,6 @@ func (o *office) boss() (sid int, say func(string)) {
 	o.card(func() int { return boss }, subtypeTrust)
 	o.press(boss, "approve", "")
 	o.reads(boss, "manualmodeon")
-	o.reads(boss, "Makeautomodeyourdefault") // Claude 只推荐这一次，选「不」
-	time.Sleep(500 * time.Millisecond)
-	o.types(boss, "\x1b")
 	time.Sleep(500 * time.Millisecond)
 	return boss, func(text string) {
 		o.types(boss, text)
@@ -287,9 +287,9 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 		case 0:
 			tool, input = "Skill", map[string]any{"skill": "deck:tasks"}
 		case 1:
-			tool, input = "Skill", map[string]any{"skill": "pr"}
+			tool, input = "Skill", map[string]any{"skill": "deck:pr"}
 		case 2:
-			tool, input = "Read", map[string]any{"file_path": dir + "/.claude/skills/pr/more.md"}
+			tool, input = "Read", map[string]any{"file_path": dir + "/skills/pr/more.md"}
 		case 3:
 			tool, input = bash("touch skilled", false)
 		default:

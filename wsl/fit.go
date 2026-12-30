@@ -85,12 +85,20 @@ func ownLogin() bool {
 	}
 	for _, d := range place.dirs {
 		for _, name := range []string{"settings.json", "settings.local.json"} {
-			raw, _, _, _ := readSettingsFile(filepath.Join(d, ".claude", name))
-			for _, sign := range []string{"ANTHROPIC_", "CLAUDE_CODE_", "apiKeyHelper"} {
-				if strings.Contains(string(raw), sign) {
-					return true
-				}
+			if hasLogin(filepath.Join(d, ".claude", name)) {
+				return true
 			}
+		}
+	}
+	return false
+}
+
+// hasLogin 看一份设置里有没有登录用的。
+func hasLogin(path string) bool {
+	raw, _, _, _ := readSettingsFile(path)
+	for _, sign := range []string{"ANTHROPIC_", "CLAUDE_CODE_", "apiKeyHelper"} {
+		if strings.Contains(string(raw), sign) {
+			return true
 		}
 	}
 	return false

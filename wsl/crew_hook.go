@@ -33,8 +33,14 @@ type askCard struct {
 
 const kindCrew = "crew"
 
-// crewSettings 是给 claude --settings 的内容。home 是秘书待的文件夹，工人不用给。
-func crewSettings(deck, role, home string) string {
+// crewSettings 是给工人的 claude --settings 的内容。
+func crewSettings(deck string) string {
+	raw, _ := json.Marshal(crewRules(deck, roleWorker, ""))
+	return string(raw)
+}
+
+// crewRules 是 claude 的设置里 Deck 必须有的那些。home 是秘书待的文件夹，工人不用给。
+func crewRules(deck, role, home string) map[string]any {
 	command := shellQuote(deck) + " crew " + role
 	if home != "" {
 		command += " " + shellQuote(home)
@@ -51,8 +57,7 @@ func crewSettings(deck, role, home string) string {
 		settings["disableAllHooks"] = false
 		settings["disableSkillShellExecution"] = true // skill 正文里的 !`命令` 一打开就跑，不经过 hook
 	}
-	raw, _ := json.Marshal(settings)
-	return string(raw)
+	return settings
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

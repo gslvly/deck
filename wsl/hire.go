@@ -7,8 +7,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 )
@@ -36,6 +36,7 @@ type hireRun struct {
 	Bin    string   `json:"bin,omitempty"` // 空的就从 PATH 里找 claude
 	Args   []string `json:"args"`
 	Config string   `json:"config,omitempty"` // 换一个 CLAUDE_CONFIG_DIR，自测用
+	Desk   string   `json:"desk,omitempty"`   // 秘书待的文件夹，工人没有
 }
 
 func (h *hiring) command() []string {
@@ -60,18 +61,18 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 		return spawnResult{}, fmt.Errorf("交代的话太长了，最多 %d KB", maxPrompt>>10)
 	}
 	var args []string
-	cwd := req.Cwd
+	cwd, desk := req.Cwd, ""
 	switch req.Role {
 	case roleSecretary:
 		if cwd, err = b.secretaryHome(); err != nil {
 			return spawnResult{}, err
 		}
-		args = secretaryArgs(deck, cwd)
+		args, desk = secretaryArgs(cwd), cwd
 	case roleWorker:
 		if st, err := os.Stat(expandPath(b.cfg.Home, cwd)); err != nil || !st.IsDir() { // 不能换个地方开工
 			return spawnResult{}, errors.New("没有这个文件夹：" + cwd)
 		}
-		args = []string{"--settings", crewSettings(deck, roleWorker, ""), "--append-system-prompt", workerOrder}
+		args = []string{"--settings", crewSettings(deck), "--append-system-prompt", workerOrder}
 	default:
 		return spawnResult{}, errors.New("不认识的角色：" + req.Role)
 	}
@@ -82,7 +83,7 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 		args = append(args, "--", plainText(req.Text))
 	}
 	return b.ptys.start(cwd, req.Ws, req.Cols, req.Rows, out, &hiring{
-		role: req.Role, key: req.Key, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
+		role: req.Role, key: req.Key, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig, Desk: desk}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
 	})
 }
 
@@ -118,10 +119,21 @@ func runHire(environ []string) error {
 	}
 	if run.Config != "" {
 		_ = os.Setenv("CLAUDE_CONFIG_DIR", run.Config)
-		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") }), "CLAUDE_CONFIG_DIR="+run.Config)
+		env = setEnv(env, "CLAUDE_CONFIG_DIR", run.Config)
 	}
-	if err := checkLogin(bin, env); err != nil {
-		return err
+	if run.Desk != "" {
+		deck, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if env, err = settleDesk(run.Desk, deck, env); err != nil {
+			return err
+		}
+	}
+	if run.Desk == "" || !hasLogin(filepath.Join(run.Desk, deskSettings)) {
+		if err := checkLogin(bin, env); err != nil {
+			return err
+		}
 	}
 	seekConsent(os.Getenv, os.Stdout)
 	return syscall.Exec(bin, append([]string{"claude"}, run.Args...), env)

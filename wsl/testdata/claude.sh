@@ -15,6 +15,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[ ! -f "$settings" ] || settings=$(<"$settings") # 秘书给的是文件
 [[ $settings =~ \'([^\']+)\'\ crew\ ([a-z]+) ]] || { echo '没有给 hook'; exit 1; }
 deck=${BASH_REMATCH[1]} role=${BASH_REMATCH[2]}
 id=${resume:-$(printf '%08x-0000-4000-8000-000000000000' $$)}

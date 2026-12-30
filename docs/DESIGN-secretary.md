@@ -105,15 +105,19 @@ Claude 第一次在一个仓库里启动，会先问信不信任，因为仓库�
 
 都在本机 bridge 那头的 `~/.config/deck/secretary/`（Windows 上就是 WSL 里），改了下次打开秘书生效：
 
-| 位置 | 是谁的 | 内容 |
-|---|---|---|
-| `CLAUDE.md` | 用户的，升级不动 | 补充说明 |
-| `.claude/skills/<名字>/SKILL.md` | 用户的，升级不动 | skill，和 Claude Code 里的写法一样 |
-| `.deck/` | Deck 的，每次打开都重写 | 自带的 skill：`deck:tasks` 派活的详细用法，`deck:guide` Deck 怎么用 |
+| 位置 | 内容 |
+|---|---|
+| `SYSTEM.md` | 系统提示词：职责，只留不能忘的规矩，保持短 |
+| `AGENTS.md` | 用户的补充说明，一开始只有一段注释 |
+| `skills/<名字>/SKILL.md` | skill，用的时候叫 `deck:<名字>`。自带 `tasks`（派活的详细用法）和 `guide`（Deck 怎么用），用到才读 |
+| `settings.json` | 模型、语言这些，和 Claude Code 的设置写法一样。第一次打开时照用户平时的抄一份，以后各管各的 |
+| `.deck/`、`.claude-plugin/` | Deck 自己用的，每次打开都重写 |
 
-每次都带着的职责（`wsl/secretary/duty.md`）只留不能忘的规矩，详细用法放在自带的 skill 里（`wsl/secretary/skills/`），用到才读。都是直接在 claude 的启动命令上加参数：职责用 `--append-system-prompt`，自带的 skill 用 `--plugin-dir`，用户的两样它在自己的文件夹里启动就会加载。参数在 `wsl/desk.go` 的 `secretaryArgs` 里拼。
-
-用户平时装在 `~/.claude/skills` 里的也会加载，留着不挡：要挡就得连用户的 Claude 设置一起不要，登录方式、模型也写在里面，会开不起来；里面的命令反正一条条要用户点。
+- **都能改**。自带的几份源码在 `wsl/secretary/`，没改过的随 Deck 更新，改过的不动，删掉就恢复；改没改过，和 `.deck/original` 里上次放进去的原样比。改过的收不到更新，要自己看原样合进去。
+- **只加载这里的**。`~/.claude` 和上层文件夹里的 skill、`CLAUDE.md`、设置，Claude 自带的 skill，记在别处的记忆，都不加载：启动时设置来源给空的，整个文件夹当成一个叫 `deck` 的插件交进去。`AGENTS.md` 由 Deck 读出来接在系统提示词后面，让 claude 自己找会把上层的也带进来。参数在 `wsl/desk.go` 的 `secretaryArgs`。
+- **登录和环境变量照用平时的**。`~/.claude/settings.json` 里的 `env` 和登录方式每次现带过去，不抄进来，免得密钥多存一份。秘书的 `settings.json` 里写了的优先。
+- **安全的规矩改不掉**。哪些命令要问用户由 hook 决定（`secretaryGate`），用户的设置和它合并时以它为准，见 `wsl/desk_settings.go`。
+- 旧版的 `CLAUDE.md` 和 `.claude/skills` 会自动搬到新位置。
 
 **能做什么**
 
@@ -132,7 +136,7 @@ Deck 的能力只有 `deck task` 这一个出口，直接放行：
 
 `run`、`send`、`wait` 放在后台等，不耽误用户继续和秘书说话。
 
-别的命令、读别的文件，每次都弹审批由用户点，用户的设置里放行过、skill 里写了 `allowed-tools`、或者开着 bypass 也一样问。加载 skill、读秘书自己那两处 skill 里的文件不问。skill 正文里 `!` 加反引号的命令一打开就跑、不经过审批，所以关掉了。改文件的工具和 MCP 不给。审批、信任文件夹、连接服务器没有对应的命令，秘书不能代替用户做。
+别的命令、读别的文件，每次都弹审批由用户点，用户的设置里放行过、skill 里写了 `allowed-tools`、或者开着 bypass 也一样问。加载 skill、读秘书自己 skill 里的文件不问。skill 正文里 `!` 加反引号的命令一打开就跑、不经过审批，所以关掉了。改文件的工具和 MCP 不给。审批、信任文件夹、连接服务器没有对应的命令，秘书不能代替用户做。
 
 只有秘书的终端能用这组命令。工人和服务器上的程序不行，不然一台服务器就能指挥别的机器。
 
@@ -190,7 +194,6 @@ SSH 要多考虑的：
 - 设置里开着 bypass、放行了 `ls`，秘书跑 `ls` 照样要用户点，`deck task` 不用点；用 `;` 等夹带的会被拒。
 - 后台等工人做完再接着说可行。整个流程用真的 claude 配本机假接口走通，见 `crew_real_test.go`。
 - 问信不信任、审批、提问时，claude 都会报 `blocked`；它的 `Stop` hook 带着完整回答，和还没跑完的后台命令。按 Esc 打断没有 `Stop`，只会变回空闲。
-- 平时开着 bypass 的用户第一次打开秘书，Claude 可能会问一次要不要默认改用 auto，由用户选。
 - 信任过的仓库，在它旁边开的 git worktree 不再问。
 - 从仓库目录启动，会加载仓库和上层工作台的 `CLAUDE.md`，但 skill 只有仓库自己的，工作台那层的不加载。
 - 工作台信任过，里面的普通子文件夹不再问，独立的 git 仓库还会问；开着 bypass 也一样问。
@@ -199,10 +202,11 @@ SSH 要多考虑的：
 - 提前给仓库写好信任记录，在仓库和它的子目录里启动都不再弹框。
 - 服务器上没装过 `deck setup`，用真的 claude 走通：没登录说得出来，信任、审批、结果都拿得到（`far_real_test.go`，服务器是 `sshtest/` 冒充的）。
 - `claude auth status` 约 50 毫秒，认环境变量、用户设置里的 `env` 和 `apiKeyHelper`；还没信任的仓库自己带的登录设置它不算，所以那种不拦。旧版没有这个命令，会当成交代的话，先看版本号。
-- 秘书的文件夹里 `CLAUDE.md`、`.claude/skills`，`--plugin-dir` 给的，全局 `~/.claude/skills`，都会加载。全局的只有用 `--setting-sources project,local` 才挡得住，用户的设置和全局 `CLAUDE.md` 会一起没掉。
+- `--setting-sources project,local` 挡得住全局的 skill，挡不住 `~/.claude/CLAUDE.md` 和上层文件夹的 skill、`CLAUDE.md`：它从当前文件夹一路往上找。给空的（`--setting-sources ""`）才都没有，这时 `--settings`、`--plugin-dir` 给的照样算，OAuth 登录也还认。
+- `disableBundledSkills` 关掉 Claude 自带的 skill，只剩 `plugin-authoring`，要在 `skillOverrides` 里单独关。
 - skill 写了 `allowed-tools: Bash`，用工具跑命令照样先问 hook，要用户点，`context: fork` 的也是；但正文里的 `!` 命令会直接跑，不经过 hook。`disableSkillShellExecution` 能关掉。
 - skill 里可以自带 hook，它的命令也不用审批就会跑，但它说「允许」压不过 Deck 的「问用户」。文件是用户自己放的，和他平时用 claude 一样，没有拦。
 - 审批框刚画出来的一小会儿（不到半秒）按键不算，卡片上点太快会没反应，过几秒卡片会再弹。
-- 平时一条条审批（`default`）的用户，第一个工人停下时可能碰到「要不要默认改用 auto」，这时算在等用户处理，要去终端里选一次。没有 hook 报这件事，所以不弹卡片。
+- 从来没回答过的用户，第一个工人停下时可能碰到「要不要默认改用 auto」，这时算在等用户处理，要去终端里选一次。没有 hook 报这件事，所以不弹卡片。
 
 macOS 还没试。
