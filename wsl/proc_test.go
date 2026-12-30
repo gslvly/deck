@@ -7,6 +7,7 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // 各个系统问法不同，问出来的要一样。
@@ -15,8 +16,8 @@ func TestProcInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 经链接启动，名字按链接的算
-	real, err := exec.LookPath("sleep")
+	// 经链接启动，名字按链接的算。不用 sleep：新版 Ubuntu 的换了名字就不肯运行
+	real, err := exec.LookPath("bash")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,19 +25,29 @@ func TestProcInfo(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(link, "30")
+	args := []string{link, "-c", "read x"}
+	cmd := exec.Command(link, args[1:]...)
+	if _, err := cmd.StdinPipe(); err != nil { // 一直没人写，它就一直等着
+		t.Fatal(err)
+	}
 	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	pid := cmd.Process.Pid
+	for i := 0; i < 200; i++ { // 刚起来的一瞬间还读不到参数
+		if _, argv := procCommand(pid); len(argv) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
 	if got, err := procCwd(pid); err != nil || got != dir {
 		t.Errorf("procCwd = %q, %v，应该是 %q", got, err, dir)
 	}
-	if comm, argv := procCommand(pid); comm != "codex" || !slices.Equal(argv, []string{link, "30"}) {
+	if comm, argv := procCommand(pid); comm != "codex" || !slices.Equal(argv, args) {
 		t.Errorf("procCommand = %q, %q", comm, argv)
 	}
 	if isProcMissingOrZombie(pid) {
