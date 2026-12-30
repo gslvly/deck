@@ -35,7 +35,7 @@ type hookPacket struct {
 	Tool    string `json:"tool,omitempty"`   // tool name from PermissionRequest, e.g. "Bash"
 	Detail  string `json:"detail,omitempty"` // what is about to happen, see describeAsk
 
-	// 只有 kindOpen 用：打开哪个文件夹，成没成要回一句
+	// kindOpen：打开哪个文件夹，成没成要回一句；kindConsent：Claude 记信任的文件
 	Path  string `json:"path,omitempty"`
 	reply func(error)
 
@@ -172,7 +172,7 @@ func (s *signalServer) handleConn(conn net.Conn) {
 		s.onPacket(pkt)
 		return
 	}
-	if (pkt.Kind == kindCrew || pkt.Kind == kindTask) && s.onPacket != nil {
+	if (pkt.Kind == kindCrew || pkt.Kind == kindTask || pkt.Kind == kindConsent) && s.onPacket != nil {
 		pkt.conn, _ = conn.(*net.UnixConn)
 		s.onPacket(pkt)
 		return

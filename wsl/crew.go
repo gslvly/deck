@@ -17,7 +17,8 @@ const (
 // 工人现在怎样。停下以后（idle）才能往里面打字。
 const (
 	crewStarting = "starting" // claude 还没起来，或者卡在信任之类的框上
-	crewTrust    = "trust"    // 在问信不信任这个文件夹
+	crewTrust    = "trust"    // 卡片在问信不信任这个文件夹
+	crewStuck    = "stuck"    // claude 自己停在启动画面上，多半也是在问信不信任
 	crewIdle     = "idle"
 	crewWorking  = "working"
 	crewAsking   = "asking" // 等用户审批、回答提问、确认计划
@@ -30,11 +31,14 @@ const (
 	hookTool     = "PreToolUse"
 	hookStop     = "Stop"
 	hookStopFail = "StopFailure"
+	hookAsk      = "PermissionRequest"
+	hookNotice   = "Notification"
 )
 
 const (
 	cutAfter        = 2 * time.Second        // 状态变成空闲这么久还没等到 Stop，就是被打断了
 	pasteWait       = 200 * time.Millisecond // 粘贴完隔一会儿再按回车，不然会算进粘贴里
+	askGrace        = 2 * time.Second        // 在等人了，过这么久还没有 hook 说是什么事，就自己提醒一声
 	submitWait      = 6 * time.Second        // 按了回车，等 claude 说收到了
 	crewHookTimeout = 15                     // 秒，要比 submitWait 长
 )
@@ -59,21 +63,25 @@ type crew struct {
 	write  func(string)
 	status func() string // 程序自己报的（OSC 7501）
 	tell   func(crewEvent)
+	raise  func(askCard) // 有事要用户处理
 
-	gate sync.Mutex
+	consent consent
+	gate    sync.Mutex
 
 	mu                   sync.Mutex
 	e                    crewEvent
 	stopped              bool // 收到了 Stop，等它自己报空闲
 	stopEnd              string
+	asked                bool // 已经提醒过用户在等什么
 	draft                bool // 用户在输入框里打了字，还没发出去
 	change               int  // 每有动静加一，过一会儿再看时用来认出没再变
 	submitted            chan struct{}
 	cutAfter, submitWait time.Duration
+	askGrace             time.Duration
 }
 
-func newCrew(role string, sid int, write func(string), status func() string, tell func(crewEvent)) *crew {
-	return &crew{role: role, write: write, status: status, tell: tell, cutAfter: cutAfter, submitWait: submitWait,
+func newCrew(role string, sid int, write func(string), status func() string, tell func(crewEvent), raise func(askCard)) *crew {
+	return &crew{role: role, write: write, status: status, tell: tell, raise: raise, cutAfter: cutAfter, submitWait: submitWait, askGrace: askGrace,
 		e: crewEvent{Type: "crew", Sid: sid, State: crewStarting}}
 }
 
@@ -94,13 +102,18 @@ func (c *crew) Hook(h crewHook) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if h.Ask != nil {
+		c.asked = true
+		c.raise(*h.Ask)
+		return
+	}
 	c.change++
 	switch h.Event {
 	case hookStart:
 		c.draft = false
 		c.set(crewIdle)
 	case hookPrompt:
-		c.draft, c.stopped = false, false
+		c.draft, c.stopped, c.asked = false, false, false
 		c.e.Session = h.Session
 		c.set(crewWorking)
 		if c.submitted != nil {
@@ -108,7 +121,7 @@ func (c *crew) Hook(h crewHook) {
 			c.submitted = nil
 		}
 	case hookTool:
-		c.stopped = false
+		c.stopped, c.asked = false, false
 		c.set(crewWorking)
 	case hookStop, hookStopFail:
 		c.stopped, c.stopEnd = true, turnDone
@@ -116,6 +129,10 @@ func (c *crew) Hook(h crewHook) {
 			c.stopEnd = turnFailed
 		}
 		c.e.Answer = h.Answer
+		if c.role == roleSecretary { // 它派出去的都在后台等着，话说完就是说完了
+			c.finish(c.stopEnd)
+			return
+		}
 		if h.Background {
 			c.set(crewLinger)
 		}
@@ -130,19 +147,47 @@ func (c *crew) Status(state string) {
 	c.change++
 	now := c.e.State
 	switch {
+	case now == crewTrust:
 	case now == crewStarting && state == statusBlocked:
-		c.set(crewTrust)
-	case now == crewTrust && state != statusBlocked:
+		c.set(crewStuck)
+		c.raise(askCard{Subtype: askInTerminal, Message: "Claude 停在启动画面上，多半在问信不信任这个文件夹。要到它的终端里自己选"})
+	case now == crewStuck && state != statusBlocked:
 		c.set(crewStarting)
-	case now == crewStarting:
+	case now == crewStarting || now == crewStuck:
 	case state == statusBlocked:
 		c.set(crewAsking)
+		c.remind()
 	case state == "working":
 		if now == crewAsking {
 			c.set(crewWorking)
 		}
 	default:
 		c.settle(state)
+	}
+}
+
+// remind 在没有 hook 说明的时候也提醒一声：有的框不经过 hook。
+func (c *crew) remind() {
+	at := c.change
+	time.AfterFunc(c.askGrace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.change == at && !c.asked {
+			c.asked = true
+			c.raise(askCard{Subtype: askInTerminal, Message: "它停在一个要你选的画面上"})
+		}
+	})
+}
+
+// Consent 记下是不是在等用户决定信不信任。
+func (c *crew) Consent(waiting bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.change++
+	if waiting {
+		c.set(crewTrust)
+	} else if c.e.State == crewTrust {
+		c.set(crewStarting)
 	}
 }
 
@@ -206,11 +251,11 @@ func (c *crew) ready() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
-	case c.e.State == crewStarting || c.e.State == crewTrust:
+	case c.e.State == crewStarting || c.e.State == crewTrust || c.e.State == crewStuck:
 		return errCrewStarting
 	case c.e.State == crewAsking || status == statusBlocked:
 		return errCrewAsking
-	case c.e.State != crewIdle || status == "working":
+	case c.e.State != crewIdle || status == "working" && c.role != roleSecretary: // 秘书的后台命令在跑也算在忙
 		return errCrewBusy
 	case c.draft:
 		return errCrewDraft
@@ -256,7 +301,7 @@ func (c *crew) Halt() error {
 	case crewWorking, crewAsking:
 		c.write("\x1b")
 		return nil
-	case crewStarting, crewTrust:
+	case crewStarting, crewTrust, crewStuck:
 		return errCrewStarting
 	case crewLinger: // Esc 停不掉后台命令
 		return errCrewBusy

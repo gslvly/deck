@@ -1,7 +1,7 @@
 #!/bin/bash
 # 自测用的假 claude：像真的一样报状态（OSC 7501）、调用 --settings 里的 hook，回答是编的。
 # 交代的话里有这些字，就照着演：「审批」停下来等人按键；「后台」话说完了命令还在跑；「慢慢」多干一会儿；「退出」自己退出。
-# 文件夹名字带 untrusted 的，先问信不信任。秘书这边，用户打 deck 开头的一行，就照着运行。
+# 文件夹名字带 stubborn 的，记过信任也还是先问。秘书这边，用户打 deck 开头的一行，就照着运行。
 settings= prompt= resume=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -27,6 +27,9 @@ turn() {
     *慢慢*) sleep "${FAKE_SLOW:-1}";;
     *审批*)
       hook PreToolUse ',"tool_name":"Bash","tool_input":{}'
+      hook PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"npm test"}'
+      # 装过 deck setup 的，还会照样再报一遍
+      printf '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"npm test"}}' | "$deck" hook
       status blocked
       printf '要运行 npm test，可以吗？1 可以\r\n'
       IFS= read -rsn1 key
@@ -43,7 +46,7 @@ turn() {
 }
 printf '\033]7501;?\033\\'
 IFS= read -rsd '\' -t 5 _ # 终端说支持
-if [[ $PWD = *untrusted* ]]; then
+if [[ $PWD = *stubborn* ]]; then
   status blocked
   echo '信任这个文件夹吗？'
   IFS= read -rsn1 _

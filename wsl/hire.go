@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -28,16 +29,18 @@ const (
 
 // hiring 是要开的一个秘书或工人。
 type hiring struct {
-	role string
-	deck string
-	run  hireRun
-	tell func(crewEvent)
+	role  string
+	deck  string
+	run   hireRun
+	tell  func(crewEvent)
+	raise func(sid int, a askCard)
 }
 
 // hireRun 是要跑的程序，经环境变量交给 `deck hire`：参数里什么都可能有，不能让各种 shell 去拆。
 type hireRun struct {
-	Bin  string   `json:"bin,omitempty"` // 空的就从 PATH 里找 claude
-	Args []string `json:"args"`
+	Bin    string   `json:"bin,omitempty"` // 空的就从 PATH 里找 claude
+	Args   []string `json:"args"`
+	Config string   `json:"config,omitempty"` // 换一个 CLAUDE_CONFIG_DIR，自测用
 }
 
 func (h *hiring) command() []string {
@@ -81,7 +84,7 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 		args = append(args, "--", plainText(req.Text))
 	}
 	return b.ptys.start(cwd, req.Ws, req.Cols, req.Rows, out, &hiring{
-		role: req.Role, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args}, tell: func(e crewEvent) { b.events.Send(e) },
+		role: req.Role, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
 	})
 }
 
@@ -94,6 +97,13 @@ func secretaryArgs(deck, home string) []string {
 		"--strict-mcp-config",
 		"--append-system-prompt", secretaryDuty + "\n用户写的补充说明在 " + filepath.Join(home, "CLAUDE.md") + "，已经读进来了。",
 		"--system-prompt-snapshot", "off", // 不然接着聊时用的还是旧版的职责
+	}
+}
+
+// raise 提醒用户：秘书或工人在等他处理。
+func (b *Bridge) raise(sid int, a askCard) {
+	if s := b.ptys.Get(sid); s != nil {
+		b.signal(s, signalEvent{Type: "signal", Sid: sid, Kind: "approval", Source: "crew", Title: a.Title, Message: a.Message, Subtype: a.Subtype, Tool: a.Tool, Detail: a.Detail})
 	}
 }
 
@@ -137,6 +147,11 @@ func runHire(environ []string) error {
 			return errors.New("没找到 claude，先装好 Claude Code，在终端里能运行再来")
 		}
 	}
+	if run.Config != "" {
+		_ = os.Setenv("CLAUDE_CONFIG_DIR", run.Config)
+		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") }), "CLAUDE_CONFIG_DIR="+run.Config)
+	}
+	seekConsent(os.Getenv, os.Stdout)
 	return syscall.Exec(bin, append([]string{"claude"}, run.Args...), env)
 }
 

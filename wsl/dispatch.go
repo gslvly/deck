@@ -24,10 +24,16 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 		out.SendReply(req.ID, res, err)
 	case "task-reply":
 		b.tasks.Reply(req.N, req.Text, req.Fail)
+	case "trust": // 用户在卡片上点了信任
+		out.SendReply(req.ID, true, b.grant(req))
 	case "attach":
 		b.attach(out, req)
 	case "write":
 		if s := b.ptys.Get(req.Sid); s != nil && byUser(req.Data) {
+			if s.crew != nil && s.crew.consent.Pending() { // 这时打的字会留给 claude 当成按键
+				out.SendResult(req.ID, true)
+				return
+			}
 			s.alerts.Clear()
 			if s.crew != nil {
 				s.crew.Typed(req.Data)

@@ -123,7 +123,8 @@ type signalEvent struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Detail  string `json:"detail,omitempty"`
-	N       int64  `json:"n,omitempty"` // 常驻时才有：第几条提醒，重连后靠它认出收过的
+	Dir     string `json:"dir,omitempty"` // 信任卡片问的是哪个文件夹
+	N       int64  `json:"n,omitempty"`   // 常驻时才有：第几条提醒，重连后靠它认出收过的
 }
 
 // openEvent 是 `deck open` 要打开的文件夹。

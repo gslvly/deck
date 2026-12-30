@@ -15,11 +15,14 @@ type crewTest struct {
 	typed  []string
 	status string
 	onType func(string)
+	cards  []askCard
 }
 
-func newCrewTest() *crewTest {
+func newCrewTest() *crewTest { return newCrewAs(roleWorker) }
+
+func newCrewAs(role string) *crewTest {
 	c := &crewTest{}
-	c.crew = newCrew(roleWorker, 1, func(d string) {
+	c.crew = newCrew(role, 1, func(d string) {
 		c.mu.Lock()
 		c.typed = append(c.typed, d)
 		fn := c.onType
@@ -27,8 +30,12 @@ func newCrewTest() *crewTest {
 		if fn != nil {
 			fn(d)
 		}
-	}, func() string { c.mu.Lock(); defer c.mu.Unlock(); return c.status }, func(crewEvent) {})
-	c.cutAfter, c.submitWait = 30*time.Millisecond, 200*time.Millisecond
+	}, func() string { c.mu.Lock(); defer c.mu.Unlock(); return c.status }, func(crewEvent) {}, func(a askCard) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.cards = append(c.cards, a)
+	})
+	c.cutAfter, c.submitWait, c.askGrace = 30*time.Millisecond, 200*time.Millisecond, 30*time.Millisecond
 	return c
 }
 
@@ -60,7 +67,7 @@ func (c *crewTest) is(t *testing.T, state, end string, turn int) {
 func TestCrewTurns(t *testing.T) {
 	c := newCrewTest()
 	c.says(statusBlocked)
-	c.is(t, crewTrust, "", 0)
+	c.is(t, crewStuck, "", 0)
 	c.says("")
 	c.idle()
 	c.is(t, crewIdle, "", 0)
@@ -180,6 +187,52 @@ func TestCrewTellStopsHalfway(t *testing.T) {
 	c.onType = func(string) { go c.says(statusBlocked) }
 	if err := c.Tell("1"); err != errCrewUnsure || strings.Contains(c.keys(), "\r") {
 		t.Fatalf("%v %q", err, c.keys())
+	}
+}
+
+// 有 hook 说是什么事的，不用再笼统地提醒一次；没有的要补一句。
+func TestCrewReminds(t *testing.T) {
+	c := newCrewTest()
+	c.idle()
+	c.Hook(crewHook{Event: hookPrompt})
+	c.Hook(crewHook{Event: hookTool})
+	c.Hook(crewHook{Event: hookAsk, Ask: &askCard{Tool: "Bash", Detail: "npm test"}})
+	c.says(statusBlocked)
+	time.Sleep(80 * time.Millisecond)
+	c.says("working")
+	c.Hook(crewHook{Event: hookTool})
+	c.says(statusBlocked)
+	time.Sleep(80 * time.Millisecond)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.cards) != 2 || c.cards[0].Tool != "Bash" || c.cards[1].Subtype != askInTerminal {
+		t.Fatalf("%+v", c.cards)
+	}
+}
+
+// 秘书派出去的在后台等着时，它说完了就是说完了，能接着和它说；弹着审批框时还是不行。
+func TestSecretaryTurnWithBackground(t *testing.T) {
+	c := newCrewAs(roleSecretary)
+	c.onType = func(d string) {
+		if d == "\r" {
+			go c.Hook(crewHook{Event: hookPrompt})
+		}
+	}
+	c.idle()
+	c.says("working")
+	c.Hook(crewHook{Event: hookPrompt})
+	c.Hook(crewHook{Event: hookStop, Answer: "派出去了", Background: true})
+	c.is(t, crewIdle, turnDone, 1)
+	if err := c.Tell("好"); err != nil {
+		t.Fatal(err)
+	}
+	c.Hook(crewHook{Event: hookTool})
+	if err := c.Tell("1"); err != errCrewBusy {
+		t.Fatal(err)
+	}
+	c.says(statusBlocked)
+	if err := c.Tell("1"); err != errCrewAsking {
+		t.Fatal(err)
 	}
 }
 

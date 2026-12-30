@@ -15,10 +15,20 @@ import (
 
 // crewHook 是一次 hook 里要用到的。
 type crewHook struct {
-	Event      string `json:"event"`
-	Session    string `json:"session,omitempty"`
-	Answer     string `json:"answer,omitempty"`
-	Background bool   `json:"background,omitempty"` // 说完了，后台还有没跑完的
+	Event      string   `json:"event"`
+	Session    string   `json:"session,omitempty"`
+	Answer     string   `json:"answer,omitempty"`
+	Background bool     `json:"background,omitempty"` // 说完了，后台还有没跑完的
+	Ask        *askCard `json:"ask,omitempty"`        // 在等用户处理什么
+}
+
+// askCard 是卡片上说什么，见 ask.go。
+type askCard struct {
+	Title   string `json:"title,omitempty"`
+	Message string `json:"message,omitempty"`
+	Subtype string `json:"subtype,omitempty"`
+	Tool    string `json:"tool,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 const kindCrew = "crew"
@@ -26,7 +36,7 @@ const kindCrew = "crew"
 // crewSettings 是给 claude --settings 的内容。
 func crewSettings(deck, role string) string {
 	hooks := map[string]any{}
-	for _, event := range []string{hookStart, hookPrompt, hookTool, hookStop, hookStopFail} {
+	for _, event := range []string{hookStart, hookPrompt, hookTool, hookStop, hookStopFail, hookAsk, hookNotice} {
 		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{
 			"type": "command", "command": shellQuote(deck) + " crew " + role, "timeout": crewHookTimeout,
 		}}}}
@@ -68,7 +78,15 @@ func runCrew(args []string, stdin io.Reader, stdout io.Writer, getenv func(strin
 	if bad != nil || sid <= 0 {
 		return nil
 	}
-	pkt := hookPacket{Kind: kindCrew, Sid: sid, Crew: &crewHook{Event: in.Event, Session: in.Session, Answer: in.Answer, Background: len(in.Background) > 0}}
+	hook := &crewHook{Event: in.Event, Session: in.Session, Answer: in.Answer, Background: len(in.Background) > 0}
+	if in.Event == hookAsk || in.Event == hookNotice {
+		ask, ok := parseClaudeHook(raw, "")
+		if !ok || getenv("CLAUDE_CODE_SESSION_ATTENDED") == "0" { // 没人可问的，直接就被拒了
+			return nil
+		}
+		hook.Ask = &askCard{ask.Title, ask.Message, ask.Subtype, ask.Tool, ask.Detail}
+	}
+	pkt := hookPacket{Kind: kindCrew, Sid: sid, Crew: hook}
 	if conn, err := dialSignal(getenv("DECK_SOCKET"), pkt); err == nil { // bridge 不在了也别耽误 claude
 		_, _ = io.Copy(io.Discard, conn)
 		_ = conn.Close()

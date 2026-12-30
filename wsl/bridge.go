@@ -30,6 +30,7 @@ type bridgeConfig struct {
 	SocketPath      string
 	TrashDir        string
 	Claude          string // 秘书和工人用哪个 claude，空的就从 PATH 里找
+	ClaudeConfig    string // 它们用的 CLAUDE_CONFIG_DIR，空的就跟用户的
 	SecretaryDir    string // 秘书待的文件夹
 	WatchDebounce   time.Duration
 	OSCDedupeWindow time.Duration
@@ -54,7 +55,7 @@ type Bridge struct {
 }
 
 func runBridge(args []string) error {
-	var socketFlag, trashDir, keepDir, serveDir, claude, secretaryDir string
+	var socketFlag, trashDir, keepDir, serveDir, claude, claudeConfig, secretaryDir string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--keep":
@@ -72,6 +73,8 @@ func runBridge(args []string) error {
 			trashDir = strings.TrimPrefix(args[i], "--trash=")
 		case strings.HasPrefix(args[i], "--claude="):
 			claude = strings.TrimPrefix(args[i], "--claude=")
+		case strings.HasPrefix(args[i], "--claude-config="):
+			claudeConfig = strings.TrimPrefix(args[i], "--claude-config=")
 		case strings.HasPrefix(args[i], "--secretary="):
 			secretaryDir = strings.TrimPrefix(args[i], "--secretary=")
 		}
@@ -95,6 +98,7 @@ func runBridge(args []string) error {
 		SocketPath:   socketFlag,
 		TrashDir:     trashDir,
 		Claude:       claude,
+		ClaudeConfig: claudeConfig,
 		SecretaryDir: secretaryDir,
 	})
 	if err != nil {
@@ -320,6 +324,13 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 		}
 		return
 	}
+	if pkt.Kind == kindConsent {
+		b.serveConsent(s, pkt)
+		return
+	}
+	if s.crew != nil { // 它们自带 hook，装过 deck setup 的不要再报一遍
+		return
+	}
 	s.MarkHookSignal(time.Now())
 	// 子代理还在等审批时主线程也会停下来，别让「已完成」把待审批冲掉
 	if pkt.Kind == "done" && s.Status() == statusBlocked {
@@ -340,7 +351,7 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 
 func (b *Bridge) handleOSCSignal(sid int, n oscNotification) {
 	s := b.ptys.Get(sid)
-	if s == nil {
+	if s == nil || s.crew != nil {
 		return
 	}
 	// Suppress fallback OSC notification when a Claude hook already signaled this session recently.

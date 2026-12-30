@@ -291,7 +291,7 @@ func (m *ptyManager) start(cwd, ws string, cols, rows int, to *Sender, given *hi
 	s := newPTYSession(sid, dir, cmd, ptmx, shellName, ws, &record{sid: sid, keep: m.keep, to: to})
 
 	if given != nil {
-		s.crew = newCrew(given.role, sid, func(d string) { s.EnqueueWrite([]byte(d)) }, s.Status, given.tell)
+		s.crew = newCrew(given.role, sid, func(d string) { s.EnqueueWrite([]byte(d)) }, s.Status, given.tell, func(a askCard) { given.raise(sid, a) })
 	}
 
 	m.mu.Lock()
