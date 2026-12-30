@@ -42,6 +42,7 @@ type Machine struct {
 	workspaces *Workspaces
 	files      *Transfer
 	mail       *Mail
+	guard      Guard
 	reveal     func(path string, folder bool) error // 在文件管理器中打开，路径是这台电脑上的
 	release    func()                               // 去掉以后还要收拾的
 	rest       func()                               // 用户断开了，没在用的连接不留着
@@ -124,10 +125,11 @@ func (m *Machine) lost(reason string) {
 	if m.closed.Load() {
 		return
 	}
-	if !m.link.Keeps() {
+	if m.link.ID == "" { // 服务器上的还在那头跑着，连回来再对，见 ready
 		m.out.Crew.Lost("Deck 的后台断了")
 		m.mail.DropAll()
 	}
+	m.guard.Forget()
 	log.Printf("%s 的 bridge 断了：%.300q", m.About().Label, cmp.Or(reason, "没说原因"))
 	m.send(m.link.Lost(reason))
 	if m.link.Paused() {
@@ -145,6 +147,22 @@ func (m *Machine) Pause() {
 }
 
 func (m *Machine) connected() bool { return m.bridge.Ready() != nil }
+
+// online 报告现在能不能给它派活。用户刚点了断开、还没收完摊的，不算。
+func (m *Machine) online() bool {
+	state, _ := m.link.Status()
+	return state == stateOn && m.connected()
+}
+
+// toPage 把那头发来的一行转给页面。本机的原样转，服务器的先过一遍 Guard。
+func (m *Machine) toPage(line []byte) {
+	if m.link.ID != "" {
+		if line = m.guard.Pass(line, m.slot, m.link.ID); line == nil {
+			return
+		}
+	}
+	m.send(line)
+}
 
 // Watch 每 1.5 秒问一次前台程序和标题；程序说自己状态变了就马上问。从窗口里去掉时返回。
 func (m *Machine) Watch() {
@@ -199,7 +217,7 @@ func (m *Machine) fromBridge(line []byte) {
 	switch {
 	case isEvent(line, "data"):
 		m.sessions.Heard(readSid(line))
-		m.send(m.slot.outLine(line))
+		m.toPage(line)
 		return
 	case isEvent(line, "ready"):
 		m.ready(line)
@@ -227,7 +245,7 @@ func (m *Machine) fromBridge(line []byte) {
 		m.crewExit(sid, line)
 		m.link.Ended(sid)
 		m.sessions.Remove(sid)
-		m.send(m.slot.outLine(line))
+		m.toPage(line)
 		return
 	case isEvent(line, "resolved"):
 		m.sessions.Resolve(readSid(line))
@@ -245,18 +263,22 @@ func (m *Machine) fromBridge(line []byte) {
 			m.out.Alerted()
 		}
 		return
-	case isEvent(line, "fs"):
-		line = stamp(line, m.link.ID)
+	case isEvent(line, "fs") && m.link.ID == "":
+		line = stamp(line, "")
 	}
-	m.send(line) // 页面自己发的请求的回应，编号整个窗口里不重
+	m.toPage(line) // 页面自己发的请求的回应，编号整个窗口里不重
 }
 
 // ready 先对上那头还在的终端，再告诉页面。
 func (m *Machine) ready(line []byte) {
 	m.out.CheckFocus()
-	page, unseen := m.link.Ready(line)
+	page, back, unseen := m.link.Ready(line)
+	if page == nil {
+		return
+	}
 	m.sendWorkspaces()
 	m.send(page)
+	m.homecoming(back)
 	m.out.Changed()
 	if unseen {
 		m.out.Alerted()
@@ -332,6 +354,7 @@ func (m *Machine) Handle(r request, line []byte) {
 		if r.Method == "write" {
 			m.sessions.Typed(r.Sid, r.D)
 		}
+		m.guard.Ask(r.ID)
 		if !m.bridge.Send(toBridge(line, r.Sid)) {
 			m.out.Reply(r.ID, nil, errBridgeDown)
 		}
@@ -364,7 +387,7 @@ func (m *Machine) addFolder(path string, done func(path string, err error)) {
 		case err != nil:
 		case !st.Exists:
 			err = errors.New("没有这个文件夹：" + st.Path)
-		case !st.Dir:
+		case !st.Dir || !strings.HasPrefix(st.Path, "/"):
 			err = errors.New("这不是文件夹：" + st.Path)
 		default:
 			m.workspaces.Add(st.Path)
@@ -393,16 +416,26 @@ func (m *Machine) kill(sid int, why string) {
 	m.link.End(sid)
 }
 
+// newborn 是刚开的一个终端。
+type newborn struct {
+	Sid int    `json:"sid"`
+	Cwd string `json:"cwd"`
+}
+
+func opened(result json.RawMessage, err error) (s newborn, _ error) {
+	if err == nil {
+		err = json.Unmarshal(result, &s)
+	}
+	if err == nil && !validSid(s.Sid) {
+		err = errors.New("那头给的终端编号不对")
+	}
+	return s, err
+}
+
 func (m *Machine) spawn(r request) {
 	args := map[string]any{"ws": r.Ws, "cwd": r.Cwd, "cols": r.Cols, "rows": r.Rows}
 	m.bridge.Request("spawn", args, func(result json.RawMessage, err error) {
-		var s struct {
-			Sid int
-			Cwd string
-		}
-		if err == nil {
-			err = json.Unmarshal(result, &s)
-		}
+		s, err := opened(result, err)
 		if err == nil {
 			m.sessions.Add(s.Sid, r.Ws, s.Cwd)
 			// 开的过程中工作台被移除了。先登记再查，和 removeWorkspace 总有一边能收掉它
@@ -411,7 +444,7 @@ func (m *Machine) spawn(r request) {
 				err = errors.New("工作台已移除")
 			}
 		}
-		m.out.Reply(r.ID, json.RawMessage(m.slot.outLine(result)), err)
+		m.out.Reply(r.ID, newborn{m.slot.out(s.Sid), s.Cwd}, err)
 	})
 }
 
@@ -426,6 +459,7 @@ func (m *Machine) info(r request) {
 		if err == nil {
 			err = json.Unmarshal(result, &infos)
 		}
+		infos = slices.DeleteFunc(infos, func(i SessionInfo) bool { return !slices.Contains(sids, i.Sid) })
 		for i := range infos {
 			infos[i].Sid = m.slot.out(infos[i].Sid)
 		}
@@ -435,10 +469,13 @@ func (m *Machine) info(r request) {
 
 // answer 是右下角卡片上点了一下。
 func (m *Machine) answer(r request) {
+	role := m.sessions.Role(r.Sid)
 	if !m.connected() {
+		if role != "" && r.Action == "reply" && r.Text != "" { // 写的时候刚好断了：留着，连上再交
+			m.mail.Post(r.Sid, r.Text)
+		}
 		return
 	}
-	role := m.sessions.Role(r.Sid)
 	if a := m.sessions.Take(r.Sid); a != nil && !m.crewAnswer(role, *a, r) {
 		write := func(d string) {
 			m.bridge.Send(mustJSON(map[string]any{"m": "write", "sid": r.Sid, "d": d}))

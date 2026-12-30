@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"sync"
 	"time"
 )
@@ -10,17 +11,20 @@ const mailRetry = time.Second
 // Mail 把用户在卡片上写的话交给秘书或工人。它不在等输入时先留着，停下来再给：
 // 能不能打字由 bridge 那头把关（wsl/crew.go 的 Tell），这里不自己往终端里写。
 type Mail struct {
-	tell func(sid int, text string, done func(error))
-	held func(sid int, text string)            // 一时交不过去，要用户先收拾一下输入框
-	sent func(sid int)                         // 留过的那句交过去了
-	lost func(sid int, text string, err error) // 交不过去了
+	tell func(sid int, key, text string, done func(error)) // 同一个 key 只会打一次字
+	held func(sid int, text string)                        // 一时交不过去，要用户先收拾一下输入框
+	sent func(sid int)                                     // 留过的那句交过去了
+	lost func(sid int, text string, err error)             // 交不过去了
 
 	mu    sync.Mutex
 	boxes map[int]*mailbox
 }
 
+// letter 是一句话。key 从头到尾不变，断线后再交一遍，那头认得出。
+type letter struct{ key, text string }
+
 type mailbox struct {
-	list    []string
+	list    []letter
 	sending bool
 	warned  bool
 }
@@ -34,7 +38,7 @@ func (m *Mail) Post(sid int, text string) {
 	if m.boxes[sid] == nil {
 		m.boxes[sid] = &mailbox{}
 	}
-	m.boxes[sid].list = append(m.boxes[sid].list, text)
+	m.boxes[sid].list = append(m.boxes[sid].list, letter{rand.Text(), text})
 	m.mu.Unlock()
 	m.Try(sid)
 }
@@ -48,9 +52,9 @@ func (m *Mail) Try(sid int) {
 		return
 	}
 	box.sending = true
-	text := box.list[0]
+	next := box.list[0]
 	m.mu.Unlock()
-	m.tell(sid, text, func(err error) { m.told(sid, box, text, err) })
+	m.tell(sid, next.key, next.text, func(err error) { m.told(sid, box, next.text, err) })
 }
 
 func (m *Mail) told(sid int, box *mailbox, text string, err error) {
@@ -61,6 +65,9 @@ func (m *Mail) told(sid int, box *mailbox, text string, err error) {
 	}
 	box.sending = false
 	switch err {
+	case errBridgeDown: // 不知道送到没有。留着，连回来再说；回不来的由 Drop 退回去
+		m.mu.Unlock()
+		return
 	case errBusy, errAsking, refusals["starting"], refusals["draft"]:
 		warn := err == refusals["draft"] && !box.warned
 		box.warned = box.warned || warn
@@ -95,14 +102,17 @@ func (m *Mail) Drop(sid int) {
 	delete(m.boxes, sid)
 	m.mu.Unlock()
 	if box != nil {
-		for _, text := range box.list {
-			m.lost(sid, text, refusals["gone"])
+		for _, x := range box.list {
+			m.lost(sid, x.text, refusals["gone"])
 		}
 	}
 }
 
 // DropAll 是这台的终端都没了。
-func (m *Mail) DropAll() {
+func (m *Mail) DropAll() { m.Back(func(int) bool { return false }) }
+
+// Back 是连回来了：终端还在的接着交，不在的退回去。
+func (m *Mail) Back(alive func(sid int) bool) {
 	m.mu.Lock()
 	var sids []int
 	for sid := range m.boxes {
@@ -110,7 +120,11 @@ func (m *Mail) DropAll() {
 	}
 	m.mu.Unlock()
 	for _, sid := range sids {
-		m.Drop(sid)
+		if alive(sid) {
+			m.Try(sid)
+		} else {
+			m.Drop(sid)
+		}
 	}
 }
 

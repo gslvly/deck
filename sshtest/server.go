@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -158,7 +159,12 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 
 func (s *Server) run(ch ssh.Channel, line string) uint32 {
 	cmd := exec.Command("/bin/sh", "-c", line)
-	cmd.Env = append(os.Environ(), "HOME="+s.Home, "SHELL=/bin/sh")
+	for _, kv := range os.Environ() { // 跑测试的可能就是 claude，它的变量不能带到“服务器”上
+		if !strings.HasPrefix(kv, "CLAUDE") && !strings.HasPrefix(kv, "ANTHROPIC") && !strings.HasPrefix(kv, "DECK_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "HOME="+s.Home, "SHELL=/bin/sh")
 	cmd.Dir = s.Home
 	cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
 	in, err := cmd.StdinPipe()

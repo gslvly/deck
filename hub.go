@@ -29,6 +29,7 @@ type Hub struct {
 	jobs       *Jobs
 	tasks      *Tasks
 	secretary  *Secretary
+	doors      *Doors
 	lifter     Lifter // 空的就是不能往窗口外面拖
 	main, dock Page
 	changed    chan struct{}
@@ -50,7 +51,8 @@ func NewHub(desktop Desktop, settings *Settings) *Hub {
 	h.jobs = &Jobs{show: func(line []byte) { h.main.Send(line) }}
 	h.tasks = LoadTasks(settings.Beside("tasks.json"), h.crewAt)
 	h.secretary = &Secretary{settings: settings, tasks: h.tasks, here: func() *Machine { return h.fleet.Find("") }, onChange: h.touch}
-	h.secretary.errands = &Errands{tasks: h.tasks, fleet: h.fleet}
+	h.doors = &Doors{fleet: h.fleet, onChange: h.touch, onAsk: desktop.Attention}
+	h.secretary.errands = &Errands{tasks: h.tasks, fleet: h.fleet, doors: h.doors}
 	return h
 }
 
@@ -95,6 +97,7 @@ func (h *Hub) Join(id string) {
 // Leave 从窗口里去掉一台，终端留在那头跑。
 func (h *Hub) Leave(id string) {
 	if h.fleet.Leave(id) {
+		h.doors.settle(id, true)
 		h.push()
 	}
 }
@@ -104,6 +107,8 @@ func (h *Hub) Moved(old, id string) {
 	h.pushing.Lock() // 换到一半的样子不能给页面看，不然它会先跳回本机
 	m, fresh := h.fleet.Replace(old, id)
 	h.pushing.Unlock()
+	h.doors.settle(old, true)
+	h.tasks.Moved(old, id, m.About().Label)
 	if fresh {
 		h.welcome(m)
 		return
@@ -188,7 +193,7 @@ func (h *Hub) state() []byte {
 			sessions = append(sessions, sessionState{s, about.ID, about.Look, held})
 		}
 	}
-	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar, "secretary": h.secretary.State()})
+	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar, "secretary": h.secretary.State(), "doors": h.doors.State()})
 }
 
 // SetBar 决定右下角入口平时显不显示；有卡片时总会弹出来。
@@ -223,14 +228,11 @@ func (h *Hub) QuitWarning() string {
 	h.mu.Unlock()
 	busy, held := 0, 0
 	for _, m := range h.fleet.List() {
-		if m.link.Keeps() {
-			continue
-		}
 		for _, s := range m.sessions.List() {
-			if s.Busy {
+			if s.Busy && !m.link.Keeps() {
 				busy++
 			}
-			held += m.mail.Waiting(s.Sid)
+			held += m.mail.Waiting(s.Sid) // 记在这边，留在服务器上的也会丢
 		}
 	}
 	var lines []string
@@ -325,7 +327,7 @@ type request struct {
 	Src     string          `json:"src"`
 	Copy    bool            `json:"copy"`
 	Turn    int             `json:"turn"` // shell:lift：页面第几次拖
-	Job     int             `json:"job"`
+	Job     int             `json:"job"`  // 哪件；dock:door：哪张卡片
 	Name    string          `json:"name"`
 	Folder  bool            `json:"folder"`
 	Cwd     string          `json:"cwd"`
@@ -439,6 +441,8 @@ func (h *Hub) FromDock(line []byte) {
 	case "dock:secretary": // 没开着的话，页面会去开
 		h.main.Send([]byte(`{"t":"secretary"}`))
 		h.desktop.ShowMain()
+	case "dock:door": // 秘书要用的服务器没连着，用户点了连接，或者不连
+		h.doors.Answer(r.Job, r.Action == "approve")
 	case "dock:open":
 		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))
 		h.desktop.ShowMain()

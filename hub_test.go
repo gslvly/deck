@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,13 @@ func (c *fakeConn) Send(b []byte) error {
 	defer c.mu.Unlock()
 	c.lines = append(c.lines, string(b))
 	return nil
+}
+
+// all 是到现在为止收到的。
+func (c *fakeConn) all() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.lines)
 }
 
 func (c *fakeConn) has(part string) bool {

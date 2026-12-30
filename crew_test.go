@@ -216,7 +216,7 @@ func TestSecretaryBlocked(t *testing.T) {
 	o.sees("正在等用户审批")
 	// 外壳这头没拦住，那头也不放
 	got := make(chan error, 1)
-	o.here.Tell(sid, "1", func(err error) { got <- err })
+	o.here.Tell(sid, "", "1", func(_ int, err error) { got <- err })
 	if err := <-got; err != errAsking {
 		t.Fatalf("bridge 应该挡住：%v", err)
 	}

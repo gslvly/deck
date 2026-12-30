@@ -200,7 +200,7 @@ func TestMail(t *testing.T) {
 	answers := []error{errBusy, refusals["draft"], refusals["draft"], nil, nil, refusals["unsure"]}
 	note := func(f string, a ...any) { mu.Lock(); defer mu.Unlock(); log = append(log, fmt.Sprintf(f, a...)) }
 	m := &Mail{
-		tell: func(_ int, text string, done func(error)) {
+		tell: func(_ int, _, text string, done func(error)) {
 			mu.Lock()
 			err := answers[0]
 			answers = answers[1:]
@@ -227,10 +227,11 @@ func TestMail(t *testing.T) {
 // slowCrew 开工人要等一会儿才回话。
 type slowCrew struct{ hired func(int, error) }
 
-func (c *slowCrew) Hire(_ hiring, done func(int, error)) { c.hired = done }
-func (c *slowCrew) Tell(int, string, func(error))        {}
-func (c *slowCrew) Halt(int, func(error))                {}
-func (c *slowCrew) Fire(int, string)                     {}
+func (c *slowCrew) Hire(_ hiring, done func(int, error))       { c.hired = done }
+func (c *slowCrew) Tell(int, string, string, func(int, error)) {}
+func (c *slowCrew) Halt(int, func(error))                      {}
+func (c *slowCrew) Fire(int, string)                           {}
+func (c *slowCrew) Run() string                                { return "" }
 
 // 正在开工人的时候后台断了：两头都会来说，只算一次中断。
 func TestLostWhileHiring(t *testing.T) {

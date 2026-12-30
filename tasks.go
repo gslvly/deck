@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log"
@@ -21,9 +22,10 @@ const (
 	taskIdle     = "idle"  // 停下了：做完了，或者有话要问
 	taskWorking  = "working"
 	taskAsking   = "asking"
-	taskLinger   = "linger" // 话说完了，后台命令还在跑
-	taskQueued   = "queued" // 还没开工人
-	taskBroken   = "broken" // 中断
+	taskLinger   = "linger"  // 话说完了，后台命令还在跑
+	taskConnect  = "connect" // 在等用户连上那台服务器
+	taskQueued   = "queued"  // 还没开工人
+	taskBroken   = "broken"  // 中断
 	taskDropped  = "dropped"
 
 	endDone   = "done"
@@ -36,7 +38,9 @@ const (
 // Task 是交给一个工人的一件事。
 type Task struct {
 	ID      int       `json:"id"`
-	At      string    `json:"at"` // 哪台机器，空的是本机
+	At      string    `json:"at"`              // 哪台机器，空的是本机
+	Where   string    `json:"where,omitempty"` // 那台叫什么，本机是空的
+	Run     string    `json:"run,omitempty"`   // 那头常驻进程的编号，变了工人就不在了
 	Ws      string    `json:"ws"`
 	Dir     string    `json:"dir"`               // 工人在哪个文件夹里
 	Root    string    `json:"root"`              // 哪个仓库，同一个仓库一次只有一个在干
@@ -53,12 +57,17 @@ type Task struct {
 	Seen    int       `json:"seen"`             // 秘书知道了几件
 	Made    time.Time `json:"made"`
 
-	turn     int   // 工人停下过几次
+	Turn  int    `json:"turn,omitempty"`  // 工人停下过几次
+	Mine  bool   `json:"mine,omitempty"`  // 这一轮是秘书让干的，不是用户自己和工人说的
+	Key   string `json:"key,omitempty"`   // Next 这一句的编号
+	Tried bool   `json:"tried,omitempty"` // Next 发过去了，还不知道到没到：断在半路的话，连回来拿同一个 Key 再发
+
+	away     bool  // 那台现在没连着，只在给别人看的那份里有
+	waiting  int   // 有几条命令在等它
 	sent     int   // 交过去几次话
 	answered int   // 第几次的有了结果
 	order    int   // 排队的先后
 	sending  bool  // 正在交过去
-	mine     bool  // 这一轮是秘书让干的，不是用户自己和工人说的
 	bounce   error // 哪次没交过去，为什么
 	bounced  int
 	handed   int // 交给秘书几件了，在后台等的那条命令出的结果，要到它下一轮才看得到
@@ -67,21 +76,22 @@ type Task struct {
 
 // active 报告它是不是占着仓库。
 func (t *Task) active() bool {
-	return t.sending || t.mine || slices.Contains([]string{taskStarting, taskTrust, taskStuck, taskWorking, taskAsking, taskLinger}, t.State)
+	return t.sending || t.Mine || slices.Contains([]string{taskStarting, taskTrust, taskStuck, taskWorking, taskAsking, taskLinger}, t.State)
 }
 
 // Crew 是干活的那台机器要会的。
 type Crew interface {
 	Hire(h hiring, done func(sid int, err error))
-	Tell(sid int, text string, done func(error))
+	Tell(sid int, key, text string, done func(turn int, err error))
 	Halt(sid int, done func(error))
 	Fire(sid int, why string)
+	Run() string
 }
 
 // Tasks 记着所有任务，让它们一件件开工，存在一个文件里。
 type Tasks struct {
 	path string
-	crew func(at string) Crew // 那台不在就是 nil
+	crew func(at string) Crew // 那台不在、没连着就是 nil
 
 	mu      sync.Mutex
 	list    []*Task
@@ -89,7 +99,7 @@ type Tasks struct {
 	changed chan struct{} // 有变化就关掉，换一个新的
 }
 
-// LoadTasks 读上次留下的。本机的终端跟着 Deck 一起没了，没做完的算中断。
+// LoadTasks 读上次留下的。本机的终端跟着 Deck 一起没了，没做完的算中断；服务器上的等连上了再对。
 func LoadTasks(path string, crew func(at string) Crew) *Tasks {
 	b := &Tasks{path: path, crew: crew, changed: make(chan struct{})}
 	raw, err := os.ReadFile(path)
@@ -100,6 +110,7 @@ func LoadTasks(path string, crew func(at string) Crew) *Tasks {
 		log.Printf("读任务记录失败，从头来：%v", err)
 	}
 	b.Lost("", "Deck 退出了")
+	b.reopened()
 	return b
 }
 
@@ -173,7 +184,7 @@ func (b *Tasks) List() []Task {
 	defer b.mu.Unlock()
 	out := make([]Task, len(b.list))
 	for i, t := range b.list {
-		out[i] = *t
+		out[i] = b.view(t)
 	}
 	return out
 }
@@ -183,15 +194,15 @@ func (b *Tasks) Get(id int) (t Task, changed <-chan struct{}, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if x := b.find(id); x != nil {
-		t, ok = *x, true
+		t, ok = b.view(x), true
 	}
 	return t, b.changed, ok
 }
 
-// Add 记下一件新任务，仓库空着就马上开工。返回编号。
+// Add 记下一件新任务，仓库空着就马上开工；State 已经是 taskConnect 的，等 Place 再开。返回编号。
 func (b *Tasks) Add(t Task, text string) (id int) {
 	b.change(func() {
-		t.ID, t.State, t.Next, t.Title, t.Made = b.last()+1, taskQueued, text, titleOf(text), time.Now()
+		t.ID, t.State, t.Next, t.Title, t.Made = b.last()+1, cmp.Or(t.State, taskQueued), text, titleOf(text), time.Now()
 		b.orders++
 		t.order = b.orders
 		id = t.ID
@@ -209,6 +220,8 @@ func (b *Tasks) Send(id int, text string) (nth int, err error) {
 			err = errNoTask
 		case t.Sid == 0:
 			err = errors.New("它的终端已经关了，要接着做就用 run 重新派")
+		case b.reach(t) == nil && t.At != "":
+			err = errors.New("和服务器 " + t.Where + " 断着，没有发出去。请用户连上它再发一遍；工人在那头接着干，连上后结果会补上")
 		case t.State == taskAsking:
 			err = errAsking
 		case t.State == taskTrust || t.State == taskStuck || t.State == taskStarting:
@@ -227,22 +240,27 @@ var errNoTask = errors.New("没有这个任务，用 deck task ls 看看有哪�
 
 // advance 让能开工的开工：同一个仓库一次只有一个在干，先来的先干。返回要去做的，放了锁再做。
 func (b *Tasks) advance() (starts []func()) {
-	waiting := slices.DeleteFunc(slices.Clone(b.list), func(t *Task) bool { return t.Next == "" || t.active() })
+	waiting := slices.DeleteFunc(slices.Clone(b.list), func(t *Task) bool {
+		return t.Next == "" || t.State == taskConnect || t.sending || t.active() && !t.Tried
+	})
 	slices.SortFunc(waiting, func(x, y *Task) int { return x.order - y.order })
 	for _, t := range waiting {
-		crew := b.crew(t.At)
+		crew := b.reach(t)
 		if crew == nil || b.ahead(t) != nil {
 			continue
 		}
-		t.sending, t.mine = true, true
-		t.sent++
-		id, text := t.ID, t.Next
+		if !t.Tried {
+			t.sent++
+			t.Key, t.Run = rand.Text(), crew.Run()
+		}
+		t.sending, t.Mine, t.Tried = true, true, true
+		id, key, text := t.ID, t.Key, t.Next
 		if t.Sid == 0 {
-			h := hiring{Role: roleWorker, Ws: t.Ws, Cwd: t.Dir, Text: text, Cols: 120, Rows: 36}
+			h := hiring{Role: roleWorker, Ws: t.Ws, Cwd: t.Dir, Text: text, Key: key, Cols: 120, Rows: 36}
 			starts = append(starts, func() { crew.Hire(h, func(sid int, err error) { b.hired(id, sid, err) }) })
 		} else {
 			sid := t.Sid
-			starts = append(starts, func() { crew.Tell(sid, text, func(err error) { b.told(id, err) }) })
+			starts = append(starts, func() { crew.Tell(sid, key, text, func(turn int, err error) { b.told(id, turn, err) }) })
 		}
 	}
 	return starts
@@ -262,9 +280,13 @@ func (b *Tasks) hired(id, sid int, err error) {
 	b.change(func() {
 		t := b.find(id)
 		t.sending = false
-		if t.State != taskQueued { // 等回话的时候后台断了，已经算中断，不用再说一次
+		if t.State != taskQueued { // 等回话的时候后台断了，已经算中断，不用再说一次；或者连回来时已经对上了
 			return
 		}
+		if err == errBridgeDown { // 不知道开成没有，连回来再对。本机的接着会算中断
+			return
+		}
+		t.Tried = false
 		if err != nil {
 			t.stop(taskBroken, "工人没开成："+err.Error())
 			return
@@ -273,23 +295,32 @@ func (b *Tasks) hired(id, sid int, err error) {
 	})
 }
 
-func (b *Tasks) told(id int, err error) {
+// told 是一句话交完了。turn 是交的时候工人停下过几次。
+func (b *Tasks) told(id, turn int, err error) {
 	if err == errBusy { // 刚好有别的事插进来，过一会儿再试
-		time.AfterFunc(time.Second, func() { b.change(func() { t := b.find(id); t.sending, t.mine = false, false; t.sent-- }) })
+		time.AfterFunc(time.Second, func() {
+			b.change(func() { t := b.find(id); t.sending, t.Mine, t.Tried = false, false, false; t.sent-- })
+		})
 		return
 	}
 	b.change(func() {
 		t := b.find(id)
-		t.sending, t.Next = false, ""
-		if err != nil {
-			t.mine, t.bounce, t.bounced = false, err, t.sent
+		t.sending = false
+		switch {
+		case err == errBridgeDown && t.Next != "": // 不知道到了没有，连回来再问一遍
+			return
+		case err != nil:
+			t.Mine, t.bounce, t.bounced = false, err, t.sent
+		case t.Turn > turn: // 断着的时候就干完了，结果已经记下
+			t.Mine, t.answered = false, t.sent
 		}
+		t.Next, t.Tried = "", false
 	})
 }
 
 // stop 记下它再也不会有结果了，要让秘书知道。
 func (t *Task) stop(state, note string) {
-	t.State, t.Note, t.Next, t.mine, t.Sid = state, note, "", false, 0
+	t.State, t.Note, t.Next, t.Mine, t.Tried, t.Sid = state, note, "", false, false, 0
 	t.answered = t.sent
 	t.News++
 }
@@ -297,22 +328,26 @@ func (t *Task) stop(state, note string) {
 // News 是一个工人的近况。stopped 是它刚停下，report 是停下的这一轮由秘书汇报。
 func (b *Tasks) News(at string, e crewEvent) (stopped, report bool) {
 	b.change(func() {
-		t := b.holding(at, e.Sid)
-		if t == nil {
-			return
-		}
-		t.State, t.Session = e.State, cmp.Or(e.Session, t.Session)
-		if e.Turn == t.turn {
-			return
-		}
-		t.turn, t.End, t.Answer = e.Turn, e.End, e.Answer
-		stopped, report = true, t.mine
-		if t.mine { // 用户自己和工人说的，不去打扰秘书，它问起时看得到
-			t.mine, t.answered = false, t.sent
-			t.News++
+		if t := b.holding(at, e.Sid); t != nil {
+			stopped, report = t.news(e)
 		}
 	})
 	return stopped, report
+}
+
+func (t *Task) news(e crewEvent) (stopped, report bool) {
+	e.tidy()
+	t.State, t.Session = e.State, cmp.Or(e.Session, t.Session)
+	if e.Turn == t.Turn {
+		return false, false
+	}
+	t.Turn, t.End, t.Answer = e.Turn, e.End, e.Answer
+	if t.Mine { // 用户自己和工人说的，不去打扰秘书，它问起时看得到
+		t.Mine, t.answered = false, t.sent
+		t.News++
+		report = t.waiting > 0
+	}
+	return true, report
 }
 
 // Refused 是用户不信任工人的文件夹，这件事就取消了。
@@ -360,9 +395,13 @@ func (b *Tasks) Stop(id int, done func(error)) {
 			then = func() { done(errNoTask) }
 			return
 		}
-		crew := b.crew(t.At)
+		crew := b.reach(t)
 		switch {
-		case t.sending:
+		case t.State == taskConnect:
+			t.stop(taskDropped, "还没连上服务器就取消了")
+		case crew == nil && t.At != "" && (t.Sid != 0 || t.Tried):
+			then = func() { done(errors.New("和服务器 " + t.Where + " 断着，停不了。请用户连上它再停")) }
+		case t.sending || t.Tried:
 			then = func() { done(errors.New("正在交给它，过一会儿再停")) }
 		case t.Next != "" && t.Sid == 0:
 			t.stop(taskDropped, "还没开工就取消了")

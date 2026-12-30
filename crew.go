@@ -23,6 +23,7 @@ type CrewWatch struct {
 	Unsent     func(sid int, text string, err error)        // 卡片上写的话没交过去
 	Ended      func(sid int, why string)                    // 终端结束了，普通终端也会报
 	Lost       func(why string)                             // 这台的终端全没了
+	Back       func(homecoming) map[int]*Alert              // 服务器连回来了，返回哪几个终端要提醒用户
 	Errand     func(n, sid int, args []string, text string) // 秘书运行了 deck task
 	ErrandGone func(n int)                                  // 那条命令不等了
 }
@@ -42,6 +43,7 @@ type hiring struct {
 	Text          string // 一开始就交给它的话
 	Resume        string // 接着聊哪次对话
 	Cols, Rows    int
+	Key           string // 这一次的编号，断线后拿同一个再来一遍，不会开两个
 }
 
 // crewLine 处理和秘书、工人有关的一行，返回是不是。
@@ -93,7 +95,9 @@ func (m *Machine) newMail() *Mail {
 		}
 	}
 	return &Mail{
-		tell: m.Tell,
+		tell: func(sid int, key, text string, done func(error)) {
+			m.Tell(sid, key, text, func(_ int, err error) { done(err) })
+		},
 		held: func(sid int, text string) {
 			warn(sid, "你的回复还没交给它：它的输入框里有没发出去的字。发出去或者按 Ctrl+C 清空，就会自动交过去", text)
 		},
@@ -116,6 +120,10 @@ func (m *Machine) consent(sid int, a Alert, yes bool) {
 		return
 	}
 	m.bridge.Request("trust", map[string]any{"sid": sid, "path": a.Dir}, func(_ json.RawMessage, err error) {
+		if err == errBridgeDown { // 不知道送到没有，卡片放回去；连回来时那头不等了的话会收掉
+			m.sessions.Signal(sid, a)
+			return
+		}
 		if err != nil {
 			log.Printf("信任没有送到：%v", err)
 		}
@@ -140,29 +148,61 @@ func (m *Machine) crewAnswer(role string, a Alert, r request) bool {
 
 // crewExit 是终端自己结束了。
 func (m *Machine) crewExit(sid int, line []byte) {
-	var e struct{ Say string }
-	_ = json.Unmarshal(line, &e)
-	why := "claude 退出了"
-	if e.Say != "" {
-		why += "：" + e.Say
+	var e struct {
+		Code int
+		Say  string
 	}
-	m.out.Crew.Ended(sid, why)
+	_ = json.Unmarshal(line, &e)
+	m.out.Crew.Ended(sid, exitWhy(e.Code, e.Say))
 	m.mail.Drop(sid)
+	if m.link.ID != "" {
+		m.bridge.Send(mustJSON(map[string]any{"m": "ended-seen", "sids": []int{sid}}))
+	}
+}
+
+const exitUnfit = 78 // 这台还干不了活：没装 claude、没登录，见 wsl/fit.go
+
+func exitWhy(code int, say string) string {
+	switch {
+	case say == "":
+		return "claude 退出了"
+	case code == exitUnfit:
+		return say
+	}
+	return "claude 退出了：" + say
+}
+
+// homecoming 是服务器连回来了：先对上那头的工人，再把没交成的接着交。
+func (m *Machine) homecoming(back homecoming) {
+	if m.link.ID == "" {
+		return
+	}
+	for sid, a := range m.out.Crew.Back(back) {
+		if m.sessions.Signal(sid, *a) {
+			m.out.Alerted()
+		}
+	}
+	if len(back.Ended) > 0 {
+		var sids []int
+		for _, e := range back.Ended {
+			sids = append(sids, e.Exit.Sid)
+		}
+		m.bridge.Send(mustJSON(map[string]any{"m": "ended-seen", "sids": sids}))
+	}
+	m.mail.Back(m.sessions.Has)
 }
 
 // Hire 开一个秘书或工人。done 在读取协程里调用，它之后的消息都在 done 之后到。
 func (m *Machine) Hire(h hiring, done func(sid int, err error)) {
-	args := map[string]any{"role": h.Role, "ws": h.Ws, "cwd": h.Cwd, "text": h.Text, "resume": h.Resume, "cols": h.Cols, "rows": h.Rows}
+	args := map[string]any{"role": h.Role, "ws": h.Ws, "cwd": h.Cwd, "text": h.Text, "resume": h.Resume, "cols": h.Cols, "rows": h.Rows, "key": h.Key}
 	m.bridge.Request("hire", args, func(result json.RawMessage, err error) {
-		var s struct {
-			Sid int
-			Cwd string
-		}
-		if err == nil {
-			err = json.Unmarshal(result, &s)
-		}
+		s, err := opened(result, err)
 		if err != nil {
-			done(0, err)
+			done(0, known(err))
+			return
+		}
+		if m.sessions.Has(s.Sid) { // 断线前就开成了
+			done(s.Sid, nil)
 			return
 		}
 		m.sessions.AddCrew(s.Sid, h.Ws, s.Cwd, h.Role)
@@ -193,19 +233,31 @@ var (
 
 func (m *Machine) crewCall(method string, args map[string]any, done func(error)) {
 	m.bridge.Request(method, args, func(_ json.RawMessage, err error) {
-		if err != nil {
-			if known := refusals[strings.TrimSpace(err.Error())]; known != nil {
-				err = known
-			}
-		}
-		done(err)
+		done(known(err))
 	})
 }
 
-// Tell 把一段话交给停着的工人。能不能打字由 bridge 那头把关。
-func (m *Machine) Tell(sid int, text string, done func(error)) {
-	m.crewCall("tell", map[string]any{"sid": sid, "text": text}, done)
+func known(err error) error {
+	if err != nil {
+		if e := refusals[strings.TrimSpace(err.Error())]; e != nil {
+			return e
+		}
+	}
+	return err
 }
+
+// Tell 把一段话交给停着的工人。能不能打字由 bridge 那头把关。turn 是交的时候它停下过几次。
+func (m *Machine) Tell(sid int, key, text string, done func(turn int, err error)) {
+	m.bridge.Request("tell", map[string]any{"sid": sid, "key": key, "text": text}, func(result json.RawMessage, err error) {
+		turn := 0
+		if err == nil {
+			err = json.Unmarshal(result, &turn)
+		}
+		done(turn, known(err))
+	})
+}
+
+func (m *Machine) Run() string { return m.link.Run() }
 
 // Halt 打断工人。
 func (m *Machine) Halt(sid int, done func(error)) {

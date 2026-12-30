@@ -249,14 +249,22 @@ func (b *Tasks) missed() string {
 	var lines []string
 	b.change(func() {
 		for _, t := range b.list {
+			name := t.name()
+			if t.At != "" { // 这些话会当成用户说的交给它，服务器报来的不能带进去
+				name = fmt.Sprintf("任务 %d「%s」（在 %s 上）", t.ID, t.Title, t.Where)
+			}
 			switch {
 			case t.Seen < t.News && (t.State == taskBroken || t.State == taskDropped):
-				lines = append(lines, "- "+t.name()+stateText(*t))
+				if t.At != "" {
+					lines = append(lines, fmt.Sprintf("- %s没做成，原因看 deck task read %d", name, t.ID))
+					continue
+				}
+				lines = append(lines, "- "+name+stateText(*t))
 				t.handed = t.News
 			case t.Seen < t.News:
-				lines = append(lines, fmt.Sprintf("- %s停下来了，结果你还没看过：deck task read %d", t.name(), t.ID))
-			case t.mine || t.Next != "":
-				lines = append(lines, fmt.Sprintf("- %s%s，接着等它：deck task wait %d", t.name(), stateText(*t), t.ID))
+				lines = append(lines, fmt.Sprintf("- %s停下来了，结果你还没看过：deck task read %d", name, t.ID))
+			case t.Mine || t.Next != "":
+				lines = append(lines, fmt.Sprintf("- %s%s，接着等它：deck task wait %d", name, stateText(b.view(t)), t.ID))
 			}
 		}
 	})
@@ -266,9 +274,9 @@ func (b *Tasks) missed() string {
 	return "（Deck）你不在的时候，有这些事：\n" + strings.Join(lines, "\n") + "\n先看完结果，再告诉用户。中断的不要自己重开，先问用户。"
 }
 
-// crewAt 是 at 那台上能干活的，不在就是 nil。
+// crewAt 是 at 那台上能干活的，不在、没连着就是 nil。
 func (h *Hub) crewAt(at string) Crew {
-	if m := h.fleet.Find(at); m != nil {
+	if m := h.fleet.Find(at); m != nil && m.online() {
 		return m
 	}
 	return nil
@@ -276,7 +284,7 @@ func (h *Hub) crewAt(at string) Crew {
 
 // crewWatch 把一台机器上秘书和工人的事分给对的人。
 func (h *Hub) crewWatch(at string) CrewWatch {
-	return CrewWatch{
+	w := CrewWatch{
 		News: func(e crewEvent) *Alert {
 			if at == "" {
 				if a, mine := h.secretary.News(e); mine {
@@ -310,9 +318,21 @@ func (h *Hub) crewWatch(at string) CrewWatch {
 			}
 			h.tasks.Lost(at, why)
 		},
-		Errand:     h.secretary.Errand,
-		ErrandGone: h.secretary.ErrandGone,
+		Back: func(back homecoming) map[int]*Alert {
+			h.doors.Opened(at)
+			alerts := map[int]*Alert{}
+			for _, s := range h.tasks.Back(at, back) {
+				if a := spoken(s.crewEvent); a != nil && !(s.report && h.secretary.On()) {
+					alerts[s.Sid] = a
+				}
+			}
+			return alerts
+		},
 	}
+	if at == "" { // 秘书只在本机
+		w.Errand, w.ErrandGone = h.secretary.Errand, h.secretary.ErrandGone
+	}
+	return w
 }
 
 // Lost 是本机的后台断了。

@@ -120,7 +120,7 @@ func (s *Sessions) Keep(list []kept) {
 		next := make([]*Session, len(list))
 		for i, k := range list {
 			if next[i] = s.find(k.Sid); next[i] == nil {
-				next[i] = &Session{Sid: k.Sid, Ws: k.Ws, Cwd: k.Cwd}
+				next[i] = &Session{Sid: k.Sid, Ws: k.Ws, Cwd: k.Cwd, Role: k.Role}
 			}
 		}
 		s.list = next
@@ -226,6 +226,21 @@ func (s *Sessions) Seen(sid int) {
 		x.Alert = nil
 		return true
 	})
+}
+
+// Alerted 报告 sid 有没有还没处理的提醒。
+func (s *Sessions) Alerted(sid int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.find(sid)
+	return x != nil && x.Alert != nil
+}
+
+// Has 报告有没有 sid。
+func (s *Sessions) Has(sid int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.find(sid) != nil
 }
 
 // Role 是 sid 的角色，普通终端是空的。

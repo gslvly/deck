@@ -16,6 +16,7 @@ import (
 type Errands struct {
 	tasks *Tasks
 	fleet *Fleet
+	doors *Doors
 	quiet time.Duration // 工人开了这么久还没动静就说一声，空的用 startWait
 }
 
@@ -32,7 +33,7 @@ const errandUsage = `用法：
   deck task run --dir <仓库> [--parallel] <<'EOF' … EOF
   deck task send <任务号> <<'EOF' … EOF
   deck task wait|read|stop <任务号>
-派在哪台机器用 --at，现在只能是本机。`
+look、open、run 用 --at 写哪台机器，不写就是本机。`
 
 // order 是拆好的一条命令。
 type order struct {
@@ -76,25 +77,40 @@ func parseOrder(args []string) (o order, err error) {
 	return o, nil
 }
 
+// wish 是卡片上说的：要用那台服务器干什么。
+func (o order) wish() string {
+	if o.name == "look" {
+		return "看看工作台 " + strings.Join(o.rest, " ") + " 里有哪些仓库"
+	}
+	return "打开文件夹 " + strings.Join(o.rest, " ")
+}
+
 // Do 办一条命令。shown 是把哪件任务的最新情况给它看了，没有是 0。
 func (e *Errands) Do(ctx context.Context, args []string, text string) (said string, shown int, err error) {
 	o, err := parseOrder(args)
 	if err != nil {
 		return "", 0, err
 	}
-	m, err := e.machine(o.at)
-	if err != nil {
-		return "", 0, err
+	var m *Machine
+	if o.name == "look" || o.name == "open" || o.name == "run" { // 别的不分机器，任务自己记着在哪台
+		if m, err = e.machine(o.at); err != nil {
+			return "", 0, err
+		}
+		if o.name != "run" && !m.online() {
+			if err := e.doors.Reach(ctx, m, o.wish()); err != nil {
+				return "", 0, err
+			}
+		}
 	}
 	switch o.name {
 	case "ls":
 		return e.list(), 0, nil
 	case "look":
 		said, err = e.look(m, strings.Join(o.rest, " "))
-		return said, 0, err
+		return hearsay(m, said), 0, fromFar(m, err)
 	case "open":
 		said, err = e.open(m, strings.Join(o.rest, " "), o.create)
-		return said, 0, err
+		return hearsay(m, said), 0, fromFar(m, err)
 	case "run":
 		return e.run(ctx, m, o, cmpText(text, o.rest))
 	case "send", "wait", "read", "stop":
@@ -135,7 +151,7 @@ func (e *Errands) about(ctx context.Context, name string, id int, text string) (
 		return e.await(ctx, id, nth, false)
 	case "wait":
 		nth := t.sent
-		if t.Next != "" && !t.sending {
+		if t.Next != "" && !t.sending && !t.Tried {
 			nth++
 		}
 		if t.Seen >= t.News && !t.active() && t.Next == "" {
@@ -167,20 +183,33 @@ func checkText(text string) error {
 
 func (e *Errands) machine(at string) (*Machine, error) {
 	here := e.fleet.Find("")
-	for _, m := range e.fleet.List() {
-		about := m.About()
-		if at != about.ID && at != about.Label && !(m == here && at == "本机") {
-			continue
-		}
-		switch {
-		case m != here:
-			return nil, errors.New("还不支持在 SSH 服务器上派活，现在只能派在本机。请直接告诉用户")
-		case !m.connected():
-			return nil, errors.New("本机的后台没连着，请用户点「重新连接」")
-		}
-		return m, nil
+	if at == "本机" {
+		at = ""
 	}
-	return nil, errors.New("没有这台机器：" + at)
+	m := e.fleet.Find(at)
+	if m == nil {
+		var same []*Machine
+		for _, x := range e.fleet.List() {
+			if x.About().Label == at {
+				same = append(same, x)
+			}
+		}
+		switch len(same) {
+		case 0:
+			return nil, errors.New("没有这台机器：" + at + "。用 deck task ls 看有哪些；不在里面的，请用户从侧栏左下角的「连接服务器」里加上")
+		case 1:
+			m = same[0]
+		default:
+			return nil, errors.New("有几台都叫「" + at + "」，--at 写 ls 里括号中的地址")
+		}
+	}
+	switch {
+	case m == here && !m.connected():
+		return nil, errors.New("本机的后台没连着，请用户点「重新连接」")
+	case m.online() && !m.link.Hires():
+		return nil, errors.New(m.About().Label + " 上还常驻着旧版的 deck，派不了活。请用户把那台上开着的终端都关掉，断开再连一次，就会换成新的")
+	}
+	return m, nil
 }
 
 func (e *Errands) open(m *Machine, folder string, create bool) (string, error) {
@@ -259,9 +288,49 @@ func (e *Errands) run(ctx context.Context, m *Machine, o order, text string) (st
 	if err := checkText(text); err != nil {
 		return "", 0, err
 	}
+	if !m.online() { // 先记下来，等用户连上再定在哪个仓库里
+		t := Task{At: m.link.ID, Where: m.About().Label, Dir: o.dir, State: taskConnect}
+		id := e.tasks.Add(t, text)
+		go e.whenOnline(id, m, o)
+		return e.await(ctx, id, 1, true)
+	}
+	t, err := e.place(m, o)
+	if err != nil {
+		return "", 0, fromFar(m, err)
+	}
+	return e.await(ctx, e.tasks.Add(t, text), 1, true)
+}
+
+// whenOnline 等用户连上那台，再开工。和派活的那条命令没关系：秘书关了，这件事也还在。
+func (e *Errands) whenOnline(id int, m *Machine, o order) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { // 取消了就不用连了
+		e.until(ctx, id, 0, func(t Task) bool { return t.State != taskConnect })
+		cancel()
+	}()
+	t, _, _ := e.tasks.Get(id)
+	if err := e.doors.Reach(ctx, m, t.Title+"（在 "+o.dir+"）"); err != nil {
+		e.tasks.Drop(id, err.Error())
+		return
+	}
+	_, err := e.machine(m.link.ID)
+	var at Task
+	if err == nil {
+		at, err = e.place(m, o)
+	}
+	if err != nil {
+		e.tasks.Drop(id, "连上了，但是没派成。"+fromFar(m, err).Error())
+		return
+	}
+	e.tasks.Place(id, at)
+}
+
+// place 定下在哪个工作台、哪个仓库里干。
+func (e *Errands) place(m *Machine, o order) (t Task, err error) {
 	var repo repoInfo
 	if err := m.bridge.Call("repo", map[string]any{"path": o.dir}, &repo); err != nil {
-		return "", 0, err
+		return t, err
 	}
 	ws := ""
 	for _, w := range m.workspaces.List() {
@@ -270,20 +339,23 @@ func (e *Errands) run(ctx context.Context, m *Machine, o order, text string) (st
 		}
 	}
 	if ws == "" {
-		return "", 0, errors.New(repo.Path + " 不在哪个工作台里。先用 deck task open 加上")
+		return t, errors.New(repo.Path + " 不在哪个工作台里。先用 deck task open 加上")
 	}
-	t := Task{At: m.link.ID, Ws: ws, Dir: repo.Real, Root: repo.Root}
+	t = Task{At: m.link.ID, Ws: ws, Dir: repo.Real, Root: repo.Root}
+	if t.At != "" {
+		t.Where = m.About().Label
+	}
 	if inside(repo.Root, ws) { // 从仓库的根目录开，它的说明和 skill 才都加载得到
 		t.Dir = repo.Root
 	}
 	if o.parallel {
 		t.Branch = "deck/" + strings.ReplaceAll(time.Now().Format("0102-150405.000"), ".", "-")
 		if err := m.bridge.Call("worktree", map[string]any{"path": repo.Root, "branch": t.Branch}, &t.Root); err != nil {
-			return "", 0, err
+			return t, err
 		}
 		t.Dir = t.Root
 	}
-	return e.await(ctx, e.tasks.Add(t, text), 1, true)
+	return t, nil
 }
 
 func inside(p, dir string) bool {
@@ -293,6 +365,8 @@ func inside(p, dir string) bool {
 
 // await 等到第 nth 次交过去的话有了结果。fresh 是刚开的：停在 claude 自己的启动画面上时先回来说一声，好让用户去点。
 func (e *Errands) await(ctx context.Context, id, nth int, fresh bool) (string, int, error) {
+	e.tasks.Watch(id, 1)
+	defer e.tasks.Watch(id, -1)
 	stuck := false
 	quiet := e.quiet
 	if quiet == 0 {
@@ -301,7 +375,7 @@ func (e *Errands) await(ctx context.Context, id, nth int, fresh bool) (string, i
 	ready := func(t Task) bool {
 		return t.answered >= nth && t.sent >= nth || t.bounced == nth || t.State == taskBroken || t.State == taskDropped
 	}
-	begun := func(t Task) bool { return t.Sid != 0 && t.State != taskStarting }
+	begun := func(t Task) bool { return t.Sid != 0 && t.State != taskStarting || t.away } // 断着的，等它连回来
 	stop := func(t Task) bool { return ready(t) || fresh && t.State == taskStuck }
 	if fresh {
 		e.until(ctx, id, 0, func(t Task) bool { return ready(t) || t.Sid != 0 }) // 排队的时候不算

@@ -31,6 +31,7 @@ type Link struct {
 	up        bool           // 这一次连接收到过 ready
 	keep      bool           // 断开后终端还在那头跑着
 	run       string         // 那头常驻进程的编号，变了就是以前的终端都没了
+	crew      int            // 那头会不会开工人，见 wsl/once.go
 	seen      int            // 收到过的最后一条提醒
 	doomed    map[int]bool   // 要结束的终端，等那头确认
 	need      string         // 那头缺哪种架构的 deck
@@ -46,11 +47,49 @@ type kept struct {
 	Sid    int    `json:"sid"`
 	Ws     string `json:"ws"`
 	Cwd    string `json:"cwd"`
+	Role   string `json:"role,omitempty"`
 	Alerts []struct {
 		N int `json:"n"`
 		Alert
 	} `json:"alerts"`
+	Key  string     `json:"-"`
+	Crew *crewEvent `json:"-"`
 }
+
+// homecoming 是重新连上时，那头的工人怎样了。
+type homecoming struct {
+	Run   string
+	Kept  []kept
+	Ended []endedWorker
+}
+
+// endedWorker 是断着的时候结束了的一个工人，见 wsl/once.go。
+type endedWorker struct {
+	Key  string
+	Crew crewEvent
+	Exit struct {
+		Sid, Code int
+		Say       string
+	}
+}
+
+// UnmarshalJSON 多读两样不给页面的。
+func (k *kept) UnmarshalJSON(raw []byte) error {
+	type plain kept
+	var more struct {
+		Key  string
+		Crew *crewEvent
+	}
+	if err := json.Unmarshal(raw, (*plain)(k)); err != nil {
+		return err
+	}
+	err := json.Unmarshal(raw, &more)
+	k.Key, k.Crew = more.Key, more.Crew
+	return err
+}
+
+// far 看那头报来的一个终端能不能信：编号不能落到别的机器那段里，工作台不能冒充秘书的。
+func far(k kept) bool { return validSid(k.Sid) && strings.HasPrefix(k.Ws, "/") }
 
 func NewLink(id, host string, slot slot, sessions *Sessions, workspaces *Workspaces) *Link {
 	l := &Link{ID: id, slot: slot, sessions: sessions, workspaces: workspaces, host: host, doomed: map[int]bool{}, joining: true, text: connecting(host)}
@@ -129,26 +168,36 @@ func (l *Link) dial() {
 	}
 }
 
-// Ready 对上那头还在的终端和提醒，返回给页面的 ready，以及有没有用户没看到的新提醒。
-func (l *Link) Ready(line []byte) (page []byte, unseen bool) {
+// Ready 对上那头还在的终端和提醒，返回给页面的 ready，那头的工人怎样了，以及有没有用户没看到的新提醒。
+func (l *Link) Ready(line []byte) (page []byte, back homecoming, unseen bool) {
 	var r struct {
 		Keep     bool
 		Run      string
 		Sessions []kept
+		Ended    []endedWorker
+		Crew     int
 	}
 	hello := map[string]any{}
 	if json.Unmarshal(line, &r) != nil || json.Unmarshal(line, &hello) != nil {
-		return line, false
+		return nil, back, false
 	}
+	hello["t"] = "ready"
+	delete(hello, "ended")
+	delete(hello, "crew")
 	l.redial.Reset()
 	l.mu.Lock()
 	fresh := l.run != "" && l.run != r.Run
 	if l.run != r.Run {
 		l.seen, l.doomed = 0, map[int]bool{}
 	}
-	l.hello, l.up, l.keep, l.run = hello, true, r.Keep, r.Run
+	l.hello, l.up, l.keep, l.run, l.crew = hello, true, r.Keep, r.Run, r.Crew
 	l.need, l.installed, l.taken, l.offline = "", false, false, nil
-	list := slices.DeleteFunc(r.Sessions, func(k kept) bool { return l.doomed[k.Sid] })
+	list := slices.DeleteFunc(r.Sessions, func(k kept) bool { return l.doomed[k.Sid] || !far(k) })
+	for i := range list {
+		if list[i].Role != roleWorker { // 秘书只在本机
+			list[i].Role = ""
+		}
+	}
 	doomed := l.doomed
 	l.doomed = map[int]bool{}
 	l.mu.Unlock()
@@ -163,7 +212,21 @@ func (l *Link) Ready(line []byte) (page []byte, unseen bool) {
 		l.sessions.Keep(list)
 		unseen = l.restore(list)
 	}
-	return l.page(fresh), unseen
+	return l.page(fresh), homecoming{r.Run, list, r.Ended}, unseen
+}
+
+// Run 是那头常驻进程的编号，本机是空的。
+func (l *Link) Run() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.run
+}
+
+// Hires 报告那头会不会开工人：旧版的 deck 常驻在那里没退的话，还不会。
+func (l *Link) Hires() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.host == "" || l.crew > 0
 }
 
 // restore 补上断开时错过的提醒；断开时已经有结果的审批去掉。
@@ -179,8 +242,11 @@ func (l *Link) restore(list []kept) (unseen bool) {
 		if !waiting {
 			l.sessions.Resolve(k.Sid)
 		}
+		shown := l.sessions.Alerted(k.Sid)
 		for _, a := range k.Alerts {
-			if l.New(a.N) && l.sessions.Signal(k.Sid, a.Alert) {
+			// 那头还在等，这边却没有了：点过，但是断在半路没送到
+			again := !shown && a.Kind == kindApproval
+			if (l.New(a.N) || again) && l.sessions.Signal(k.Sid, a.Alert) {
 				unseen = true
 			}
 		}
@@ -221,7 +287,7 @@ func (l *Link) page(fresh bool) []byte {
 	list := []kept{}
 	if keep {
 		for _, s := range l.sessions.List() {
-			list = append(list, kept{Sid: l.slot.out(s.Sid), Ws: s.Ws, Cwd: s.Cwd})
+			list = append(list, kept{Sid: l.slot.out(s.Sid), Ws: s.Ws, Cwd: s.Cwd, Role: s.Role})
 		}
 	}
 	hello["keep"], hello["fresh"], hello["sessions"], hello["at"] = keep, fresh, list, l.ID
