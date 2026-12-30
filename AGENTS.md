@@ -47,6 +47,12 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 光在 `ui/src/light/`，一个会话一束光丝，颜色随它所在的机器：`weave.ts` 只算每束多亮、摆多快（能单测），`stage.ts` 和着色器只管画，`title-bar.ts`、`dock-light.ts`、`empty.ts` 把两头接上。左边那个圈只由最要紧的那种会话来亮。
 - 「运行中」只算真的在运行的，由 `running.go` 判断：智能体按它自己报的状态（OSC 7501，见 `wsl/status.go`），打开着没干活不算；普通程序没退出就算。
 - 没有动静就停下，不空转：有没有动静由 `activity.go` 记，5 秒没输出算安静，等人的一分钟，打字的回显不算。转圈的灯和光丝共用一个节拍（`light/loop.ts`），同一帧里画。
+- 秘书（设计见 `docs/DESIGN-secretary.md`）：一个用 `deck task` 派活的 claude，跑在本机，工人是普通终端标签。
+  - 外壳：`secretary.go` 管秘书开关和补报，`tasks.go` 管任务和排队（存在设置旁边的 `tasks.json`），`errands.go` 办 `deck task`，`crew.go` 接到机器上。只认本机秘书的终端，别的机器发来的 `task` 不理。
+  - `wsl/`：`hire.go` 开 claude，启动参数都在这里拼；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。职责写在 `secretary.md`。
+  - **等审批时绝不能往里打字**：给工人打字只走 `crew.Tell`，它和 `PreToolUse` 用同一把锁。不要另开写入的路。
+  - `deck task` 以外的命令都要用户点，不看用户的权限设置。
+  - 单测和自测用假的 `wsl/testdata/claude.sh`；改了 hook 或 Claude Code 升级后，跑 `DECK_REAL_CLAUDE=~/.local/bin/claude go test -run RealClaude .`，不花额度。
 - 图标是自己画的线条，在 `icons.ts`、`file-icons.ts`；只有图标的按钮用 `iconButton` 建，会带上名字。
 - 系统关了窗口动画时，页面会报「减少动态」。用户要动效，不跟着它。
 - 审批卡片上的话由 `wsl/ask.go` 写，页面照着显示。规矩：能在卡片上点「允许」的，必须看得清在批什么；看不清的（没有内容、提问、计划、几件事一起来）只给「查看」。
