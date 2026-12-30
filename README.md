@@ -23,6 +23,12 @@
 
 <br clear="right">
 
+**只和一个秘书说**
+
+- 侧栏最上面的「秘书」是一个替你派活的 Claude Code：说要办什么，它找到对的仓库，在那里开一个 claude 去干，干完来汇报。本机和 SSH 服务器都行。
+- 工人是普通的终端标签，随时能看、能插话。要审批、要信任文件夹、要连服务器，都弹卡片由你点。
+- 想让它记住的写在 `~/.config/deck/secretary/CLAUDE.md`，skill 放 `~/.config/deck/secretary/.claude/skills/<名字>/SKILL.md`（Windows 上是 WSL 里的家目录）。下次打开秘书生效，升级不会动。旁边的 `.deck` 是自带的，每次重写。
+
 **顺手看文件、改文件**
 
 ![文件在别处被改过时的提示](docs/images/preview.png)

@@ -49,7 +49,9 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
 - 没有动静就停下，不空转：有没有动静由 `activity.go` 记，5 秒没输出算安静，等人的一分钟，打字的回显不算。转圈的灯和光丝共用一个节拍（`light/loop.ts`），同一帧里画。
 - 秘书（设计见 `docs/DESIGN-secretary.md`）：一个用 `deck task` 派活的 claude，跑在本机，工人是普通终端标签。
   - 外壳：`secretary.go` 管秘书开关和补报，`tasks.go` 管任务和排队（存在设置旁边的 `tasks.json`），`errands.go` 办 `deck task`，`crew.go` 接到机器上。只认本机秘书的终端，别的机器发来的 `task` 不理。
-  - `wsl/`：`hire.go` 开 claude，启动参数都在这里拼；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。职责写在 `secretary.md`。
+  - 服务器上的工人：断线、重连、重开后怎么对上在 `tasks_far.go`，没连着时请用户点连接的卡片在 `doors.go`。派活、交话都带编号，断在半路要用同一个编号再发，那头（`wsl/once.go`）只办一次。
+  - **服务器发来的不可信**：都先过 `guard.go`，只放行认得的种类和字段，新加消息要在那里写明；给秘书看的要经 `errands_text.go` 圈起来。连接、信任、审批只能由用户点。
+  - `wsl/`：`hire.go` 开 claude，`fit.go` 开之前看装没装、登没登录；`desk.go` 备好秘书的文件夹和启动参数；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。职责在 `secretary/duty.md`，每次都带着，保持短；详细用法写在 `secretary/skills/`。
   - **等审批时绝不能往里打字**：给工人打字只走 `crew.Tell`，它和 `PreToolUse` 用同一把锁。不要另开写入的路。
   - 信任文件夹：`deck hire` 先来问 bridge（`consent.go`），没信任过就弹卡片，用户点了才由 `trust.go` 记进 Claude 的 `.claude.json`。**不能加别的能记信任的路**。
   - 在卡片上写给秘书、工人的话走 `mail.go`，不能打字时留着，不直接 `write`。
