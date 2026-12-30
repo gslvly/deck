@@ -177,16 +177,11 @@ func (d desk) args() []string {
 	return []string{
 		"--setting-sources", "", // 用户平时的设置、skill、CLAUDE.md 都不要，上层文件夹里的也不要
 		"--settings", filepath.Join(d.State, stateMerged),
-		"--permission-mode", "default", // 设置里可能写了什么都不问
+		"--permission-mode", "default", // 放行由 secretaryGate 管；不用 bypass，它另有自己的确认
 		"--tools", "Bash,Read,Skill",
 		"--strict-mcp-config",
 		"--plugin-dir", d.Home,
 		"--append-system-prompt-file", filepath.Join(d.State, statePrompt),
 		"--system-prompt-snapshot", "off", // 不然接着聊时用的还是改之前的
 	}
-}
-
-// ownSkill 看是不是秘书自己的 skill 里的文件，home 是它待的文件夹。
-func ownSkill(path, home string) bool {
-	return home != "" && filepath.Clean(path) == path && strings.HasPrefix(path, filepath.Join(home, deskSkills)+"/")
 }

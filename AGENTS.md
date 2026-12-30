@@ -57,7 +57,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 信任文件夹：`deck hire` 先来问 bridge（`consent.go`），没信任过就弹卡片，用户点了才由 `trust.go` 记进 Claude 的 `.claude.json`。**不能加别的能记信任的路**。
   - 在卡片上写给秘书、工人的话走 `mail.go`，不能打字时留着，不直接 `write`。
   - 它们的提醒只来自自带的 hook 和近况，`deck setup` 装的那份在 bridge 里忽略，不然弹两次。
-  - `deck task` 以外的命令都要用户点，不看用户的权限设置。
+  - 秘书跑命令、读文件一律放行，不用用户点（`secretaryGate`）；用户在秘书的 `settings.json` 里写了 `permissions.ask`、`deny` 的照样管用。工人的权限跟用户的设置走，信任文件夹、连接服务器、批工人的审批仍然只能由用户点。
   - 测试和自测一律用临时的 `CLAUDE_CONFIG_DIR`（bridge 的 `--claude-config`），不碰用户的 `~/.claude.json`。
   - 单测和自测用假的 `wsl/testdata/claude.sh`；改了 hook 或 Claude Code 升级后，跑 `DECK_REAL_CLAUDE=~/.local/bin/claude go test -run RealClaude .`，不花额度。
 - 图标是自己画的线条，在 `icons.ts`、`file-icons.ts`；只有图标的按钮用 `iconButton` 建，会带上名字。

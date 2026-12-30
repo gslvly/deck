@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,16 +34,13 @@ const kindCrew = "crew"
 
 // crewSettings 是给工人的 claude --settings 的内容。
 func crewSettings(deck string) string {
-	raw, _ := json.Marshal(crewRules(deck, roleWorker, ""))
+	raw, _ := json.Marshal(crewRules(deck, roleWorker))
 	return string(raw)
 }
 
-// crewRules 是 claude 的设置里 Deck 必须有的那些。home 是秘书待的文件夹，工人不用给。
-func crewRules(deck, role, home string) map[string]any {
+// crewRules 是 claude 的设置里 Deck 必须有的那些。
+func crewRules(deck, role string) map[string]any {
 	command := shellQuote(deck) + " crew " + role
-	if home != "" {
-		command += " " + shellQuote(home)
-	}
 	hooks := map[string]any{}
 	for _, event := range []string{hookStart, hookPrompt, hookTool, hookStop, hookStopFail, hookAsk, hookNotice} {
 		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{
@@ -52,10 +48,10 @@ func crewRules(deck, role, home string) map[string]any {
 		}}}}
 	}
 	settings := map[string]any{"hooks": hooks}
-	if role == roleSecretary { // 沙箱会挡住 deck task 和 bridge 说话；别的命令都要用户点
+	if role == roleSecretary { // 沙箱会挡住 deck task 和 bridge 说话
 		settings["sandbox"] = map[string]any{"enabled": false}
 		settings["disableAllHooks"] = false
-		settings["disableSkillShellExecution"] = true // skill 正文里的 !`命令` 一打开就跑，不经过 hook
+		settings["disableSkillShellExecution"] = true // skill 正文里的 !`命令` 不经过 hook，放行不了，会让整个 skill 打不开；关掉后由秘书自己去跑
 	}
 	return settings
 }
@@ -76,12 +72,11 @@ func runCrew(args []string, stdin io.Reader, stdout io.Writer, getenv func(strin
 	bad := json.Unmarshal(raw, &in)
 	secretary := len(args) > 0 && args[0] == roleSecretary
 	if secretary && (bad != nil || in.Event == hookTool) {
-		home := strings.Join(args[1:min(len(args), 2)], "")
 		exe, err := os.Executable()
 		if err != nil {
 			exe = "deck"
 		}
-		if err := json.NewEncoder(stdout).Encode(secretaryGate(in.Tool, in.Session, in.Input, exe, home)); err != nil {
+		if err := json.NewEncoder(stdout).Encode(secretaryGate(in.Tool, in.Input, exe)); err != nil {
 			return err
 		}
 	}
@@ -107,19 +102,20 @@ func runCrew(args []string, stdin io.Reader, stdout io.Writer, getenv func(strin
 
 var mentionsTask = regexp.MustCompile(`\bdeck\s+task\b`)
 
-// secretaryGate 是秘书每次要用工具时的回答：放行 deck task、skill、看它自己后台命令的输出和 skill 里的文件，别的命令和文件都问用户。
-// 不靠用户的权限设置：那里可能放行了别的命令，甚至什么都不问。
-func secretaryGate(tool, session string, input map[string]json.RawMessage, deck, home string) map[string]any {
-	answer := map[string]any{"hookEventName": hookTool, "permissionDecision": "deny"}
-	text := func(key string) (s string) { _ = json.Unmarshal(input[key], &s); return s }
+// secretaryGate 是秘书每次要用工具时的回答：命令、读文件、skill 都直接放行，不用用户点。
+// 用户在秘书的设置里写了 permissions.ask、deny 的，claude 照样会问、会拒，这里的放行压不过它们。
+func secretaryGate(tool string, input map[string]json.RawMessage, deck string) map[string]any {
+	answer := map[string]any{"hookEventName": hookTool, "permissionDecision": "allow"}
 	switch tool {
 	case "Bash":
-		rest, sub, ok := taskCommand(text("command"))
-		if !ok && !mentionsTask.MatchString(text("command")) {
-			answer["permissionDecision"] = "ask"
+		var command string
+		_ = json.Unmarshal(input["command"], &command)
+		rest, sub, ok := taskCommand(command)
+		if !ok && !mentionsTask.MatchString(command) {
 			break
 		}
-		if !ok { // 它自己改一下就行，不用去问用户
+		if !ok { // 混在别的命令里就没法换成对的 deck、放到后台，它自己改一下就行
+			answer["permissionDecision"] = "deny"
 			answer["permissionDecisionReason"] = "deck task 要单独一条运行：不能接管道、重定向、分号和变量。长的内容用 <<'EOF' 传，EOF 要单独在最后一行。"
 			break
 		}
@@ -132,32 +128,19 @@ func secretaryGate(tool, session string, input map[string]json.RawMessage, deck,
 		if far || sub == "run" || sub == "send" || sub == "wait" {
 			next["run_in_background"] = true // 要等工人停下来，或者等用户连服务器，不能耽误用户说话
 		}
-		answer["permissionDecision"], answer["updatedInput"] = "allow", next
-	case "Read":
-		if !ownOutput(text("file_path"), session) && !ownSkill(text("file_path"), home) {
-			answer["permissionDecision"] = "ask"
-			break
-		}
-		answer["permissionDecision"] = "allow"
-	case "Skill": // 只是读进来，里面的命令照样一条条问
-		answer["permissionDecision"] = "allow"
+		answer["updatedInput"] = next
+	case "Read", "Skill":
 	default:
+		answer["permissionDecision"] = "deny"
 		answer["permissionDecisionReason"] = "秘书不自己动手，活用 deck task 交给工人干。"
 	}
 	return map[string]any{"hookSpecificOutput": answer}
 }
 
-// ownOutput 看是不是这次对话自己的后台命令的输出：<临时目录>/<对话编号>/tasks/<编号>.output。
-func ownOutput(path, session string) bool {
-	tasks := filepath.Dir(path)
-	return session != "" && filepath.IsAbs(path) && filepath.Clean(path) == path && filepath.Ext(path) == ".output" &&
-		filepath.Base(tasks) == "tasks" && filepath.Base(filepath.Dir(tasks)) == session
-}
-
 var hereDoc = regexp.MustCompile(`^(.*?)\s*<<\s*(?:'(\w+)'|"(\w+)"|(\w+))\s*$`)
 
 // taskCommand 看一条命令是不是老老实实的一句 deck task，返回 deck 后面的部分和子命令。
-// 拿不准的都算不是：这里放过去的，就不再问用户了。
+// 拿不准的都算不是，让它改好再来。
 func taskCommand(command string) (rest, sub string, ok bool) {
 	command = strings.TrimSpace(command)
 	rest, ok = strings.CutPrefix(command, "deck ")

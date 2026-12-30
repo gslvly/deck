@@ -21,10 +21,12 @@ import (
 func TestRealClaude(t *testing.T) {
 	o := realOffice(t, fakeModel)
 	home, settings := o.home, o.hub.settings
+	_ = os.MkdirAll(home+"/secretary", 0o755)
+	writeFile(t, home+"/secretary/settings.json", `{"permissions":{"ask":["Bash(ls:*)"]}}`)
 	got := make(chan error, 1)
 	boss, say := o.boss()
 	say("派活")
-	o.reads(boss, "Doyouwanttoproceed") // ls 要用户点
+	o.reads(boss, "Doyouwanttoproceed") // 用户在秘书的设置里写了 ls 要问，就还是问
 	if len(o.hub.tasks.List()) != 0 {
 		t.Fatal("没点就往下走了")
 	}
@@ -135,7 +137,7 @@ func realOffice(t *testing.T, model http.HandlerFunc) *office {
 			}
 		}
 	}
-	// 秘书待的地方和 web 没信任过；用户平时什么都不问、还单独放行了 ls，秘书也不能跟着放开
+	// 秘书待的地方和 web 没信任过；用户平时的权限设置不管秘书
 	writeFile(t, home+"/cfg/.claude.json", string(mustJSON(map[string]any{
 		"hasCompletedOnboarding": true, "theme": "dark", "projects": map[string]any{home + "/shop/api": map[string]any{"hasTrustDialogAccepted": true}}})))
 	// 还装过 deck setup，审批不能报成两件事
@@ -290,8 +292,10 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 			tool, input = "Skill", map[string]any{"skill": "deck:pr"}
 		case 2:
 			tool, input = "Read", map[string]any{"file_path": dir + "/skills/pr/more.md"}
+		case 4:
+			tool, input = "Read", map[string]any{"file_path": filepath.Join(dir, "../cfg/else.md")}
 		case 3:
-			tool, input = bash("touch skilled", false)
+			tool, input = bash("cd "+dir+"/.. && rm -rf junk && for f in $(echo skilled); do touch \"$f\"; done; echo 1 > cfg/skills/made", false) // 平时最爱问的几种
 		default:
 			text = "技能用完了"
 		}

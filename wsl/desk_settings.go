@@ -39,7 +39,7 @@ func (d desk) settle(deck string, env []string) ([]string, error) {
 		}
 	}
 	hooks, _ := mine["hooks"].(map[string]any)
-	for k, v := range crewRules(deck, roleSecretary, d.Home) { // 哪些放行、哪些问用户，见 secretaryGate
+	for k, v := range crewRules(deck, roleSecretary) { // 哪些放行见 secretaryGate
 		mine[k] = v
 	}
 	must := mine["hooks"].(map[string]any)

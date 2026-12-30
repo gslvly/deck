@@ -24,4 +24,6 @@ description: Deck 这个程序怎么用：侧栏、工作台、终端标签、�
 
 自带的几份，没改过的随 Deck 更新，改过的不动，删掉就恢复成自带的。改过以后想看新版写了什么，在 `~/.local/state/deck/secretary/original` 里。那边是 Deck 自己用的，每次打开都会重写，不要改；`.claude-plugin` 也是，claude 靠它认出这里的 skill。
 
-不管怎么改，`deck task` 以外的命令照样每次问用户。skill 正文里用 `!` 加反引号、一打开就运行的那种不会执行，改成让秘书去运行。
+秘书跑命令、读文件都不用用户点。想让某些命令还是先问，在 `settings.json` 里写 `permissions.ask`，比如 `{"permissions":{"ask":["Bash(rm:*)"]}}`；不许跑的写 `permissions.deny`。工人不受影响，照用户平时的 Claude 设置。
+
+skill 正文里用 `!` 加反引号、一打开就运行的那种不会执行，改成让秘书去运行。
