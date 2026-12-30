@@ -51,7 +51,11 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 外壳：`secretary.go` 管秘书开关和补报，`tasks.go` 管任务和排队（存在设置旁边的 `tasks.json`），`errands.go` 办 `deck task`，`crew.go` 接到机器上。只认本机秘书的终端，别的机器发来的 `task` 不理。
   - `wsl/`：`hire.go` 开 claude，启动参数都在这里拼；`crew.go` 记工人停没停；`crew_hook.go` 决定秘书能跑什么；`task.go` 是命令本身。职责写在 `secretary.md`。
   - **等审批时绝不能往里打字**：给工人打字只走 `crew.Tell`，它和 `PreToolUse` 用同一把锁。不要另开写入的路。
+  - 信任文件夹：`deck hire` 先来问 bridge（`consent.go`），没信任过就弹卡片，用户点了才由 `trust.go` 记进 Claude 的 `.claude.json`。**不能加别的能记信任的路**。
+  - 在卡片上写给秘书、工人的话走 `mail.go`，不能打字时留着，不直接 `write`。
+  - 它们的提醒只来自自带的 hook 和近况，`deck setup` 装的那份在 bridge 里忽略，不然弹两次。
   - `deck task` 以外的命令都要用户点，不看用户的权限设置。
+  - 测试和自测一律用临时的 `CLAUDE_CONFIG_DIR`（bridge 的 `--claude-config`），不碰用户的 `~/.claude.json`。
   - 单测和自测用假的 `wsl/testdata/claude.sh`；改了 hook 或 Claude Code 升级后，跑 `DECK_REAL_CLAUDE=~/.local/bin/claude go test -run RealClaude .`，不花额度。
 - 图标是自己画的线条，在 `icons.ts`、`file-icons.ts`；只有图标的按钮用 `iconButton` 建，会带上名字。
 - 系统关了窗口动画时，页面会报「减少动态」。用户要动效，不跟着它。
