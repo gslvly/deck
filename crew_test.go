@@ -23,11 +23,22 @@ type office struct {
 	page   *fakeConn
 }
 
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if builtIn != "" {
+		_ = os.RemoveAll(builtIn)
+	}
+	os.Exit(code)
+}
+
+var builtIn string // 测试用的 deck 编在哪，跑完删掉
+
 var buildDeck = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "deck-test-")
 	if err != nil {
 		return "", err
 	}
+	builtIn = dir
 	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "deck"), ".")
 	cmd.Dir = "wsl"
 	if out, err := cmd.CombinedOutput(); err != nil {
