@@ -21,10 +21,10 @@ var (
 	deskDefaults = map[string]any{"disableBundledSkills": true, "autoMemoryEnabled": false, "skillOverrides": map[string]any{"plugin-authoring": "off"}}
 )
 
-// settleDesk 备好秘书的设置，返回带上了用户平时那些变量的 env。
-func settleDesk(dir, deck string, env []string) ([]string, error) {
+// settle 备好秘书的设置，返回带上了用户平时那些变量的 env。
+func (d desk) settle(deck string, env []string) ([]string, error) {
 	usual := usualSettings(env)
-	mine, err := deskOwnSettings(filepath.Join(dir, deskSettings), usual)
+	mine, err := deskOwnSettings(filepath.Join(d.Home, deskSettings), usual)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func settleDesk(dir, deck string, env []string) ([]string, error) {
 		}
 	}
 	hooks, _ := mine["hooks"].(map[string]any)
-	for k, v := range crewRules(deck, roleSecretary, dir) { // 哪些放行、哪些问用户，见 secretaryGate
+	for k, v := range crewRules(deck, roleSecretary, d.Home) { // 哪些放行、哪些问用户，见 secretaryGate
 		mine[k] = v
 	}
 	must := mine["hooks"].(map[string]any)
@@ -52,7 +52,7 @@ func settleDesk(dir, deck string, env []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := putFile(filepath.Join(dir, deskMerged), raw); err != nil {
+	if err := putFile(filepath.Join(d.State, stateMerged), raw); err != nil {
 		return nil, err
 	}
 	vars, _ := usual["env"].(map[string]any)

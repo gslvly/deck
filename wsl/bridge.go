@@ -31,7 +31,7 @@ type bridgeConfig struct {
 	TrashDir        string
 	Claude          string // 秘书和工人用哪个 claude，空的就从 PATH 里找
 	ClaudeConfig    string // 它们用的 CLAUDE_CONFIG_DIR，空的就跟用户的
-	SecretaryDir    string // 秘书待的文件夹
+	SecretaryDir    string // 秘书待的文件夹，空的就用默认的，见 secretaryDesk
 	WatchDebounce   time.Duration
 	OSCDedupeWindow time.Duration
 	Keep            bool // 常驻：客户端断开后终端留着，见 serve.go
@@ -139,10 +139,6 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 
 	if cfg.TrashDir == "" {
 		cfg.TrashDir = filepath.Join(cfg.Home, ".cache/deck/trash")
-	}
-
-	if cfg.SecretaryDir == "" {
-		cfg.SecretaryDir = filepath.Join(cfg.Home, ".config/deck/secretary")
 	}
 
 	b := &Bridge{cfg: cfg, trash: Trash{cfg.Home, cfg.TrashDir}, changed: make(chan struct{}, 1)}

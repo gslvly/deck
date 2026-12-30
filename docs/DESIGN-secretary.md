@@ -111,10 +111,12 @@ Claude 第一次在一个仓库里启动，会先问信不信任，因为仓库�
 | `AGENTS.md` | 用户的补充说明，一开始只有一段注释 |
 | `skills/<名字>/SKILL.md` | skill，用的时候叫 `deck:<名字>`。自带 `tasks`（派活的详细用法）和 `guide`（Deck 怎么用），用到才读 |
 | `settings.json` | 模型、语言这些，和 Claude Code 的设置写法一样。第一次打开时照用户平时的抄一份，以后各管各的 |
-| `.deck/`、`.claude-plugin/` | Deck 自己用的，每次打开都重写 |
+| `.claude-plugin/` | Deck 自己用的，claude 靠它认出这里的 skill，挪不走 |
 
-- **都能改**。自带的几份源码在 `wsl/secretary/`，没改过的随 Deck 更新，改过的不动，删掉就恢复；改没改过，和 `.deck/original` 里上次放进去的原样比。改过的收不到更新，要自己看原样合进去。
-- **只加载这里的**。`~/.claude` 和上层文件夹里的 skill、`CLAUDE.md`、设置，Claude 自带的 skill，记在别处的记忆，都不加载：启动时设置来源给空的，整个文件夹当成一个叫 `deck` 的插件交进去。`AGENTS.md` 由 Deck 读出来接在系统提示词后面，让 claude 自己找会把上层的也带进来。参数在 `wsl/desk.go` 的 `secretaryArgs`。
+Deck 自己用的另外放在 `~/.local/state/deck/secretary/`，每次打开都重写：合好的提示词 `prompt.md`、合好的设置 `settings.json`、自带文件的原样 `original/`。旧版放在上面那个文件夹的 `.deck/` 里，会自动搬走。
+
+- **都能改**。自带的几份源码在 `wsl/secretary/`，没改过的随 Deck 更新，改过的不动，删掉就恢复；改没改过，和 `original/` 里上次放进去的原样比。改过的收不到更新，要自己看原样合进去。
+- **只加载这里的**。`~/.claude` 和上层文件夹里的 skill、`CLAUDE.md`、设置，Claude 自带的 skill，记在别处的记忆，都不加载：启动时设置来源给空的，整个文件夹当成一个叫 `deck` 的插件交进去。`AGENTS.md` 由 Deck 读出来接在系统提示词后面，让 claude 自己找会把上层的也带进来。参数在 `wsl/desk.go` 的 `args`。
 - **登录和环境变量照用平时的**。`~/.claude/settings.json` 里的 `env` 和登录方式每次现带过去，不抄进来，免得密钥多存一份。秘书的 `settings.json` 里写了的优先。
 - **安全的规矩改不掉**。哪些命令要问用户由 hook 决定（`secretaryGate`），用户的设置和它合并时以它为准，见 `wsl/desk_settings.go`。
 - 旧版的 `CLAUDE.md` 和 `.claude/skills` 会自动搬到新位置。

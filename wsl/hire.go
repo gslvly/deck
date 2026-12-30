@@ -36,7 +36,7 @@ type hireRun struct {
 	Bin    string   `json:"bin,omitempty"` // 空的就从 PATH 里找 claude
 	Args   []string `json:"args"`
 	Config string   `json:"config,omitempty"` // 换一个 CLAUDE_CONFIG_DIR，自测用
-	Desk   string   `json:"desk,omitempty"`   // 秘书待的文件夹，工人没有
+	Desk   *desk    `json:"desk,omitempty"`   // 秘书的文件夹，工人没有
 }
 
 func (h *hiring) command() []string {
@@ -60,30 +60,31 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 	if len(req.Text) > maxPrompt {
 		return spawnResult{}, fmt.Errorf("交代的话太长了，最多 %d KB", maxPrompt>>10)
 	}
-	var args []string
-	cwd, desk := req.Cwd, ""
+	run := hireRun{Bin: b.cfg.Claude, Config: b.cfg.ClaudeConfig}
+	cwd := req.Cwd
 	switch req.Role {
 	case roleSecretary:
-		if cwd, err = b.secretaryHome(); err != nil {
+		d := secretaryDesk(b.cfg.Home, b.cfg.SecretaryDir)
+		if err := d.prepare(); err != nil {
 			return spawnResult{}, err
 		}
-		args, desk = secretaryArgs(cwd), cwd
+		cwd, run.Args, run.Desk = d.Home, d.args(), &d
 	case roleWorker:
 		if st, err := os.Stat(expandPath(b.cfg.Home, cwd)); err != nil || !st.IsDir() { // 不能换个地方开工
 			return spawnResult{}, errors.New("没有这个文件夹：" + cwd)
 		}
-		args = []string{"--settings", crewSettings(deck), "--append-system-prompt", workerOrder}
+		run.Args = []string{"--settings", crewSettings(deck), "--append-system-prompt", workerOrder}
 	default:
 		return spawnResult{}, errors.New("不认识的角色：" + req.Role)
 	}
 	if req.Resume != "" {
-		args = append(args, "--resume", req.Resume)
+		run.Args = append(run.Args, "--resume", req.Resume)
 	}
 	if req.Text != "" {
-		args = append(args, "--", plainText(req.Text))
+		run.Args = append(run.Args, "--", plainText(req.Text))
 	}
 	return b.ptys.start(cwd, req.Ws, req.Cols, req.Rows, out, &hiring{
-		role: req.Role, key: req.Key, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig, Desk: desk}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
+		role: req.Role, key: req.Key, deck: deck, run: run, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
 	})
 }
 
@@ -121,16 +122,16 @@ func runHire(environ []string) error {
 		_ = os.Setenv("CLAUDE_CONFIG_DIR", run.Config)
 		env = setEnv(env, "CLAUDE_CONFIG_DIR", run.Config)
 	}
-	if run.Desk != "" {
+	if run.Desk != nil {
 		deck, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		if env, err = settleDesk(run.Desk, deck, env); err != nil {
+		if env, err = run.Desk.settle(deck, env); err != nil {
 			return err
 		}
 	}
-	if run.Desk == "" || !hasLogin(filepath.Join(run.Desk, deskSettings)) {
+	if run.Desk == nil || !hasLogin(filepath.Join(run.Desk.Home, deskSettings)) {
 		if err := checkLogin(bin, env); err != nil {
 			return err
 		}
