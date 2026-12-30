@@ -38,6 +38,13 @@ type Request struct {
 	Sid  int    `json:"sid"`
 	Data string `json:"d"`
 	Sids []int  `json:"sids"`
+
+	// 秘书和工人
+	Role   string `json:"role"`   // hire：开的是秘书还是工人
+	Resume string `json:"resume"` // hire：接着聊哪次对话
+	N      int64  `json:"n"`      // task-reply：回应第几个 deck task
+	Fail   bool   `json:"fail"`   // task-reply：没办成
+	Branch string `json:"branch"` // worktree：新分支的名字
 }
 
 type okResponse struct {
@@ -72,6 +79,8 @@ type keptSession struct {
 	Ws     string        `json:"ws"`
 	Cwd    string        `json:"cwd"`
 	Alerts []signalEvent `json:"alerts"` // 还没处理的提醒
+	Role   string        `json:"role,omitempty"`
+	Crew   *crewEvent    `json:"crew,omitempty"` // 秘书和工人的近况
 }
 
 type helloResult struct {
@@ -96,6 +105,7 @@ type exitEvent struct {
 	Sid    int    `json:"sid"`
 	Code   int    `json:"code"`
 	Signal int    `json:"signal"`
+	Say    string `json:"say,omitempty"` // 秘书或工人不是好好退出的：最后说了什么
 }
 
 type fsEvent struct {

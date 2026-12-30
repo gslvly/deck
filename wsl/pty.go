@@ -65,6 +65,8 @@ type ptySession struct {
 	titlePgid int
 
 	status programStatus
+	crew   *crew // 秘书和工人才有
+	last   lastWords
 
 	done chan struct{}
 }
@@ -212,7 +214,7 @@ type ptyManager struct {
 	home       string
 	shell      string
 	socketPath func() string
-	onExit     func(sid int, code int, signal int)
+	onExit     func(sid int, code int, signal int, say string)
 	onOSC      func(sid int, n oscNotification)
 	onStatus   func(sid int, resolved bool) // 程序报的状态变了；resolved：刚才在等用户，现在不等了
 	keep       int                          // 每个会话留多少字节的输出，0 是不留
@@ -225,7 +227,7 @@ type ptyManager struct {
 func newPTYManager(
 	home, shell string,
 	socketPath func() string,
-	onExit func(sid int, code int, signal int),
+	onExit func(sid int, code int, signal int, say string),
 	onOSC func(sid int, n oscNotification),
 	onStatus func(sid int, resolved bool),
 ) *ptyManager {
@@ -243,6 +245,11 @@ func newPTYManager(
 
 // Spawn 开一个终端，输出送给 to。
 func (m *ptyManager) Spawn(cwd, ws string, cols, rows int, to *Sender) (spawnResult, error) {
+	return m.start(cwd, ws, cols, rows, to, nil)
+}
+
+// start 开一个终端。given 是秘书和工人的，里面直接跑 claude。
+func (m *ptyManager) start(cwd, ws string, cols, rows int, to *Sender, given *hiring) (spawnResult, error) {
 	dir := expandPath(m.home, cwd)
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		dir = m.home
@@ -265,6 +272,10 @@ func (m *ptyManager) Spawn(cwd, ws string, cols, rows int, to *Sender) (spawnRes
 
 	env := buildSessionEnv(os.Environ(), dir, sid, m.getSocketPath())
 	cmd := exec.Command(m.shell, "-l")
+	if given != nil {
+		cmd = exec.Command(m.shell, given.command()...)
+		env = append(env, given.env())
+	}
 	cmd.Dir = dir
 	cmd.Env = env
 
@@ -278,6 +289,10 @@ func (m *ptyManager) Spawn(cwd, ws string, cols, rows int, to *Sender) (spawnRes
 
 	shellName := filepath.Base(m.shell)
 	s := newPTYSession(sid, dir, cmd, ptmx, shellName, ws, &record{sid: sid, keep: m.keep, to: to})
+
+	if given != nil {
+		s.crew = newCrew(given.role, sid, func(d string) { s.EnqueueWrite([]byte(d)) }, s.Status, given.tell)
+	}
 
 	m.mu.Lock()
 	m.sessions[sid] = s
@@ -318,6 +333,9 @@ func (m *ptyManager) readLoop(s *ptySession) {
 			s.EnqueueWrite([]byte(statusQueryReply))
 		} else if changed, resolved := s.status.Set(state, s.foregroundPgid()); changed && m.onStatus != nil {
 			m.onStatus(s.sid, resolved)
+			if s.crew != nil {
+				s.crew.Status(state)
+			}
 		}
 	}
 
@@ -328,6 +346,9 @@ func (m *ptyManager) readLoop(s *ptySession) {
 		if n > 0 {
 			chunk := rawBuf[:n]
 			osc.Feed(chunk)
+			if s.crew != nil {
+				s.last.Add(chunk)
+			}
 
 			if len(utf8Tail) > 0 {
 				combined := make([]byte, len(utf8Tail)+len(chunk))
@@ -365,7 +386,11 @@ func (m *ptyManager) readLoop(s *ptySession) {
 	m.mu.Unlock()
 
 	if m.onExit != nil {
-		m.onExit(s.sid, code, sig)
+		say := ""
+		if s.crew != nil && code != 0 {
+			say = s.last.String()
+		}
+		m.onExit(s.sid, code, sig, say)
 	}
 }
 
@@ -422,6 +447,10 @@ func (m *ptyManager) Kept() []keptSession {
 	kept := make([]keptSession, len(list))
 	for i, s := range list {
 		kept[i] = keptSession{Sid: s.sid, Ws: s.ws, Cwd: s.initialCwd, Alerts: s.alerts.List()}
+		if s.crew != nil {
+			now := s.crew.Snapshot()
+			kept[i].Role, kept[i].Crew = s.crew.role, &now
+		}
 		if cwd := inspectSessionProc(s).Cwd; cwd != nil {
 			kept[i].Cwd = *cwd
 		}

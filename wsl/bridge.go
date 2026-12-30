@@ -29,6 +29,8 @@ type bridgeConfig struct {
 	Distro          string
 	SocketPath      string
 	TrashDir        string
+	Claude          string // 秘书和工人用哪个 claude，空的就从 PATH 里找
+	SecretaryDir    string // 秘书待的文件夹
 	WatchDebounce   time.Duration
 	OSCDedupeWindow time.Duration
 	Keep            bool // 常驻：客户端断开后终端留着，见 serve.go
@@ -42,6 +44,7 @@ type Bridge struct {
 	signals *signalServer
 	ptys    *ptyManager
 	trash   Trash
+	tasks   taskDesk
 
 	cancel   context.CancelFunc
 	stopOnce sync.Once
@@ -51,7 +54,7 @@ type Bridge struct {
 }
 
 func runBridge(args []string) error {
-	var socketFlag, trashDir, keepDir, serveDir string
+	var socketFlag, trashDir, keepDir, serveDir, claude, secretaryDir string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--keep":
@@ -67,6 +70,10 @@ func runBridge(args []string) error {
 			socketFlag = strings.TrimPrefix(args[i], "--socket=")
 		case strings.HasPrefix(args[i], "--trash="):
 			trashDir = strings.TrimPrefix(args[i], "--trash=")
+		case strings.HasPrefix(args[i], "--claude="):
+			claude = strings.TrimPrefix(args[i], "--claude=")
+		case strings.HasPrefix(args[i], "--secretary="):
+			secretaryDir = strings.TrimPrefix(args[i], "--secretary=")
 		}
 	}
 	switch {
@@ -83,10 +90,12 @@ func runBridge(args []string) error {
 	defer stop()
 
 	b, err := newBridge(bridgeConfig{
-		Stdin:      os.Stdin,
-		Stdout:     os.Stdout,
-		SocketPath: socketFlag,
-		TrashDir:   trashDir,
+		Stdin:        os.Stdin,
+		Stdout:       os.Stdout,
+		SocketPath:   socketFlag,
+		TrashDir:     trashDir,
+		Claude:       claude,
+		SecretaryDir: secretaryDir,
 	})
 	if err != nil {
 		return err
@@ -126,6 +135,10 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 		cfg.TrashDir = filepath.Join(cfg.Home, ".cache/deck/trash")
 	}
 
+	if cfg.SecretaryDir == "" {
+		cfg.SecretaryDir = filepath.Join(cfg.Home, ".config/deck/secretary")
+	}
+
 	b := &Bridge{cfg: cfg, trash: Trash{cfg.Home, cfg.TrashDir}, changed: make(chan struct{}, 1)}
 	if cfg.Keep {
 		b.run = newRunID()
@@ -154,8 +167,8 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 		cfg.Home,
 		cfg.Shell,
 		func() string { return b.signals.Path() },
-		func(sid int, code int, sig int) {
-			b.events.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig})
+		func(sid int, code int, sig int, say string) {
+			b.events.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig, Say: say})
 			b.nudge()
 		},
 		b.handleOSCSignal,
@@ -293,8 +306,18 @@ func (b *Bridge) handleHookPacket(pkt hookPacket) {
 		pkt.reply(b.openInDeck(pkt.Path))
 		return
 	}
+	if pkt.Kind == kindTask {
+		b.serveTask(pkt)
+		return
+	}
 	s := b.ptys.Get(pkt.Sid)
 	if s == nil {
+		return
+	}
+	if pkt.Kind == kindCrew { // 只认从这个终端里来的
+		if s.crew != nil && pkt.Crew != nil && s.owns(pkt.conn) {
+			s.crew.Hook(*pkt.Crew)
+		}
 		return
 	}
 	s.MarkHookSignal(time.Now())

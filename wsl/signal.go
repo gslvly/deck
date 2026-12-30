@@ -20,7 +20,7 @@ const (
 	hookMaxStdinBytes  = 1 << 20 // 1 MiB
 	hookSocketTimeout  = 500 * time.Millisecond
 	serverReadTimeout  = 2 * time.Second
-	serverMaxLineBytes = 64 * 1024
+	serverMaxLineBytes = 8 << 20 // 工人的完整回答、秘书交代的话都走这里
 )
 
 type hookPacket struct {
@@ -38,6 +38,10 @@ type hookPacket struct {
 	// 只有 kindOpen 用：打开哪个文件夹，成没成要回一句
 	Path  string `json:"path,omitempty"`
 	reply func(error)
+
+	Crew *crewHook   `json:"crew,omitempty"` // kindCrew：秘书或工人的一次 hook
+	Task *taskPacket `json:"task,omitempty"` // kindTask：秘书运行了 deck task
+	conn *net.UnixConn
 }
 
 type claudeHookInput struct {
@@ -168,6 +172,11 @@ func (s *signalServer) handleConn(conn net.Conn) {
 		s.onPacket(pkt)
 		return
 	}
+	if (pkt.Kind == kindCrew || pkt.Kind == kindTask) && s.onPacket != nil {
+		pkt.conn, _ = conn.(*net.UnixConn)
+		s.onPacket(pkt)
+		return
+	}
 	if pkt.Sid <= 0 || (pkt.Kind != "approval" && pkt.Kind != "done") {
 		return
 	}
@@ -242,21 +251,32 @@ func runHook(args []string, stdin io.Reader, getenv func(string) string) error {
 }
 
 func sendHookPacket(sockPath string, pkt hookPacket) error {
+	conn, err := dialSignal(sockPath, pkt)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+// dialSignal 连上 bridge，发一条过去；要等回话的自己接着读。
+func dialSignal(sockPath string, pkt hookPacket) (net.Conn, error) {
 	conn, err := net.DialTimeout("unix", sockPath, hookSocketTimeout)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
 	_ = conn.SetWriteDeadline(time.Now().Add(hookSocketTimeout))
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(pkt); err != nil {
-		return err
+	if err = enc.Encode(pkt); err == nil {
+		_, err = conn.Write(buf.Bytes())
 	}
-	_, err = conn.Write(buf.Bytes())
-	return err
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // parseClaudeHook converts a Claude Code hook payload into a packet (Sid / Source are filled by the caller).

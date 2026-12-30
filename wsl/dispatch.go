@@ -19,11 +19,19 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 	case "spawn":
 		res, err := b.ptys.Spawn(req.Cwd, req.Ws, req.Cols, req.Rows, out)
 		out.SendReply(req.ID, res, err)
+	case "hire":
+		res, err := b.hire(req, out)
+		out.SendReply(req.ID, res, err)
+	case "task-reply":
+		b.tasks.Reply(req.N, req.Text, req.Fail)
 	case "attach":
 		b.attach(out, req)
 	case "write":
 		if s := b.ptys.Get(req.Sid); s != nil && byUser(req.Data) {
 			s.alerts.Clear()
+			if s.crew != nil {
+				s.crew.Typed(req.Data)
+			}
 		}
 		out.SendResult(req.ID, b.ptys.Write(req.Sid, req.Data))
 	case "resize":
@@ -40,6 +48,25 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 			}
 			return res, err
 		})
+	case "tell", "halt": // 要等 claude 说收到了才算
+		b.slow(out, req.ID, func() (any, error) {
+			s := b.ptys.Get(req.Sid)
+			switch {
+			case s == nil || s.crew == nil:
+				return nil, errCrewGone
+			case req.Method == "halt":
+				return true, s.crew.Halt()
+			}
+			return true, s.crew.Tell(req.Text)
+		})
+	case "repo":
+		b.slow(out, req.ID, func() (any, error) { return repoOf(expandPath(home, req.Path)) })
+	case "repos":
+		b.slow(out, req.ID, func() (any, error) { return lookInto(expandPath(home, req.Path)) })
+	case "find":
+		b.slow(out, req.ID, func() (any, error) { return findDirs(home, req.Name, req.Srcs), nil })
+	case "worktree":
+		b.slow(out, req.ID, func() (any, error) { return addWorktree(expandPath(home, req.Path), req.Branch) })
 	case "stat":
 		b.slow(out, req.ID, func() (any, error) { return statPath(home, req.Path), nil })
 	case "read":

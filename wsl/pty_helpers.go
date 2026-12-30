@@ -116,7 +116,7 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 	}
 
 	tpgid := s.foregroundPgid()
-	if tpgid <= 0 || tpgid == s.pid {
+	if tpgid <= 0 || tpgid == s.pid && s.crew == nil {
 		return item
 	}
 
@@ -138,6 +138,9 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 	}
 	if guess := prettyCmd(fg, argv); guess != "" {
 		fg = guess
+	}
+	if s.crew != nil { // 里面只会是它
+		fg = "claude"
 	}
 	item.Fg = &fg
 

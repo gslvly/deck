@@ -19,6 +19,12 @@ func main() {
 		err = runHook(os.Args[2:], os.Stdin, os.Getenv)
 	case "open":
 		err = runOpen(os.Args[2:], os.Getenv)
+	case "task":
+		err = runTask(os.Args[2:], os.Stdin, os.Stdout, os.Getenv)
+	case "crew":
+		err = runCrew(os.Args[2:], os.Stdin, os.Stdout, os.Getenv)
+	case "hire":
+		err = runHire(os.Environ())
 	case "setup":
 		err = runSetup(os.Args[2:], os.Stdout, os.Getenv)
 	case "-h", "--help", "help":
@@ -44,5 +50,6 @@ func usage() {
   bridge --keep[=<目录>]     同上，但断开后终端留着，再连上接着用（经 SSH 连接时用）
   hook [event]               接收 Claude Code hook stdin 并转发信号到 bridge
   open [dir]                 在 Deck 中打开指定目录（默认当前目录）
+  task <命令>                看各个工作台、派工人干活，只有 Deck 里的秘书能用
   setup [--uninstall]        合并/卸载 Claude Code hooks 到 ~/.claude/settings.json`)
 }
