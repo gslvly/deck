@@ -17,13 +17,15 @@ func stateText(t Task) string {
 	case t.State == taskBroken:
 		return "中断了：" + t.Note
 	case t.State == taskDropped:
-		return "取消了"
+		return "取消了：" + t.Note
 	case t.State == taskQueued:
 		return "在排队"
 	case t.State == taskStarting:
 		return "刚开，还没动静"
 	case t.State == taskTrust:
-		return "在等用户决定信不信任这个文件夹"
+		return "在等用户决定信不信任这个文件夹，屏幕右下角有卡片"
+	case t.State == taskStuck:
+		return "停在启动画面上，要用户到它的终端里处理"
 	case t.State == taskAsking:
 		return "在等用户审批或者选择"
 	case t.State == taskLinger:

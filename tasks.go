@@ -16,8 +16,9 @@ import (
 // 任务现在怎样。前几种和 wsl/crew.go 里的一样，是工人的近况。
 const (
 	taskStarting = "starting"
-	taskTrust    = "trust"
-	taskIdle     = "idle" // 停下了：做完了，或者有话要问
+	taskTrust    = "trust" // 卡片在问信不信任
+	taskStuck    = "stuck" // 停在 claude 自己的启动画面上
+	taskIdle     = "idle"  // 停下了：做完了，或者有话要问
 	taskWorking  = "working"
 	taskAsking   = "asking"
 	taskLinger   = "linger" // 话说完了，后台命令还在跑
@@ -60,12 +61,13 @@ type Task struct {
 	mine     bool  // 这一轮是秘书让干的，不是用户自己和工人说的
 	bounce   error // 哪次没交过去，为什么
 	bounced  int
-	handed   int // 给秘书看了几件，等它这一轮说完才算知道
+	handed   int // 交给秘书几件了，在后台等的那条命令出的结果，要到它下一轮才看得到
+	reading  int // 这一轮里给它看了几件，说完才算知道
 }
 
 // active 报告它是不是占着仓库。
 func (t *Task) active() bool {
-	return t.sending || t.mine || slices.Contains([]string{taskStarting, taskTrust, taskWorking, taskAsking, taskLinger}, t.State)
+	return t.sending || t.mine || slices.Contains([]string{taskStarting, taskTrust, taskStuck, taskWorking, taskAsking, taskLinger}, t.State)
 }
 
 // Crew 是干活的那台机器要会的。
@@ -209,7 +211,7 @@ func (b *Tasks) Send(id int, text string) (nth int, err error) {
 			err = errors.New("它的终端已经关了，要接着做就用 run 重新派")
 		case t.State == taskAsking:
 			err = errAsking
-		case t.State == taskTrust || t.State == taskStarting:
+		case t.State == taskTrust || t.State == taskStuck || t.State == taskStarting:
 			err = refusals["starting"]
 		case t.Next != "" || t.sending:
 			err = errors.New("上一句还没交给它，等它停下来")
@@ -260,6 +262,9 @@ func (b *Tasks) hired(id, sid int, err error) {
 	b.change(func() {
 		t := b.find(id)
 		t.sending = false
+		if t.State != taskQueued { // 等回话的时候后台断了，已经算中断，不用再说一次
+			return
+		}
 		if err != nil {
 			t.stop(taskBroken, "工人没开成："+err.Error())
 			return
@@ -289,8 +294,8 @@ func (t *Task) stop(state, note string) {
 	t.News++
 }
 
-// News 是一个工人的近况。
-func (b *Tasks) News(at string, e crewEvent) {
+// News 是一个工人的近况。stopped 是它刚停下，report 是停下的这一轮由秘书汇报。
+func (b *Tasks) News(at string, e crewEvent) (stopped, report bool) {
 	b.change(func() {
 		t := b.holding(at, e.Sid)
 		if t == nil {
@@ -301,9 +306,20 @@ func (b *Tasks) News(at string, e crewEvent) {
 			return
 		}
 		t.turn, t.End, t.Answer = e.Turn, e.End, e.Answer
+		stopped, report = true, t.mine
 		if t.mine { // 用户自己和工人说的，不去打扰秘书，它问起时看得到
 			t.mine, t.answered = false, t.sent
 			t.News++
+		}
+	})
+	return stopped, report
+}
+
+// Refused 是用户不信任工人的文件夹，这件事就取消了。
+func (b *Tasks) Refused(at string, sid int) {
+	b.change(func() {
+		if t := b.holding(at, sid); t != nil {
+			t.stop(taskDropped, "用户不信任这个文件夹")
 		}
 	})
 }
@@ -355,7 +371,7 @@ func (b *Tasks) Stop(id int, done func(error)) {
 			t.Next, t.bounce, t.bounced = "", errors.New("还没交给它就取消了"), t.sent
 		case t.Sid == 0 || crew == nil:
 			then = func() { done(errors.New("它的终端已经不在了")) }
-		case t.State == taskStarting || t.State == taskTrust:
+		case t.State == taskStarting || t.State == taskTrust || t.State == taskStuck:
 			sid := t.Sid
 			then = func() { crew.Fire(sid, "还没开始就停掉了"); done(nil) }
 		case t.State == taskLinger:
@@ -370,11 +386,23 @@ func (b *Tasks) Stop(id int, done func(error)) {
 	then()
 }
 
-// Hand 记下最近的事给秘书看过了。
-func (b *Tasks) Hand(id int) {
+// Hand 记下最近的事给秘书看了。now 是它当场就看得到，不用等后台命令的通知。
+func (b *Tasks) Hand(id int, now bool) {
 	b.change(func() {
 		if t := b.find(id); t != nil {
 			t.handed = t.News
+			if now {
+				t.reading = t.News
+			}
+		}
+	})
+}
+
+// Reading 是秘书新的一轮开始了，前面交给它的这一轮看得到。
+func (b *Tasks) Reading() {
+	b.change(func() {
+		for _, t := range b.list {
+			t.reading = t.handed
 		}
 	})
 }
@@ -384,9 +412,11 @@ func (b *Tasks) Confirm(ok bool) {
 	b.change(func() {
 		for _, t := range b.list {
 			if ok {
-				t.Seen = max(t.Seen, t.handed)
+				t.Seen = max(t.Seen, t.reading)
+			} else {
+				t.handed = 0
 			}
-			t.handed = 0
+			t.reading = 0
 		}
 	})
 }

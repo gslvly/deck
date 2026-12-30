@@ -22,9 +22,13 @@ type Alert struct {
 	Subtype string `json:"subtype,omitempty"`
 	Tool    string `json:"tool,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+	Dir     string `json:"dir,omitempty"` // 信任卡片问的是哪个文件夹
 
 	several []string // 几件事一起在等时，各是什么
 }
+
+// subtypeTrust 是信任卡片：只能在卡片上点，在终端里打字、正看着它，都不算处理过。
+const subtypeTrust = "trust"
 
 // join 把同时在等的两次审批并成一条。几个子代理会一起来问，终端里却一次只问一条，
 // 点「允许」批的可能不是看到的那条，所以只列出来，去终端里逐个批。
@@ -212,6 +216,28 @@ func (s *Sessions) Take(sid int) (a *Alert) {
 	return a
 }
 
+// Seen 是用户在终端里打字了，提醒就算处理过。
+func (s *Sessions) Seen(sid int) {
+	s.change(func() bool {
+		x := s.find(sid)
+		if x == nil || x.Alert == nil || x.Alert.Subtype == subtypeTrust {
+			return false
+		}
+		x.Alert = nil
+		return true
+	})
+}
+
+// Role 是 sid 的角色，普通终端是空的。
+func (s *Sessions) Role(sid int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if x := s.find(sid); x != nil {
+		return x.Role
+	}
+	return ""
+}
+
 // Resolve 去掉待审批：等用户决定的事已经有结果了。「已完成」不动。
 func (s *Sessions) Resolve(sid int) {
 	s.change(func() bool {
@@ -228,7 +254,7 @@ func (s *Sessions) Resolve(sid int) {
 func (s *Sessions) Dismiss(sid int) {
 	s.change(func() bool {
 		x := s.find(sid)
-		if x == nil || x.Alert == nil {
+		if x == nil || x.Alert == nil || x.Alert.Subtype == subtypeTrust {
 			return false
 		}
 		x.dismissed = true
@@ -243,7 +269,7 @@ func (s *Sessions) List() []Session {
 	for i, x := range s.list {
 		out[i] = *x
 		out[i].Run = x.running()
-		out[i].Card = x.Alert != nil && !x.dismissed && !(s.focused && s.active == x.Sid)
+		out[i].Card = x.Alert != nil && (x.Alert.Subtype == subtypeTrust || !x.dismissed && !(s.focused && s.active == x.Sid))
 	}
 	return out
 }

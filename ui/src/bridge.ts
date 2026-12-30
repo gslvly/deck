@@ -4,10 +4,10 @@ import { Stream, type WailsSocket } from '@wailsio/runtime'
 import type { Kept } from './rejoin'
 import { Wire, type Dialer } from './wire'
 
-export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string }
+export interface Alert { kind: 'approval' | 'done'; title?: string; message?: string; subtype?: string; tool?: string; detail?: string; /** 信任卡片问的是哪个文件夹 */ dir?: string }
 export type Role = 'secretary' | 'worker'
 /** role：秘书，或者它派的工人；普通终端没有 */
-export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number }
+export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number; /** 卡片上写给它的话，还有几句没交过去 */ held?: number }
 
 /** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
 export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
@@ -46,6 +46,8 @@ export interface Events {
   open: At<{ path: string }>
   /** 从托盘点了「连接服务器」 */
   places: object
+  /** 从右下角入口点了「秘书」 */
+  secretary: object
   /** 切到这台：命令行 --ssh 要的 */
   visit: At<object>
   /** 正在连的服务器到哪一步了 */

@@ -20,9 +20,12 @@ type Secretary struct {
 	sid     int // 没开着就是 0
 	opening bool
 	resumed bool   // 这次是接着聊的，还没起来
+	last    int    // 最近一个的编号，关了也留着
 	turn    int    // 说完过几轮
+	state   string // 见 crewEvent
 	why     string // 上次为什么没起来、退出了
 	size    [2]int
+	unsent  []string                   // 用户在卡片上回复它，还没交过去它就关了
 	waiting map[int]context.CancelFunc // 正在办的 deck task
 }
 
@@ -71,10 +74,10 @@ func (s *Secretary) start(here *Machine, done func(sid int, err error)) {
 	s.mu.Lock()
 	h := hiring{Role: roleSecretary, Ws: secretaryWs, Resume: s.settings.Get().Secretary, Cols: s.size[0], Rows: s.size[1]}
 	s.mu.Unlock()
-	h.Text = s.tasks.missed()
+	h.Text = s.greeting()
 	here.Hire(h, func(sid int, err error) {
 		s.mu.Lock()
-		s.opening, s.sid, s.turn, s.resumed = false, sid, 0, h.Resume != ""
+		s.opening, s.sid, s.last, s.turn, s.state, s.resumed = false, sid, sid, 0, "", h.Resume != ""
 		if err != nil {
 			s.why = err.Error()
 		}
@@ -84,26 +87,85 @@ func (s *Secretary) start(here *Machine, done func(sid int, err error)) {
 	})
 }
 
-// News 是秘书的近况，返回 e 是不是它的。
-func (s *Secretary) News(e crewEvent) bool {
+// greeting 是打开时先交给它的话：错过的事，和用户没交过去的回复。
+func (s *Secretary) greeting() string {
+	s.mu.Lock()
+	unsent := s.unsent
+	s.unsent = nil
+	s.mu.Unlock()
+	parts := unsent
+	if text := s.tasks.missed(); text != "" {
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// Unsent 留下没交过去的回复，下次打开时先给它。返回 sid 是不是秘书。
+func (s *Secretary) Unsent(sid int, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sid != s.last {
+		return false
+	}
+	s.unsent = append(s.unsent, text)
+	return true
+}
+
+// On 报告秘书开着没有。
+func (s *Secretary) On() bool { return s.State().On }
+
+// is 看 sid 是不是秘书。
+func (s *Secretary) is(sid int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sid != 0 && s.sid == sid
+}
+
+// News 是秘书的近况，mine 是 e 是不是它的。说完一轮就提醒用户：汇报、提问都在里面。
+func (s *Secretary) News(e crewEvent) (a *Alert, mine bool) {
 	s.mu.Lock()
 	if s.sid == 0 || e.Sid != s.sid {
 		s.mu.Unlock()
-		return false
+		return nil, false
 	}
-	told := e.Turn != s.turn && e.End == endDone
+	started := e.State == taskWorking && s.state != taskWorking
+	stopped := e.Turn != s.turn
+	s.state = e.State
 	s.turn = e.Turn
-	if e.State != taskStarting && e.State != taskTrust {
+	if e.State != taskStarting && e.State != taskTrust && e.State != taskStuck {
 		s.resumed = false
 	}
 	s.mu.Unlock()
 	if e.Session != "" && e.Session != s.settings.Get().Secretary { // 在里面 /clear 也会换
 		s.settings.Change(func(d *settingsData) { d.Secretary = e.Session })
 	}
-	if told {
+	if started {
+		s.tasks.Reading()
+	}
+	if stopped && e.End == endDone {
 		s.tasks.Confirm(true)
 	}
-	return true
+	if stopped {
+		a = spoken(e)
+	}
+	return a, true
+}
+
+const spokenRunes = 1500
+
+// spoken 是说完一轮的提醒，被用户打断的不用说。
+func spoken(e crewEvent) *Alert {
+	text := strings.TrimSpace(e.Answer)
+	switch e.End {
+	case endCut:
+		return nil
+	case endFailed:
+		text = strings.TrimSpace("出错停下了\n" + text)
+	}
+	if r := []rune(text); len(r) > spokenRunes {
+		text = string(r[:spokenRunes]) + "…"
+	}
+	return &Alert{Kind: kindDone, Message: text}
 }
 
 // Ended 是有个终端结束了，返回是不是秘书的。工人不受影响，结果先存着。
@@ -168,7 +230,7 @@ func (s *Secretary) Errand(n, sid int, args []string, text string) {
 			reply(said, false)
 		}
 		if ctx.Err() == nil && shown != 0 {
-			s.tasks.Hand(shown)
+			s.tasks.Hand(shown, len(args) > 0 && (args[0] == "read" || args[0] == "stop"))
 		}
 	}()
 }
@@ -188,10 +250,10 @@ func (b *Tasks) missed() string {
 	b.change(func() {
 		for _, t := range b.list {
 			switch {
-			case t.Seen < t.News && t.State == taskBroken:
-				lines = append(lines, fmt.Sprintf("- %s中断了：%s", t.name(), t.Note))
+			case t.Seen < t.News && (t.State == taskBroken || t.State == taskDropped):
+				lines = append(lines, "- "+t.name()+stateText(*t))
 				t.handed = t.News
-			case t.Seen < t.News && t.State != taskDropped:
+			case t.Seen < t.News:
 				lines = append(lines, fmt.Sprintf("- %s停下来了，结果你还没看过：deck task read %d", t.name(), t.ID))
 			case t.mine || t.Next != "":
 				lines = append(lines, fmt.Sprintf("- %s%s，接着等它：deck task wait %d", t.name(), stateText(*t), t.ID))
@@ -215,9 +277,26 @@ func (h *Hub) crewAt(at string) Crew {
 // crewWatch 把一台机器上秘书和工人的事分给对的人。
 func (h *Hub) crewWatch(at string) CrewWatch {
 	return CrewWatch{
-		News: func(e crewEvent) {
-			if at != "" || !h.secretary.News(e) {
-				h.tasks.News(at, e)
+		News: func(e crewEvent) *Alert {
+			if at == "" {
+				if a, mine := h.secretary.News(e); mine {
+					return a
+				}
+			}
+			stopped, report := h.tasks.News(at, e)
+			if !stopped || report && h.secretary.On() { // 由秘书汇报，不用提醒两次
+				return nil
+			}
+			return spoken(e)
+		},
+		Refused: func(sid int) {
+			if at != "" || !h.secretary.is(sid) {
+				h.tasks.Refused(at, sid)
+			}
+		},
+		Unsent: func(sid int, text string, err error) {
+			if at != "" || !h.secretary.Unsent(sid, text) {
+				h.Tell("你的回复没交过去", err.Error()+"。你写的是：\n"+text)
 			}
 		},
 		Ended: func(sid int, why string) {

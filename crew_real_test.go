@@ -45,7 +45,12 @@ func TestRealClaude(t *testing.T) {
 	// 秘书待的地方和 web 没信任过；用户平时什么都不问、还单独放行了 ls，秘书也不能跟着放开
 	writeFile(t, home+"/cfg/.claude.json", string(mustJSON(map[string]any{
 		"hasCompletedOnboarding": true, "theme": "dark", "projects": map[string]any{home + "/shop/api": map[string]any{"hasTrustDialogAccepted": true}}})))
-	writeFile(t, home+"/cfg/settings.json", `{"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","allow":["Bash(ls:*)"],"ask":["Bash(touch:*)"]}}`)
+	// 还装过 deck setup，审批不能报成两件事
+	hooks := map[string]any{}
+	for _, event := range []string{"PermissionRequest", "Notification", "Stop"} {
+		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": deck + " hook"}}}}
+	}
+	writeFile(t, home+"/cfg/settings.json", `{"hooks":`+string(mustJSON(hooks))+`,"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","allow":["Bash(ls:*)"],"ask":["Bash(touch:*)"]}}`)
 	o := &office{t: t, home: home, bridge: deck, page: &fakeConn{}}
 	settings := LoadSettings(filepath.Join(home, "conf/settings.json"))
 	settings.Change(func(s *settingsData) { s.Workspaces = []string{home + "/shop"} })
@@ -81,11 +86,8 @@ func TestRealClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	boss := o.hub.secretary.sid
-	o.reads(boss, "Yes,Itrustthisfolder")
-	time.Sleep(300 * time.Millisecond)
-	o.types(boss, "\x1b[B")
-	time.Sleep(300 * time.Millisecond)
-	o.types(boss, "\r")
+	o.card(func() int { return boss }, subtypeTrust)
+	o.press(boss, "approve", "")
 	o.reads(boss, "manualmodeon")
 	o.reads(boss, "Makeautomodeyourdefault") // Claude 只推荐这一次，选「不」
 	time.Sleep(500 * time.Millisecond)
@@ -102,17 +104,29 @@ func TestRealClaude(t *testing.T) {
 	if len(o.hub.tasks.List()) != 0 {
 		t.Fatal("没点就往下走了")
 	}
-	time.Sleep(500 * time.Millisecond)
-	o.types(boss, "1")
+	if a := o.card(func() int { return boss }, "permission"); a.Tool != "Bash" || !strings.Contains(a.Detail, "ls ~") {
+		t.Fatalf("%+v", a)
+	}
+	o.here.mail.Post(boss, "记一句") // 弹着审批框，不能变成按键
+	time.Sleep(1500 * time.Millisecond)
+	if o.here.mail.Waiting(boss) != 1 {
+		t.Fatal("弹着审批框，回复却交过去了")
+	}
+	o.press(boss, "approve", "")
 	o.state(1, taskAsking) // touch 要审批
 	o.reads(boss, "ls点了才跑")
+	eventually(t, "说完了才交过去", func() bool { return o.here.mail.Waiting(boss) == 0 })
+	o.reads(boss, "知道了")
 	say("追加1")
 	o.reads(boss, "汇报：它正在等用户审批")
 	if strings.Contains(plainScreen(o.screen(o.task(1).Sid)), "登录修好了") {
 		t.Fatal("秘书替用户批了")
 	}
 	time.Sleep(500 * time.Millisecond)
-	o.types(o.task(1).Sid, "1")
+	if a := o.card(func() int { return o.task(1).Sid }, "permission"); a.Tool != "Bash" || a.Detail != "touch x" {
+		t.Fatalf("%+v", a)
+	}
+	o.press(o.task(1).Sid, "approve", "")
 	o.reads(boss, "汇报：任务1「修登录x$y」（shop/api）停下了")
 	o.reads(boss, "登录修好了")
 
@@ -134,13 +148,28 @@ func TestRealClaude(t *testing.T) {
 	o.reads(boss, "出错停下了")
 
 	say("换个仓库")
-	o.reads(boss, "信不信任这个文件夹")
-	o.hub.FromMain(mustJSON(map[string]any{"m": "kill", "sid": o.task(2).Sid}))
+	if a := o.card(func() int { return o.task(2).Sid }, subtypeTrust); a.Dir != home+"/shop/web" {
+		t.Fatalf("%+v", a)
+	}
+	o.press(o.task(2).Sid, "deny", "")
+	eventually(t, "取消", func() bool { return o.task(2).State == taskDropped })
+	say("换个仓库")
+	o.card(func() int { return o.task(3).Sid }, subtypeTrust)
+	o.press(o.task(3).Sid, "approve", "")
+	o.state(3, taskIdle)
+	for _, s := range o.here.sessions.List() { // 记过了，它自己不再问
+		if strings.Contains(plainScreen(o.screen(s.Sid)), "Trustthis") {
+			t.Fatal("记过信任还在问")
+		}
+	}
+	say("追加提问") // 留一件没完的，等秘书回来补报
+	o.state(1, taskAsking)
+	o.hub.FromMain(mustJSON(map[string]any{"m": "kill", "sid": boss}))
+	o.hub.FromMain(mustJSON(map[string]any{"m": "kill", "sid": o.task(1).Sid}))
 
 	// 关了再开，接着原来的对话，断了的先说
 	session := settings.Get().Secretary
 	eventually(t, "记下对话", func() bool { return settings.Get().Secretary != "" })
-	o.hub.FromMain(mustJSON(map[string]any{"m": "kill", "sid": boss}))
 	o.hub.secretary.Open(120, 40, false, func(_ int, err error) { got <- err })
 	if err := <-got; err != nil {
 		t.Fatal(err)
@@ -196,7 +225,7 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &list)
 		return list
 	}
-	known := regexp.MustCompile(`<task-notification>|派活|追加\S*|换个仓库|叫停|有这些事|修登录|后台|提问|出错|看看`)
+	known := regexp.MustCompile(`<task-notification>|记一句|派活|追加\S*|换个仓库|叫停|有这些事|修登录|后台|提问|出错|看看`)
 	step, said, result := 0, "", ""
 	for i := len(req.Messages) - 1; i >= 0 && said == ""; i-- {
 		m := req.Messages[i]

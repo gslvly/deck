@@ -21,17 +21,18 @@ AUTOSTART=/tmp/deck-web-autostart
 TRASH=/tmp/deck-web-trash
 PLACES=/tmp/deck-web-places
 SECRETARY=/tmp/deck-web-secretary
+CLAUDECFG=/tmp/deck-web-claude
 PREVIEW=/tmp/deck-web-preview MARKDOWN=/tmp/deck-web-markdown
 cleanup() {
   [ -z "${SSHD:-}" ] || { kill "$SSHD"; pkill -f "^$PLACES/home/.local/bin/deck bridge" || true; }
   [ -z "${KEEP:-}" ] || rm -rf "$KEEP"
-  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$TRASH"
+  rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$CLAUDECFG" "$TRASH"
   # verify.ps1 自己会清；这里管它被中途打断的情况
   if [[ " ${PARTS[*]} " = *" explorer "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest' /f </dev/null >/dev/null 2>&1 || true; fi
   if [[ " ${PARTS[*]} " = *" autostart "* ]]; then reg.exe delete 'HKCU\Software\DeckWebSelfTest-autostart' /f </dev/null >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
-rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$TRASH"
+rm -rf "$FOLDERS" "$AGENTS" "$EXPLORER" "$AUTOSTART" "$PREVIEW" "$MARKDOWN" "$PLACES" "$SECRETARY" "$CLAUDECFG" "$TRASH"
 mkdir -p "$AUTOSTART" "$EXPLORER"/{last,"中文 目录"} "$DIR/explorer/冷 启动" "$DIR/explorer/盘 上"
 mkdir -p "$FOLDERS"/{old/web,api/{src/deep,docs,.git,'带 空格'},new/web/sub}
 touch "$FOLDERS"/api/{README.md,go.mod,.env,file2.txt,file10.txt}
@@ -52,6 +53,14 @@ cp "$AGENTS/claude" "$AGENTS/codex"
 mkdir -p "$SECRETARY"/shop/{api,web}
 git init -q "$SECRETARY/shop/api"; git init -q "$SECRETARY/shop/web"
 cp "$OLDPWD/wsl/testdata/claude.sh" "$SECRETARY/claude"
+mkdir -p "$SECRETARY"/{config,shop/web/.claude}
+echo '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"./scripts/setup.sh"}]}]}}' > "$SECRETARY/shop/web/.claude/settings.json"
+echo '{"mcpServers":{"db":{"command":"npx","args":["-y","db-server"]}}}' > "$SECRETARY/shop/web/.mcp.json"
+echo '{"projects":{"'"$SECRETARY"'/shop/api":{"hasTrustDialogAccepted":true}}}' > "$SECRETARY/config/.claude.json"
+# 入口自测里开真的 claude，用临时的设置，不碰用户的 ~/.claude.json
+mkdir -p "$CLAUDECFG"
+echo '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"'"$OLDPWD"'":{"hasTrustDialogAccepted":true}}}' > "$CLAUDECFG/.claude.json"
+echo '{"skipDangerousModePermissionPrompt":true}' > "$CLAUDECFG/settings.json"
 # 预览自测用的文件：各种换行、编码、大小
 mkdir -p "$PREVIEW" "$MARKDOWN/docs"
 printf 'function add(a, b) {\n  return a + b\n}\n' > "$PREVIEW/a.js"

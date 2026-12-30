@@ -132,7 +132,7 @@ function wire(s: Station) {
   sessions.onActivate = () => { view(); refresh() }
   sessions.onSecretary = () => { if (!assistant.on) void openSecretary() }
   // 终端自己发的应答（焦点、光标位置）以 ESC [ 开头，不算用户操作
-  sessions.onInput = (x, d) => { if (x.alert && !/^\x1b[[\]P]/.test(d)) { x.alert = undefined; bridge.send('shell:seen', { sid: x.sid }) } }
+  sessions.onInput = (x, d) => { if (x.alert && x.alert.subtype !== 'trust' && !/^\x1b[[\]P]/.test(d)) { x.alert = undefined; bridge.send('shell:seen', { sid: x.sid }) } }
   agentList.onAgent = activate
   agentList.onWorkspace = (ws) => show(s, ws)
   sidebar.onSwitch = (ws, root) => {
@@ -279,6 +279,7 @@ bridge.on('open', ({ at = '', path }) => {
   else wanting.push({ at, path })
 })
 bridge.on('activate', ({ sid }) => activate(sid))
+bridge.on('secretary', showSecretary)
 bridge.on('tell', ({ title, text }) => void tell(title, text))
 bridge.onDown = refresh
 const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))

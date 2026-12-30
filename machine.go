@@ -41,6 +41,7 @@ type Machine struct {
 	sessions   *Sessions
 	workspaces *Workspaces
 	files      *Transfer
+	mail       *Mail
 	reveal     func(path string, folder bool) error // 在文件管理器中打开，路径是这台电脑上的
 	release    func()                               // 去掉以后还要收拾的
 	rest       func()                               // 用户断开了，没在用的连接不留着
@@ -62,6 +63,7 @@ func NewMachine(about About, slot slot, launch Launch, settings *Settings, out O
 	}
 	m.sessions = &Sessions{onChange: out.Changed}
 	m.bridge = NewBridge(launch, m.fromBridge, m.lost)
+	m.mail = m.newMail()
 	m.files = &Transfer{onChange: out.Changed, bridge: m.bridge}
 	m.link = NewLink(about.ID, host, slot, m.sessions, m.workspaces)
 	m.link.Dial = func() { _ = m.Connect() }
@@ -124,6 +126,7 @@ func (m *Machine) lost(reason string) {
 	}
 	if !m.link.Keeps() {
 		m.out.Crew.Lost("Deck 的后台断了")
+		m.mail.DropAll()
 	}
 	log.Printf("%s 的 bridge 断了：%.300q", m.About().Label, cmp.Or(reason, "没说原因"))
 	m.send(m.link.Lost(reason))
@@ -319,7 +322,7 @@ func (m *Machine) Handle(r request, line []byte) {
 		}()
 	case "shell:seen":
 		if m.connected() { // 断着的时候打的字没送到，还得等用户处理
-			m.sessions.Take(r.Sid)
+			m.sessions.Seen(r.Sid)
 		}
 	case "shell:reconnect":
 		m.link.Retry()
@@ -385,6 +388,7 @@ func (m *Machine) removeWorkspace(path string) {
 // kill 结束一个终端，why 是说给秘书听的原因。
 func (m *Machine) kill(sid int, why string) {
 	m.out.Crew.Ended(sid, why)
+	m.mail.Drop(sid)
 	m.sessions.Remove(sid)
 	m.link.End(sid)
 }
@@ -434,7 +438,8 @@ func (m *Machine) answer(r request) {
 	if !m.connected() {
 		return
 	}
-	if a := m.sessions.Take(r.Sid); a != nil {
+	role := m.sessions.Role(r.Sid)
+	if a := m.sessions.Take(r.Sid); a != nil && !m.crewAnswer(role, *a, r) {
 		write := func(d string) {
 			m.bridge.Send(mustJSON(map[string]any{"m": "write", "sid": r.Sid, "d": d}))
 		}

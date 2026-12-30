@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 )
 
@@ -17,7 +18,9 @@ const (
 
 // CrewWatch 是机器把秘书和工人的事报给谁。
 type CrewWatch struct {
-	News       func(crewEvent)
+	News       func(crewEvent) *Alert                       // 返回要不要提醒用户
+	Refused    func(sid int)                                // 用户不信任它的文件夹
+	Unsent     func(sid int, text string, err error)        // 卡片上写的话没交过去
 	Ended      func(sid int, why string)                    // 终端结束了，普通终端也会报
 	Lost       func(why string)                             // 这台的终端全没了
 	Errand     func(n, sid int, args []string, text string) // 秘书运行了 deck task
@@ -47,7 +50,7 @@ func (m *Machine) crewLine(line []byte) bool {
 	case isEvent(line, "crew"):
 		var e crewEvent
 		if json.Unmarshal(line, &e) == nil {
-			m.out.Crew.News(e)
+			m.crewNews(e)
 		}
 	case isEvent(line, "task"), isEvent(line, "task-gone"):
 		if m.link.ID != "" { // 秘书只在本机。服务器说的不算，不然它就能指挥别的机器
@@ -71,6 +74,70 @@ func (m *Machine) crewLine(line []byte) bool {
 	return true
 }
 
+func (m *Machine) crewNews(e crewEvent) {
+	if a := m.out.Crew.News(e); a != nil {
+		m.out.CheckFocus()
+		if m.sessions.Signal(e.Sid, *a) {
+			m.out.Alerted()
+		}
+	}
+	m.mail.Try(e.Sid)
+}
+
+// newMail 管用户在卡片上写给秘书和工人的话。
+func (m *Machine) newMail() *Mail {
+	warn := func(sid int, say, text string) {
+		m.out.CheckFocus()
+		if m.sessions.Signal(sid, Alert{Kind: kindApproval, Subtype: subtypeQuestion, Message: say, Detail: text}) {
+			m.out.Alerted()
+		}
+	}
+	return &Mail{
+		tell: m.Tell,
+		held: func(sid int, text string) {
+			warn(sid, "你的回复还没交给它：它的输入框里有没发出去的字。发出去或者按 Ctrl+C 清空，就会自动交过去", text)
+		},
+		sent: m.sessions.Resolve,
+		lost: func(sid int, text string, err error) {
+			if err == refusals["unsure"] {
+				warn(sid, "你的回复打进去了，但它没说收到，可能还留在输入框里", text)
+				return
+			}
+			m.out.Crew.Unsent(sid, text, err)
+		},
+	}
+}
+
+// consent 是用户在信任卡片上点了一下。点信任才告诉 bridge，由它去记。
+func (m *Machine) consent(sid int, a Alert, yes bool) {
+	if !yes {
+		m.out.Crew.Refused(sid)
+		m.Fire(sid, "没起来：你没有信任它的文件夹")
+		return
+	}
+	m.bridge.Request("trust", map[string]any{"sid": sid, "path": a.Dir}, func(_ json.RawMessage, err error) {
+		if err != nil {
+			log.Printf("信任没有送到：%v", err)
+		}
+	})
+}
+
+// crewAnswer 是在秘书或工人的卡片上点了一下，返回办了没有。
+func (m *Machine) crewAnswer(role string, a Alert, r request) bool {
+	switch {
+	case a.Subtype == subtypeTrust:
+		m.consent(r.Sid, a, r.Action == "approve")
+	case role != "" && r.Action == "reply" && r.Text != "":
+		if a.Kind == kindApproval && a.Subtype != subtypeQuestion { // 先不同意，等它停下来再把话给它
+			m.bridge.Send(mustJSON(map[string]any{"m": "write", "sid": r.Sid, "d": "\x1b"}))
+		}
+		m.mail.Post(r.Sid, r.Text)
+	default:
+		return false
+	}
+	return true
+}
+
 // crewExit 是终端自己结束了。
 func (m *Machine) crewExit(sid int, line []byte) {
 	var e struct{ Say string }
@@ -80,6 +147,7 @@ func (m *Machine) crewExit(sid int, line []byte) {
 		why += "：" + e.Say
 	}
 	m.out.Crew.Ended(sid, why)
+	m.mail.Drop(sid)
 }
 
 // Hire 开一个秘书或工人。done 在读取协程里调用，它之后的消息都在 done 之后到。
@@ -109,7 +177,7 @@ func (m *Machine) Hire(h hiring, done func(sid int, err error)) {
 
 // 工人不收话的几种情况，bridge 用一个词说。
 var refusals = map[string]error{
-	"starting": errors.New("它还没起来，可能停在要用户处理的画面上，比如信不信任这个文件夹。请用户到它的终端里看看"),
+	"starting": errors.New("它还没起来，可能在等用户决定信不信任这个文件夹。用户处理完它才会开始"),
 	"asking":   errAsking,
 	"busy":     errBusy,
 	"idle":     errors.New("它本来就停着"),

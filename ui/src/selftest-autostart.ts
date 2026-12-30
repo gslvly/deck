@@ -73,20 +73,24 @@ export async function autostartTest(bridge: Bridge, sessions: Sessions, out: Rec
   const dock = (js: string) => bridge.send('test:dock', { js })
   dock(`document.getElementById('bar').click()`)
   await sleep(300)
-  dock(`document.querySelector('.item').click()`)
+  dock(`document.querySelector('.item:not(.boss)').click()`)
   await sleep(500)
   check('从入口打不开主窗口', (await where()).main)
   check('显示后终端大小变了', `${s.view.term.cols}x${s.view.term.rows}` === size)
   s.view.term.input('expr 40 + 2\r')
   await until('终端能用', () => /^42$/m.test(text(s)))
 
-  // 一个终端都没有时，点入口直接打开主窗口
+  // 一个终端都没有时，入口里还列着「秘书」，点它打开主窗口
   s.view.term.input(' exit\r')
   await until('终端都关了', () => !sessions.active)
   closeWindow()
   await sleep(500)
   await onlyDock('关窗后')
   dock(`document.getElementById('bar').click()`)
+  await sleep(500)
+  const listed = await where()
+  check('没有终端时，入口里没列出秘书', listed.h > 60 && !listed.main)
+  dock(`document.querySelector('.item.boss').click()`)
   await sleep(500)
   check('没有终端时，从入口打不开主窗口', (await where()).main)
 }

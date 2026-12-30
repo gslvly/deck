@@ -161,6 +161,7 @@ type sessionState struct {
 	Session
 	At   string `json:"at"`
 	Look int    `json:"look"`
+	Held int    `json:"held,omitempty"` // 卡片上写的话，还有几句没交给它
 }
 
 type machineState struct {
@@ -181,9 +182,10 @@ func (h *Hub) state() []byte {
 		state, text := m.link.Status()
 		machines = append(machines, machineState{about, state, text, m.files.CanUndo(), h.fleet.Folded(about.ID)})
 		for _, s := range m.sessions.List() {
+			held := m.mail.Waiting(s.Sid)
 			s.Sid = m.slot.out(s.Sid)
 			s.Card = s.Card && m.connected() // 断着时批了也送不过去，先不弹
-			sessions = append(sessions, sessionState{s, about.ID, about.Look})
+			sessions = append(sessions, sessionState{s, about.ID, about.Look, held})
 		}
 	}
 	return mustJSON(map[string]any{"t": "state", "sessions": sessions, "machines": machines, "current": h.fleet.Current(), "bar": bar, "secretary": h.secretary.State()})
@@ -219,7 +221,7 @@ func (h *Hub) QuitWarning() string {
 	h.mu.Lock()
 	unsaved := h.unsaved
 	h.mu.Unlock()
-	busy := 0
+	busy, held := 0, 0
 	for _, m := range h.fleet.List() {
 		if m.link.Keeps() {
 			continue
@@ -228,6 +230,7 @@ func (h *Hub) QuitWarning() string {
 			if s.Busy {
 				busy++
 			}
+			held += m.mail.Waiting(s.Sid)
 		}
 	}
 	var lines []string
@@ -236,6 +239,9 @@ func (h *Hub) QuitWarning() string {
 	}
 	if busy > 0 {
 		lines = append(lines, fmt.Sprintf("还有 %d 个会话在运行，退出后会一起结束。", busy))
+	}
+	if held > 0 {
+		lines = append(lines, fmt.Sprintf("你有 %d 句回复还没交过去，退出后会丢掉。", held))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -430,7 +436,8 @@ func (h *Hub) FromDock(line []byte) {
 		h.desktop.ResizeDock(r.W, r.H)
 	case "dock:focus":
 		h.desktop.FocusDock()
-	case "dock:show":
+	case "dock:secretary": // 没开着的话，页面会去开
+		h.main.Send([]byte(`{"t":"secretary"}`))
 		h.desktop.ShowMain()
 	case "dock:open":
 		h.main.Send(mustJSON(map[string]any{"t": "activate", "sid": r.Sid}))

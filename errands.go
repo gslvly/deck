@@ -291,7 +291,7 @@ func inside(p, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(filepath.ToSlash(rel), "../")
 }
 
-// await 等到第 nth 次交过去的话有了结果。fresh 是刚开的：停在信任之类的画面上时先回来说一声，好让用户去点。
+// await 等到第 nth 次交过去的话有了结果。fresh 是刚开的：停在 claude 自己的启动画面上时先回来说一声，好让用户去点。
 func (e *Errands) await(ctx context.Context, id, nth int, fresh bool) (string, int, error) {
 	stuck := false
 	quiet := e.quiet
@@ -302,22 +302,23 @@ func (e *Errands) await(ctx context.Context, id, nth int, fresh bool) (string, i
 		return t.answered >= nth && t.sent >= nth || t.bounced == nth || t.State == taskBroken || t.State == taskDropped
 	}
 	begun := func(t Task) bool { return t.Sid != 0 && t.State != taskStarting }
+	stop := func(t Task) bool { return ready(t) || fresh && t.State == taskStuck }
 	if fresh {
 		e.until(ctx, id, 0, func(t Task) bool { return ready(t) || t.Sid != 0 }) // 排队的时候不算
 		e.until(ctx, id, quiet, func(t Task) bool { return ready(t) || begun(t) })
 		t, _, _ := e.tasks.Get(id)
-		stuck = !ready(t) && (!begun(t) || t.State == taskTrust)
+		stuck = !ready(t) && !begun(t)
 	}
 	if !stuck {
-		e.until(ctx, id, 0, ready)
+		e.until(ctx, id, 0, stop) // 卡片在问信不信任的，也接着等
 	}
 	if ctx.Err() != nil {
 		return "", 0, ctx.Err()
 	}
 	t, _, _ := e.tasks.Get(id)
 	switch {
-	case stuck && t.State == taskTrust:
-		return fmt.Sprintf("%s的工人停在「信不信任这个文件夹」上：%s\n只能由用户决定。请他切到工作台 %s 里那个终端自己选，选完会接着干。\n用 deck task wait %d 接着等。", t.name(), t.Dir, t.Ws, id), 0, nil
+	case !ready(t) && t.State == taskStuck:
+		return fmt.Sprintf("%s的工人停在启动画面上，多半是 Claude 在问信不信任这个文件夹：%s\n只能由用户决定。请他切到工作台 %s 里那个终端自己选，选完会接着干。\n用 deck task wait %d 接着等。", t.name(), t.Dir, t.Ws, id), 0, nil
 	case stuck:
 		return fmt.Sprintf("%s的工人开了一会儿还没动静，多半停在要用户处理的画面上。请他切到工作台 %s 里那个终端看看。\n用 deck task wait %d 接着等。", t.name(), t.Ws, id), 0, nil
 	case t.bounced == nth && t.answered < nth:

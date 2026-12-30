@@ -38,8 +38,8 @@ function Shot([string]$title, [string]$file) {
   $g.ReleaseHdc($dc); $bmp.Save($file)
 }
 
-# 测到一半要截的：自测放一个 名字.want，截好了删掉它
-function Wanted { Get-ChildItem "$dir\*.want" | ForEach-Object { Shot 'Deck' "$dir\$($_.BaseName).png"; Remove-Item -LiteralPath $_.FullName } }
+# 测到一半要截的：自测放一个 名字.want，截好了删掉它。dock- 开头的截右下角入口
+function Wanted { Get-ChildItem "$dir\*.want" | ForEach-Object { Shot $(if ($_.BaseName -like 'dock-*') { 'Deck 入口' } else { 'Deck' }) "$dir\$($_.BaseName).png"; Remove-Item -LiteralPath $_.FullName } }
 
 # 自测写注册表的地方。进程中途死掉也要清干净，所以在这里清
 $testKey = @{ explorer = 'HKCU:\Software\DeckWebSelfTest'; autostart = 'HKCU:\Software\DeckWebSelfTest-autostart' }[$Part]

@@ -1,7 +1,7 @@
-// 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起。只报告用户点了什么
+// 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起；秘书说的话一直留着；信任文件夹的只能在这里点。只报告用户点了什么
 import type { Alert, Machine, SessionState } from './bridge'
 import { icon, iconButton, type IconName } from './icons'
-import { el, label } from './label'
+import { base, el, label } from './label'
 import { lamp, light } from './lamp'
 import { setLook } from './machine/look'
 import { machineTag } from './machine/tag'
@@ -57,14 +57,14 @@ export class Cards {
     for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.leave(sid)
     for (const [sid, s] of wanted) {
       const key = JSON.stringify(s.alert), old = this.cards.get(sid)
-      const machine = machines.length > 1 ? machines.find((m) => m.id === (s.at ?? '')) : undefined
+      const machine = machines.length > 1 || s.alert!.subtype === 'trust' ? machines.find((m) => m.id === (s.at ?? '')) : undefined
       if (old?.key === key) { light(old.dot, s); mark(old, s, machine); continue }
       this.remove(sid)
       const dot = lamp(s), from = el('div', 'from'), card: Card = { key, el: this.build(s, dot, from), dot, from, shown: '-' }
       mark(card, s, machine)
       this.cards.set(sid, card)
       this.host.append(card.el)
-      if (s.alert!.kind === 'done') this.expire(sid, card)
+      if (s.alert!.kind === 'done' && s.role !== 'secretary') this.expire(sid, card)
     }
   }
 
@@ -106,25 +106,32 @@ export class Cards {
   private build(s: SessionState, dot: HTMLElement, from: HTMLElement) {
     const a = s.alert!, approval = a.kind === 'approval'
     // 看得清在批什么才给「允许」。提问、计划、同时来的几件事不是同意不同意，只能去终端里选
-    const decidable = approval && !!a.detail && a.subtype !== 'elicitation'
-    const card = el('div', `card ${a.kind}`)
+    const trust = a.subtype === 'trust', decidable = approval && !trust && !!a.detail && a.subtype !== 'elicitation'
+    const boss = s.role === 'secretary'
+    const card = el('div', `card ${a.kind}${boss ? ' boss' : ''}`)
     const x = iconButton('close', '收起', { className: 'close' })
     x.onclick = () => this.dismiss(s.sid)
     const row = el('div', 'row')
     /** 最可能按的那个一直带字，别的平时只有图标 */
-    const button = (picture: IconName, text: string, fn: () => void, main = false) => {
-      const b = main ? el('button', 'key ok') : iconButton(picture, text, { say: true })
+    const button = (picture: IconName, text: string, fn: () => void, main = false, plain = false) => {
+      const b = plain ? el('button', 'key', text) : main ? el('button', 'key ok') : iconButton(picture, text, { say: true })
       if (main) b.append(icon(picture), el('span', '', text))
       b.onclick = fn
       row.append(b)
+    }
+    if (trust) {
+      button('check', '信任并开始', () => this.onAction(s.sid, 'approve'), true)
+      button('deny', '不信任', () => this.onAction(s.sid, 'deny'), false, true)
     }
     if (decidable) {
       button('check', '允许', () => this.onAction(s.sid, 'approve'), true)
       button('deny', '拒绝', () => this.onAction(s.sid, 'deny'))
     }
     if (decidable || !approval) button('reply', '回复', () => this.reply(s.sid, card, row))
-    button('open', '查看', () => this.onAction(s.sid, 'open'), approval && !decidable)
-    card.append(dot, x, el('h3', '', `${approval ? '待审批' : '已完成'} · ${label(s)}`), from)
+    if (!trust) button('open', '查看', () => this.onAction(s.sid, 'open'), approval && !decidable)
+    const what = trust ? '信任文件夹' : approval ? '待审批' : boss ? '' : '已完成', name = trust && !boss ? base(a.dir ?? s.cwd) : label(s)
+    card.append(dot, ...(trust ? [] : [x]), el('h3', '', [what, name].filter(Boolean).join(' · ')), from)
+    if (s.role === 'worker' && !trust) card.append(el('span', 'by', '秘书派的'))
     if (a.message) card.append(el('p', '', VAGUE[a.message] ?? a.message))
     if (approval) card.append(a.detail ? code(a) : el('p', 'hint', '具体内容去终端里看'))
     card.append(row)
@@ -133,7 +140,7 @@ export class Cards {
 
   private reply(sid: number, card: HTMLElement, row: HTMLElement) {
     const input = el('input')
-    input.placeholder = '回车发送，Esc 取消'
+    input.placeholder = card.classList.contains('boss') ? '回复秘书，它忙着的话等它停下来再交给它' : '回车发送，Esc 取消'
     input.onpointerdown = () => this.onReply() // 切走再点回来，也要重新拿焦点
     input.onkeydown = (e) => {
       if (e.isComposing) return

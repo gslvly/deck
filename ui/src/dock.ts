@@ -6,6 +6,7 @@ import { System } from '@wailsio/runtime'
 import { Bridge, type Machine, type SessionState } from './bridge'
 import { Cards } from './cards'
 import { DockLight, MARK } from './dock-light'
+import { icon } from './icons'
 import { base, el, label, occupied, urgent } from './label'
 import { lamp } from './lamp'
 import { hideLost } from './light/lost'
@@ -42,6 +43,16 @@ function row(s: SessionState) {
   return r
 }
 
+/** 固定在最上面的「秘书」，没开着也列着，点了由主窗口去开 */
+function secretary(s?: SessionState) {
+  const r = el('button', 'item boss')
+  const lit = !!s && (s.run || !!s.alert)
+  r.append(lit ? lamp(s) : icon('secretary'), el('span', 'name', '秘书'), el('span', 'dir', s?.held ? `${s.held} 句回复等着交给它` : ''))
+  r.title = '有事和它说一声，它派人去各个仓库办，办完来汇报'
+  r.onclick = () => { close(); bridge.send('dock:secretary'); render() }
+  return r
+}
+
 /** 一台机器的会话。没有会话的不列；只有一台时不标是哪台 */
 function group(m: Machine, rows: HTMLElement[]) {
   const box = el('div', 'group'), key = `${m.label} ${m.look} ${m.state}`
@@ -66,12 +77,12 @@ function render() {
   sign.show(now.text)
   light.show(threadsOf(live), now.state !== 'off', alone ? undefined : here?.look)
   if (!showBar) { close(); list.hidden = true }
-  if (!sessions.length) close()
   if (open) {
-    const items = sessions.map((s) => [s, row(s)] as const), rows = items.map(([, r]) => r)
-    if (opening) rows.forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - 1 - i, 10) * 30}ms` })
+    const boss = secretary(sessions.find((s) => s.role === 'secretary'))
+    const items = sessions.filter((s) => s.role !== 'secretary').map((s) => [s, row(s)] as const), rows = items.map(([, r]) => r)
+    if (opening) [boss, ...rows].forEach((r, i) => { r.classList.add('enter'); r.style.animationDelay = `${Math.min(rows.length - i, 10) * 30}ms` })
     const groups = machines.flatMap((m) => { const mine = items.filter(([s]) => (s.at ?? '') === m.id).map(([, r]) => r); return mine.length ? [group(m, mine)] : [] })
-    list.replaceChildren(...(alone ? rows : groups))
+    list.replaceChildren(boss, ...(alone ? rows : groups))
   }
   opening = false
   fit()
@@ -116,7 +127,6 @@ const at = (e: MouseEvent): [number, number] => { const r = bar.getBoundingClien
 bar.onclick = () => {
   if (dragged) return
   light.glow()
-  if (!sessions.length) return bridge.send('dock:show') // 没有可列的，直接打开主窗口
   toggle()
   render()
 }

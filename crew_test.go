@@ -57,16 +57,26 @@ func newOffice(t *testing.T) *office {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"shop/api/.git", "shop/web/.git", "untrusted/.git"} {
+	for _, dir := range []string{"shop/api/.git", "shop/web/.git", "untrusted/.git", "stubborn/.git", "secretary", "cfg"} {
 		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeFile(t, filepath.Join(home, ".zshrc"), "") // 没有它 zsh 会先开新用户向导
 	o := &office{t: t, home: home, bridge: deck}
-	o.open(home+"/shop", home+"/untrusted")
+	o.trust(home+"/shop/api", home+"/shop/web", home+"/stubborn", home+"/secretary")
+	o.open(home+"/shop", home+"/untrusted", home+"/stubborn")
 	t.Cleanup(o.quit)
 	return o
+}
+
+// trust 先记上信任过的文件夹。
+func (o *office) trust(dirs ...string) {
+	projects := map[string]any{}
+	for _, dir := range dirs {
+		projects[dir] = map[string]any{"hasTrustDialogAccepted": true}
+	}
+	writeFile(o.t, o.home+"/cfg/.claude.json", string(mustJSON(map[string]any{"projects": projects})))
 }
 
 func (o *office) open(workspaces ...string) {
@@ -78,7 +88,7 @@ func (o *office) open(workspaces ...string) {
 	fake, _ := filepath.Abs("wsl/testdata/claude.sh")
 	o.page = &fakeConn{}
 	o.hub, o.here = newHub(program(func() *exec.Cmd {
-		c := exec.Command(o.bridge, "bridge", "--socket", filepath.Join(o.home, "s"), "--trash="+o.home+"/trash", "--claude="+fake, "--secretary="+o.home+"/secretary")
+		c := exec.Command(o.bridge, "bridge", "--socket", filepath.Join(o.home, "s"), "--trash="+o.home+"/trash", "--claude="+fake, "--secretary="+o.home+"/secretary", "--claude-config="+o.home+"/cfg")
 		c.Env = append(os.Environ(), "HOME="+o.home, "SHELL=/bin/bash", "FAKE_SLOW=1")
 		return c
 	}), &fakeDesktop{}, settings)
@@ -217,8 +227,11 @@ func TestSecretaryBlocked(t *testing.T) {
 	o.types(sid, "1") // 用户批了
 	o.sees("做完了：要审批的活")
 
-	o.says("deck task run --dir ~/untrusted 看看")
-	o.sees("停在「信不信任这个文件夹」上")
+	o.says("deck task run --dir ~/stubborn 看看")
+	o.sees("多半是 Claude 在问信不信任")
+	if a := o.alert(o.task(2).Sid); a == nil || a.Subtype != subtypeQuestion {
+		t.Fatalf("要提醒用户去终端里点：%+v", a)
+	}
 	o.says("deck task send 2 y")
 	o.sees("还没起来")
 	o.says("deck task wait 2")
