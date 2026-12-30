@@ -9,7 +9,7 @@ export async function dockTest(bridge: Bridge, sessions: Sessions, s: Session, o
   // 第二个标签里开 claude
   const claude = await sessions.open('~/deck')
   await sleep(1200)
-  claude.view.term.input('claude\r')
+  claude.view.term.input('CLAUDE_CONFIG_DIR=/tmp/deck-web-claude ANTHROPIC_BASE_URL=http://127.0.0.1:9 ANTHROPIC_AUTH_TOKEN=x CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 claude\r') // 用临时的设置，不碰用户的
   await until('claude 界面', () => /Claude Code/.test(text(claude)), 20000)
   await sleep(3000)
   out.claudeFg = claude.fg

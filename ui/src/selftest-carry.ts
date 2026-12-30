@@ -91,7 +91,7 @@ export async function outsideTest(bridge: Bridge, api: string) {
     await say('out')
     check('出了窗口还显示着', !tip() && !$$('.dropping').length)
     await say('end')
-    check('在外面松了手，没收拾干净', clean())
+    await until('在外面松了手，收拾干净', clean, 1000) // 一起跑的窗口多时，消息会到得慢些
 
     await lift()
     await say('end', { turn: -1 })
