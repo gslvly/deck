@@ -117,8 +117,9 @@ func secretaryGate(tool, session string, input map[string]json.RawMessage, deck 
 			next[k] = v
 		}
 		next["command"] = shellQuote(deck) + rest // PATH 里的 deck 可能没有，也可能是旧的
-		if sub == "run" || sub == "send" || sub == "wait" {
-			next["run_in_background"] = true // 要等工人停下来，不能耽误用户说话
+		far := (sub == "look" || sub == "open") && strings.Contains(rest, "--at")
+		if far || sub == "run" || sub == "send" || sub == "wait" {
+			next["run_in_background"] = true // 要等工人停下来，或者等用户连服务器，不能耽误用户说话
 		}
 		answer["permissionDecision"], answer["updatedInput"] = "allow", next
 	case "Read":

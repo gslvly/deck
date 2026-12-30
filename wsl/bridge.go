@@ -46,6 +46,8 @@ type Bridge struct {
 	ptys    *ptyManager
 	trash   Trash
 	tasks   taskDesk
+	hires   hireBook
+	ended   endedCrew
 
 	cancel   context.CancelFunc
 	stopOnce sync.Once
@@ -171,8 +173,8 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 		cfg.Home,
 		cfg.Shell,
 		func() string { return b.signals.Path() },
-		func(sid int, code int, sig int, say string) {
-			b.events.Send(exitEvent{Type: "exit", Sid: sid, Code: code, Signal: sig, Say: say})
+		func(s *ptySession, code int, sig int) {
+			b.exited(s, exitEvent{Type: "exit", Sid: s.sid, Code: code, Signal: sig, Say: s.lastSaid(code)})
 			b.nudge()
 		},
 		b.handleOSCSignal,
@@ -300,7 +302,7 @@ func (b *Bridge) ready() readyEvent {
 	}
 	if b.cfg.Keep {
 		kept := b.ptys.Kept()
-		e.Keep, e.Run, e.Sessions = true, b.run, &kept
+		e.Keep, e.Run, e.Sessions, e.Ended, e.Crew = true, b.run, &kept, b.ended.List(), crewVersion
 	}
 	return e
 }

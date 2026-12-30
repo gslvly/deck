@@ -7,7 +7,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "bridge" { // 测试程序自己冒充 deck，转接端要靠它起常驻进程
+	// 测试程序自己冒充 deck：转接端靠它起常驻进程，工人的终端靠它换成 claude
+	if len(os.Args) > 1 && (os.Args[1] == "bridge" || os.Args[1] == "hire") {
 		main()
 		return
 	}

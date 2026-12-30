@@ -60,6 +60,7 @@ type crewEvent struct {
 // 打字和回这句话用同一把锁 gate，所以从检查到按下回车，中间不可能冒出审批框。
 type crew struct {
 	role   string
+	key    string // 哪次 hire 开的
 	write  func(string)
 	status func() string // 程序自己报的（OSC 7501）
 	tell   func(crewEvent)
@@ -67,6 +68,7 @@ type crew struct {
 
 	consent consent
 	gate    sync.Mutex
+	told    toldBook
 
 	mu                   sync.Mutex
 	e                    crewEvent

@@ -91,7 +91,7 @@ func (b *Bridge) Serve(ctx context.Context, ln net.Listener, dir string) error {
 	var now *client
 	waiting := true // 还没有人来过
 	first := time.NewTimer(firstWithin)
-	for ctx.Err() == nil && (now != nil || waiting || b.ptys.Count() > 0 || b.busy.Load() > 0) {
+	for ctx.Err() == nil && (now != nil || waiting || b.ptys.Count() > 0 || b.busy.Load() > 0 || b.ended.Count() > 0) {
 		var gone chan struct{}
 		if now != nil {
 			gone = now.done

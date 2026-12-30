@@ -305,6 +305,9 @@ func TestSecretaryGate(t *testing.T) {
 	if says != "allow" || next["command"] != "'/opt/a b/deck' task run --dir a '修'" || next["run_in_background"] != true || next["description"] == nil {
 		t.Fatalf("%v %v", says, next)
 	}
+	if _, next = ask("Bash", map[string]any{"command": "deck task look shop --at build"}); next["run_in_background"] != true {
+		t.Fatal("可能要等用户点连接，要放到后台")
+	}
 	if says, next = ask("Bash", map[string]any{"command": "deck task ls"}); says != "allow" || next["run_in_background"] != nil {
 		t.Fatalf("%v %v", says, next)
 	}

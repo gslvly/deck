@@ -214,7 +214,7 @@ type ptyManager struct {
 	home       string
 	shell      string
 	socketPath func() string
-	onExit     func(sid int, code int, signal int, say string)
+	onExit     func(s *ptySession, code int, signal int)
 	onOSC      func(sid int, n oscNotification)
 	onStatus   func(sid int, resolved bool) // 程序报的状态变了；resolved：刚才在等用户，现在不等了
 	keep       int                          // 每个会话留多少字节的输出，0 是不留
@@ -227,7 +227,7 @@ type ptyManager struct {
 func newPTYManager(
 	home, shell string,
 	socketPath func() string,
-	onExit func(sid int, code int, signal int, say string),
+	onExit func(s *ptySession, code int, signal int),
 	onOSC func(sid int, n oscNotification),
 	onStatus func(sid int, resolved bool),
 ) *ptyManager {
@@ -292,6 +292,7 @@ func (m *ptyManager) start(cwd, ws string, cols, rows int, to *Sender, given *hi
 
 	if given != nil {
 		s.crew = newCrew(given.role, sid, func(d string) { s.EnqueueWrite([]byte(d)) }, s.Status, given.tell, func(a askCard) { given.raise(sid, a) })
+		s.crew.key = given.key
 	}
 
 	m.mu.Lock()
@@ -386,11 +387,7 @@ func (m *ptyManager) readLoop(s *ptySession) {
 	m.mu.Unlock()
 
 	if m.onExit != nil {
-		say := ""
-		if s.crew != nil && code != 0 {
-			say = s.last.String()
-		}
-		m.onExit(s.sid, code, sig, say)
+		m.onExit(s, code, sig)
 	}
 }
 
@@ -449,7 +446,7 @@ func (m *ptyManager) Kept() []keptSession {
 		kept[i] = keptSession{Sid: s.sid, Ws: s.ws, Cwd: s.initialCwd, Alerts: s.alerts.List()}
 		if s.crew != nil {
 			now := s.crew.Snapshot()
-			kept[i].Role, kept[i].Crew = s.crew.role, &now
+			kept[i].Role, kept[i].Crew, kept[i].Key = s.crew.role, &now, s.crew.key
 		}
 		if cwd := inspectSessionProc(s).Cwd; cwd != nil {
 			kept[i].Cwd = *cwd

@@ -2,6 +2,10 @@
 # 自测用的假 claude：像真的一样报状态（OSC 7501）、调用 --settings 里的 hook，回答是编的。
 # 交代的话里有这些字，就照着演：「审批」停下来等人按键；「后台」话说完了命令还在跑；「慢慢」多干一会儿；「退出」自己退出。
 # 文件夹名字带 stubborn 的，记过信任也还是先问。秘书这边，用户打 deck 开头的一行，就照着运行。
+case "$1 $2" in # deck hire 开工前会问的；放一个 ~/logged-out 就是没登录
+  '--version ') echo '2.1.358 (Claude Code)'; exit;;
+  'auth status') [ -e "$HOME/logged-out" ] && echo '{"loggedIn":false,"authMethod":"none"}' && exit 1; echo '{"loggedIn":true}'; exit;;
+esac
 settings= prompt= resume=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -23,6 +27,7 @@ turn() {
   status working
   hook UserPromptSubmit
   printf '● %s\r\n' "$1"
+  [ ! -e "$HOME/heard" ] || printf '%s\n' "$1" >> "$HOME/heard" # 有这个文件就记一份，断着线也看得到
   case $1 in
     *慢慢*) sleep "${FAKE_SLOW:-1}";;
     *审批*)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -38,6 +39,10 @@ func main() {
 
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		var no unfit
+		if errors.As(err, &no) {
+			os.Exit(exitUnfit)
+		}
 		os.Exit(1)
 	}
 }

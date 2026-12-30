@@ -77,6 +77,7 @@ type keptReady struct {
 	Keep     bool
 	Run      string
 	Sessions []keptSession
+	Ended    []endedWorker
 }
 
 type keptMsg struct {

@@ -20,12 +20,18 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 		res, err := b.ptys.Spawn(req.Cwd, req.Ws, req.Cols, req.Rows, out)
 		out.SendReply(req.ID, res, err)
 	case "hire":
-		res, err := b.hire(req, out)
+		res, err := b.hires.Once(req.Key, func() (spawnResult, error) { return b.hire(req, out) })
+		if err == nil && b.ptys.Get(res.Sid) == nil && req.Key != "" {
+			err = errCrewGone
+		}
 		out.SendReply(req.ID, res, err)
 	case "task-reply":
 		b.tasks.Reply(req.N, req.Text, req.Fail)
 	case "trust": // 用户在卡片上点了信任
 		out.SendReply(req.ID, true, b.grant(req))
+	case "ended-seen": // 外壳收到了这几个工人的结局
+		b.ended.Seen(req.Sids)
+		b.nudge()
 	case "attach":
 		b.attach(out, req)
 	case "write":
@@ -63,7 +69,7 @@ func (b *Bridge) dispatch(ctx context.Context, out *Sender, req Request) {
 			case req.Method == "halt":
 				return true, s.crew.Halt()
 			}
-			return true, s.crew.Tell(req.Text)
+			return s.crew.TellOnce(req.Key, req.Text)
 		})
 	case "repo":
 		b.slow(out, req.ID, func() (any, error) { return repoOf(expandPath(home, req.Path)) })

@@ -30,6 +30,7 @@ const (
 // hiring 是要开的一个秘书或工人。
 type hiring struct {
 	role  string
+	key   string
 	deck  string
 	run   hireRun
 	tell  func(crewEvent)
@@ -54,6 +55,9 @@ func (h *hiring) env() string {
 
 // hire 开一个秘书或工人。工人的权限模式跟用户的设置走，这里不加。
 func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
+	if b.cfg.Keep && req.Role == roleSecretary {
+		return spawnResult{}, errors.New("秘书只在本机，不能开在服务器上")
+	}
 	deck, err := os.Executable()
 	if err != nil {
 		return spawnResult{}, err
@@ -84,7 +88,7 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 		args = append(args, "--", plainText(req.Text))
 	}
 	return b.ptys.start(cwd, req.Ws, req.Cols, req.Rows, out, &hiring{
-		role: req.Role, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
+		role: req.Role, key: req.Key, deck: deck, run: hireRun{Bin: b.cfg.Claude, Args: args, Config: b.cfg.ClaudeConfig}, tell: func(e crewEvent) { b.events.Send(e) }, raise: b.raise,
 	})
 }
 
@@ -144,12 +148,15 @@ func runHire(environ []string) error {
 	if bin == "" {
 		var err error
 		if bin, err = exec.LookPath("claude"); err != nil {
-			return errors.New("没找到 claude，先装好 Claude Code，在终端里能运行再来")
+			return unfit("没找到 claude 命令：这台上没装 Claude Code，或者登录 shell 的 PATH 里没有它。在这台的终端里装好、能运行 claude 了再来")
 		}
 	}
 	if run.Config != "" {
 		_ = os.Setenv("CLAUDE_CONFIG_DIR", run.Config)
 		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") }), "CLAUDE_CONFIG_DIR="+run.Config)
+	}
+	if err := checkLogin(bin, env); err != nil {
+		return err
 	}
 	seekConsent(os.Getenv, os.Stdout)
 	return syscall.Exec(bin, append([]string{"claude"}, run.Args...), env)

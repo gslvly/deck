@@ -45,6 +45,7 @@ type Request struct {
 	N      int64  `json:"n"`      // task-reply：回应第几个 deck task
 	Fail   bool   `json:"fail"`   // task-reply：没办成
 	Branch string `json:"branch"` // worktree：新分支的名字
+	Key    string `json:"key"`    // hire、tell：这一次的编号。断线后不知道送到没有，拿同一个再来一遍，不会做两次
 }
 
 type okResponse struct {
@@ -71,6 +72,8 @@ type readyEvent struct {
 	Keep     bool           `json:"keep,omitempty"`
 	Run      string         `json:"run,omitempty"`      // 换了一次运行，以前的会话就都没了
 	Sessions *[]keptSession `json:"sessions,omitempty"` // 还开着的，按编号排
+	Ended    []endedWorker  `json:"ended,omitempty"`    // 已经结束、外壳还没说收到的工人
+	Crew     int            `json:"crew,omitempty"`     // 会不会开工人，见 crewVersion
 }
 
 // keptSession 是常驻进程里还开着的一个会话。
@@ -81,6 +84,7 @@ type keptSession struct {
 	Alerts []signalEvent `json:"alerts"` // 还没处理的提醒
 	Role   string        `json:"role,omitempty"`
 	Crew   *crewEvent    `json:"crew,omitempty"` // 秘书和工人的近况
+	Key    string        `json:"key,omitempty"`  // 工人是哪次 hire 开的
 }
 
 type helloResult struct {
