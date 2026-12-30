@@ -33,18 +33,23 @@ type askCard struct {
 
 const kindCrew = "crew"
 
-// crewSettings 是给 claude --settings 的内容。
-func crewSettings(deck, role string) string {
+// crewSettings 是给 claude --settings 的内容。home 是秘书待的文件夹，工人不用给。
+func crewSettings(deck, role, home string) string {
+	command := shellQuote(deck) + " crew " + role
+	if home != "" {
+		command += " " + shellQuote(home)
+	}
 	hooks := map[string]any{}
 	for _, event := range []string{hookStart, hookPrompt, hookTool, hookStop, hookStopFail, hookAsk, hookNotice} {
 		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": shellQuote(deck) + " crew " + role, "timeout": crewHookTimeout,
+			"type": "command", "command": command, "timeout": crewHookTimeout,
 		}}}}
 	}
 	settings := map[string]any{"hooks": hooks}
 	if role == roleSecretary { // 沙箱会挡住 deck task 和 bridge 说话；别的命令都要用户点
 		settings["sandbox"] = map[string]any{"enabled": false}
 		settings["disableAllHooks"] = false
+		settings["disableSkillShellExecution"] = true // skill 正文里的 !`命令` 一打开就跑，不经过 hook
 	}
 	raw, _ := json.Marshal(settings)
 	return string(raw)
@@ -66,11 +71,12 @@ func runCrew(args []string, stdin io.Reader, stdout io.Writer, getenv func(strin
 	bad := json.Unmarshal(raw, &in)
 	secretary := len(args) > 0 && args[0] == roleSecretary
 	if secretary && (bad != nil || in.Event == hookTool) {
+		home := strings.Join(args[1:min(len(args), 2)], "")
 		exe, err := os.Executable()
 		if err != nil {
 			exe = "deck"
 		}
-		if err := json.NewEncoder(stdout).Encode(secretaryGate(in.Tool, in.Session, in.Input, exe)); err != nil {
+		if err := json.NewEncoder(stdout).Encode(secretaryGate(in.Tool, in.Session, in.Input, exe, home)); err != nil {
 			return err
 		}
 	}
@@ -96,9 +102,9 @@ func runCrew(args []string, stdin io.Reader, stdout io.Writer, getenv func(strin
 
 var mentionsTask = regexp.MustCompile(`\bdeck\s+task\b`)
 
-// secretaryGate 是秘书每次要用工具时的回答：放行 deck task 和看它自己后台命令的输出，别的命令和文件都问用户。
+// secretaryGate 是秘书每次要用工具时的回答：放行 deck task、skill、看它自己后台命令的输出和 skill 里的文件，别的命令和文件都问用户。
 // 不靠用户的权限设置：那里可能放行了别的命令，甚至什么都不问。
-func secretaryGate(tool, session string, input map[string]json.RawMessage, deck string) map[string]any {
+func secretaryGate(tool, session string, input map[string]json.RawMessage, deck, home string) map[string]any {
 	answer := map[string]any{"hookEventName": hookTool, "permissionDecision": "deny"}
 	text := func(key string) (s string) { _ = json.Unmarshal(input[key], &s); return s }
 	switch tool {
@@ -123,10 +129,12 @@ func secretaryGate(tool, session string, input map[string]json.RawMessage, deck 
 		}
 		answer["permissionDecision"], answer["updatedInput"] = "allow", next
 	case "Read":
-		if !ownOutput(text("file_path"), session) {
+		if !ownOutput(text("file_path"), session) && !ownSkill(text("file_path"), home) {
 			answer["permissionDecision"] = "ask"
 			break
 		}
+		answer["permissionDecision"] = "allow"
+	case "Skill": // 只是读进来，里面的命令照样一条条问
 		answer["permissionDecision"] = "allow"
 	default:
 		answer["permissionDecisionReason"] = "秘书不自己动手，活用 deck task 交给工人干。"

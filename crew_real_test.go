@@ -19,86 +19,10 @@ import (
 //
 //	DECK_REAL_CLAUDE=~/.local/bin/claude go test -run RealClaude -v .
 func TestRealClaude(t *testing.T) {
-	claude := os.Getenv("DECK_REAL_CLAUDE")
-	if claude == "" {
-		t.Skip("没给 DECK_REAL_CLAUDE")
-	}
-	api := httptest.NewServer(http.HandlerFunc(fakeModel))
-	defer api.Close()
-	deck, err := buildDeck()
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, home+"/.zshrc", "")
-	for _, dir := range []string{"shop/api", "shop/web", "cfg"} {
-		_ = os.MkdirAll(filepath.Join(home, dir), 0o755)
-		if dir != "cfg" {
-			if out, err := exec.Command("git", "init", "-q", filepath.Join(home, dir)).CombinedOutput(); err != nil {
-				t.Fatalf("%s", out)
-			}
-		}
-	}
-	// 秘书待的地方和 web 没信任过；用户平时什么都不问、还单独放行了 ls，秘书也不能跟着放开
-	writeFile(t, home+"/cfg/.claude.json", string(mustJSON(map[string]any{
-		"hasCompletedOnboarding": true, "theme": "dark", "projects": map[string]any{home + "/shop/api": map[string]any{"hasTrustDialogAccepted": true}}})))
-	// 还装过 deck setup，审批不能报成两件事
-	hooks := map[string]any{}
-	for _, event := range []string{"PermissionRequest", "Notification", "Stop"} {
-		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": deck + " hook"}}}}
-	}
-	writeFile(t, home+"/cfg/settings.json", `{"hooks":`+string(mustJSON(hooks))+`,"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","allow":["Bash(ls:*)"],"ask":["Bash(touch:*)"]}}`)
-	o := &office{t: t, home: home, bridge: deck, page: &fakeConn{}}
-	settings := LoadSettings(filepath.Join(home, "conf/settings.json"))
-	settings.Change(func(s *settingsData) { s.Workspaces = []string{home + "/shop"} })
-	o.hub, o.here = newHub(program(func() *exec.Cmd {
-		c := exec.Command(deck, "bridge", "--socket", home+"/s", "--trash="+home+"/trash", "--claude="+claude, "--secretary="+home+"/secretary")
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "CLAUDE") && !strings.HasPrefix(kv, "ANTHROPIC") {
-				c.Env = append(c.Env, kv)
-			}
-		}
-		c.Env = append(c.Env, "HOME="+home, "CLAUDE_CONFIG_DIR="+home+"/cfg", "CLAUDE_CODE_TMPDIR="+home+"/tmp", "ANTHROPIC_BASE_URL="+api.URL, "ANTHROPIC_AUTH_TOKEN=x", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
-		return c
-	}), &fakeDesktop{}, settings)
-	o.hub.AttachMain(o.page, map[string]any{"t": "shell"})
-	if err := o.here.Connect(); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "bridge", o.here.connected)
-	go o.here.Watch()
-	t.Cleanup(func() {
-		if t.Failed() {
-			for _, s := range o.here.sessions.List() {
-				t.Logf("== 终端 %d %+v\n%s", s.Sid, s, plainScreen(o.screen(s.Sid)))
-			}
-			t.Logf("%+v", o.hub.tasks.List())
-		}
-		o.quit()
-	})
-
+	o := realOffice(t, fakeModel)
+	home, settings := o.home, o.hub.settings
 	got := make(chan error, 1)
-	o.hub.secretary.Open(120, 40, false, func(_ int, err error) { got <- err })
-	if err := <-got; err != nil {
-		t.Fatal(err)
-	}
-	boss := o.hub.secretary.sid
-	o.card(func() int { return boss }, subtypeTrust)
-	o.press(boss, "approve", "")
-	o.reads(boss, "manualmodeon")
-	o.reads(boss, "Makeautomodeyourdefault") // Claude 只推荐这一次，选「不」
-	time.Sleep(500 * time.Millisecond)
-	o.types(boss, "\x1b")
-	time.Sleep(500 * time.Millisecond)
-	say := func(text string) {
-		o.types(boss, text)
-		time.Sleep(400 * time.Millisecond)
-		o.types(boss, "\r")
-	}
-
+	boss, say := o.boss()
 	say("派活")
 	o.reads(boss, "Doyouwanttoproceed") // ls 要用户点
 	if len(o.hub.tasks.List()) != 0 {
@@ -182,6 +106,95 @@ func TestRealClaude(t *testing.T) {
 	}
 }
 
+// realOffice 是用真的 claude 开的一套，设置在临时目录里，接口是 model。
+func realOffice(t *testing.T, model http.HandlerFunc) *office {
+	t.Helper()
+	claude := os.Getenv("DECK_REAL_CLAUDE")
+	if claude == "" {
+		t.Skip("没给 DECK_REAL_CLAUDE")
+	}
+	api := httptest.NewServer(model)
+	t.Cleanup(api.Close)
+	deck, err := buildDeck()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, home+"/.zshrc", "")
+	for _, dir := range []string{"shop/api", "shop/web", "cfg"} {
+		_ = os.MkdirAll(filepath.Join(home, dir), 0o755)
+		if dir != "cfg" {
+			if out, err := exec.Command("git", "init", "-q", filepath.Join(home, dir)).CombinedOutput(); err != nil {
+				t.Fatalf("%s", out)
+			}
+		}
+	}
+	// 秘书待的地方和 web 没信任过；用户平时什么都不问、还单独放行了 ls，秘书也不能跟着放开
+	writeFile(t, home+"/cfg/.claude.json", string(mustJSON(map[string]any{
+		"hasCompletedOnboarding": true, "theme": "dark", "projects": map[string]any{home + "/shop/api": map[string]any{"hasTrustDialogAccepted": true}}})))
+	// 还装过 deck setup，审批不能报成两件事
+	hooks := map[string]any{}
+	for _, event := range []string{"PermissionRequest", "Notification", "Stop"} {
+		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": deck + " hook"}}}}
+	}
+	writeFile(t, home+"/cfg/settings.json", `{"hooks":`+string(mustJSON(hooks))+`,"skipDangerousModePermissionPrompt":true,"permissions":{"defaultMode":"bypassPermissions","allow":["Bash(ls:*)"],"ask":["Bash(touch:*)"]}}`)
+	o := &office{t: t, home: home, bridge: deck, page: &fakeConn{}}
+	settings := LoadSettings(filepath.Join(home, "conf/settings.json"))
+	settings.Change(func(s *settingsData) { s.Workspaces = []string{home + "/shop"} })
+	o.hub, o.here = newHub(program(func() *exec.Cmd {
+		c := exec.Command(deck, "bridge", "--socket", home+"/s", "--trash="+home+"/trash", "--claude="+claude, "--secretary="+home+"/secretary")
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "CLAUDE") && !strings.HasPrefix(kv, "ANTHROPIC") {
+				c.Env = append(c.Env, kv)
+			}
+		}
+		c.Env = append(c.Env, "HOME="+home, "CLAUDE_CONFIG_DIR="+home+"/cfg", "CLAUDE_CODE_TMPDIR="+home+"/tmp", "ANTHROPIC_BASE_URL="+api.URL, "ANTHROPIC_AUTH_TOKEN=x", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
+		return c
+	}), &fakeDesktop{}, settings)
+	o.hub.AttachMain(o.page, map[string]any{"t": "shell"})
+	if err := o.here.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "bridge", o.here.connected)
+	go o.here.Watch()
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, s := range o.here.sessions.List() {
+				t.Logf("== 终端 %d %+v\n%s", s.Sid, s, plainScreen(o.screen(s.Sid)))
+			}
+			t.Logf("%+v", o.hub.tasks.List())
+		}
+		o.quit()
+	})
+	return o
+}
+
+// boss 打开秘书，信任它的文件夹，返回它的终端和对它说话的办法。
+func (o *office) boss() (sid int, say func(string)) {
+	o.t.Helper()
+	got := make(chan error, 1)
+	o.hub.secretary.Open(120, 40, false, func(_ int, err error) { got <- err })
+	if err := <-got; err != nil {
+		o.t.Fatal(err)
+	}
+	boss := o.hub.secretary.sid
+	o.card(func() int { return boss }, subtypeTrust)
+	o.press(boss, "approve", "")
+	o.reads(boss, "manualmodeon")
+	o.reads(boss, "Makeautomodeyourdefault") // Claude 只推荐这一次，选「不」
+	time.Sleep(500 * time.Millisecond)
+	o.types(boss, "\x1b")
+	time.Sleep(500 * time.Millisecond)
+	return boss, func(text string) {
+		o.types(boss, text)
+		time.Sleep(400 * time.Millisecond)
+		o.types(boss, "\r")
+	}
+}
+
 var screenCodes = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b.|[\s\x00-\x1f]`)
 
 // plainScreen 去掉控制符和空白：全屏界面一格一格地画，空格靠不住。
@@ -225,7 +238,7 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &list)
 		return list
 	}
-	known := regexp.MustCompile(`<task-notification>|记一句|派活|追加\S*|换个仓库|叫停|有这些事|修登录|后台|提问|出错|看看`)
+	known := regexp.MustCompile(`<task-notification>|用技能|记一句|派活|追加\S*|换个仓库|叫停|有这些事|修登录|后台|提问|出错|看看`)
 	step, said, result := 0, "", ""
 	for i := len(req.Messages) - 1; i >= 0 && said == ""; i-- {
 		m := req.Messages[i]
@@ -239,7 +252,7 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 					result += c.Text
 				}
 			}
-			if b.Type == "text" && m.Role == "user" && !strings.HasPrefix(b.Text, "<system-reminder>\n#") && known.MatchString(b.Text) {
+			if b.Type == "text" && m.Role == "user" && !strings.HasPrefix(b.Text, "<system-reminder>\n#") && !strings.HasPrefix(b.Text, "Base directory for this skill") && known.MatchString(b.Text) {
 				said = b.Text
 			}
 		}
@@ -267,6 +280,21 @@ func fakeModel(w http.ResponseWriter, r *http.Request) {
 		text = "汇报：" + regexp.MustCompile(`(?m)^\s*\d+[\t→]`).ReplaceAllString(result, "")
 	case key == "<task-notification>":
 		text = "后台也跑完了"
+	case !hasEdit && key == "用技能":
+		_, dir, _ := strings.Cut(said, "用技能 ")
+		dir = strings.Fields(dir + " .")[0]
+		switch step {
+		case 0:
+			tool, input = "Skill", map[string]any{"skill": "deck:tasks"}
+		case 1:
+			tool, input = "Skill", map[string]any{"skill": "pr"}
+		case 2:
+			tool, input = "Read", map[string]any{"file_path": dir + "/.claude/skills/pr/more.md"}
+		case 3:
+			tool, input = bash("touch skilled", false)
+		default:
+			text = "技能用完了"
+		}
 	case !hasEdit && key == "派活":
 		switch step {
 		case 0:

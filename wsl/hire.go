@@ -1,14 +1,12 @@
 package main
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,14 +15,10 @@ import (
 
 // 开秘书和工人：终端里先起用户的登录 shell，为的是和他平时一样的 PATH 和变量，再换成 claude。
 
-//go:embed secretary.md
-var secretaryDuty string
-
 const (
 	hireEnv     = "DECK_HIRE"
 	maxPrompt   = 100 << 10 // 系统限制一个参数最长 128 KB
 	workerOrder = "这件事是 Deck 的秘书替用户交代的。你停下来时说的最后一段话会原样交给秘书转告用户，所以要能单独看懂：做了什么、怎么验证的、还有什么要用户定。用户也可能直接在这里和你说话。不要留下不会自己结束的后台命令，不然会一直算没做完。"
-	notesHint   = "# 给秘书的补充说明\n\n写给秘书看的，Deck 升级不会动这个文件。比如：\n\n<!-- shop 的代码都在 ~/work/shop。改完要跑一遍测试再算完。 -->\n"
 )
 
 // hiring 是要开的一个秘书或工人。
@@ -77,7 +71,7 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 		if st, err := os.Stat(expandPath(b.cfg.Home, cwd)); err != nil || !st.IsDir() { // 不能换个地方开工
 			return spawnResult{}, errors.New("没有这个文件夹：" + cwd)
 		}
-		args = []string{"--settings", crewSettings(deck, roleWorker), "--append-system-prompt", workerOrder}
+		args = []string{"--settings", crewSettings(deck, roleWorker, ""), "--append-system-prompt", workerOrder}
 	default:
 		return spawnResult{}, errors.New("不认识的角色：" + req.Role)
 	}
@@ -92,40 +86,11 @@ func (b *Bridge) hire(req Request, out *Sender) (spawnResult, error) {
 	})
 }
 
-// secretaryArgs 是秘书的启动参数，职责和权限都在这里，要给它加东西就加在这里。
-func secretaryArgs(deck, home string) []string {
-	return []string{
-		"--settings", crewSettings(deck, roleSecretary), // 哪些放行、哪些问用户，见 secretaryGate
-		"--permission-mode", "default", // 用户可能把默认改成了什么都不问
-		"--tools", "Bash,Read",
-		"--strict-mcp-config",
-		"--append-system-prompt", secretaryDuty + "\n用户写的补充说明在 " + filepath.Join(home, "CLAUDE.md") + "，已经读进来了。",
-		"--system-prompt-snapshot", "off", // 不然接着聊时用的还是旧版的职责
-	}
-}
-
 // raise 提醒用户：秘书或工人在等他处理。
 func (b *Bridge) raise(sid int, a askCard) {
 	if s := b.ptys.Get(sid); s != nil {
 		b.signal(s, signalEvent{Type: "signal", Sid: sid, Kind: "approval", Source: "crew", Title: a.Title, Message: a.Message, Subtype: a.Subtype, Tool: a.Tool, Detail: a.Detail})
 	}
-}
-
-// secretaryHome 备好秘书待的文件夹。补充说明是用户的，有了就不动。
-func (b *Bridge) secretaryHome() (string, error) {
-	dir := b.cfg.SecretaryDir
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "CLAUDE.md"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return dir, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	_, err = f.WriteString(notesHint)
-	return dir, errors.Join(err, f.Close())
 }
 
 // runHire 是 `deck hire`：把自己换成 claude。
