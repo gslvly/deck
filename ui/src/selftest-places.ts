@@ -2,6 +2,7 @@
 import type { Bridge } from './bridge'
 import type { Fleet } from './fleet'
 import { carryTest } from './selftest-carry'
+import { farTest } from './selftest-far'
 import { dialog, sleep, text, until } from './selftest'
 import type { Session } from './sessions'
 
@@ -187,6 +188,8 @@ export async function placesTest(bridge: Bridge, fleet: Fleet, out: Record<strin
   await login('密码 1', true)
   await until('又连上', () => !$('dialog.server') && !!far()?.on && fleet.current === far(), 20000)
   await until('终端接回来', () => !!far().sessions.active && text(far().sessions.active!).includes(PROJECT))
+
+  await farTest(bridge, fleet)
 
   // 两台都有事：本机在跑程序，服务器上的在等审批。卡片上标明是哪台
   await listed(2)

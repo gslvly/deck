@@ -3,7 +3,7 @@ import './base.css'
 import './dock.css'
 import './machine/machine.css'
 import { System } from '@wailsio/runtime'
-import { Bridge, type Machine, type SessionState } from './bridge'
+import { Bridge, type Door, type Machine, type SessionState } from './bridge'
 import { Cards } from './cards'
 import { DockLight, MARK } from './dock-light'
 import { icon } from './icons'
@@ -24,7 +24,7 @@ const root = $('dock'), list = $('list'), bar = $('bar')
 const sign = new Sign(bar), light = new DockLight(bar, () => sign.right)
 /** 处理完的卡片化成光点，飞进那个圈里 */
 const cards = new Cards($('cards'), () => { const r = bar.getBoundingClientRect(); light.glow(); return { x: r.left + MARK.x, y: r.top + MARK.y } })
-let sessions: SessionState[] = [], machines: Machine[] = [], current = '', showBar = true
+let sessions: SessionState[] = [], machines: Machine[] = [], doors: Door[] = [], current = '', showBar = true
 /** 列表里各台的标记，没变就用原来的，徽记不会闪 */
 const tags = new Map<string, { key: string; el: HTMLElement }>()
 let open = false // 列表开着
@@ -66,12 +66,13 @@ function group(m: Machine, rows: HTMLElement[]) {
 }
 
 function render() {
-  cards.sync(sessions, machines)
+  cards.sync(sessions, machines, doors)
   const alone = machines.length < 2, here = machines.find((m) => m.id === current) ?? machines[0]
   const live = sessions.filter((s) => machines.find((m) => m.id === (s.at ?? ''))?.state === 'on')
-  const now = here ? summary(live, here, alone) : BOOTING
+  const now = here ? summary(live, here, alone, doors.length) : BOOTING
   root.dataset.state = now.state
-  root.classList.toggle('quiet', urgent(live).endsWith('quiet'))
+  const lit = urgent(live)
+  root.classList.toggle('quiet', lit.startsWith('approval') || !doors.length ? lit.endsWith('quiet') : true)
   bar.hidden = !showBar
   bar.ariaLabel = now.text
   sign.show(now.text)
@@ -135,7 +136,8 @@ cards.onAction = (sid, a, text) => {
   if (a === 'open' || a === 'dismiss') bridge.send(`dock:${a}`, { sid })
   else bridge.send('dock:answer', { sid, action: a, text })
 }
+cards.onDoor = (n, yes) => bridge.send('dock:door', { job: n, action: yes ? 'approve' : 'deny' })
 cards.onReply = () => bridge.send('dock:focus')
 cards.onLayout = fit
 addEventListener('contextmenu', (e) => e.preventDefault())
-bridge.on('state', (s) => { sessions = s.sessions; machines = s.machines; current = s.current; showBar = s.bar; render() })
+bridge.on('state', (s) => { sessions = s.sessions; machines = s.machines; doors = s.doors ?? []; current = s.current; showBar = s.bar; render() })

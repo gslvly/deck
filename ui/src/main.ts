@@ -38,7 +38,9 @@ hideLost(document)
 const bridge = new Bridge('main')
 /** 秘书开着没有。要在 fleet 之前接上，它一收到就会重新显示 */
 let assistant = { on: false, why: '' }
-bridge.on('state', (e) => { assistant = e.secretary ?? assistant })
+/** 几台服务器在等用户点连接 */
+let doors = 0
+bridge.on('state', (e) => { assistant = e.secretary ?? assistant; doors = e.doors?.length ?? 0 })
 const terms = $('terms'), offline = $('offline')
 const tabs = new TabStrip($('tabs')), titleBar = new TitleBar($('top'), $('sign'), tabs, terms)
 const trees = el('div'), agents = el('div')
@@ -185,7 +187,7 @@ tabs.onAdd = () => void fleet.current.sessions.openHere()
 function refresh() {
   const { current, alone, live } = fleet, { sessions, machine } = current
   const booting = !current.id && !current.booted && machine.state === 'joining'
-  titleBar.show(booting ? BOOTING : summary(live, machine, alone), live, alone ? undefined : machine.look)
+  titleBar.show(booting ? BOOTING : summary(live, machine, alone, doors), live, alone ? undefined : machine.look)
   terms.classList.toggle('dyed', !alone)
   terms.classList.toggle('asking', sessions.active?.alert?.kind === 'approval')
   terms.classList.toggle('quiet', !!sessions.active?.quiet)

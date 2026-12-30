@@ -20,6 +20,11 @@ test('先说要人处理的：待审批、已完成、运行中', () => {
   assert.deepEqual(summary([], { ...here, state: 'off' }, true), { state: 'off', text: '未连接' })
 })
 
+test('秘书在等用户连服务器：排在待审批后面，已完成前面', () => {
+  assert.deepEqual(summary([session(false, 'done')], here, false, 1), { state: 'approval', text: '1 台等你连接' })
+  assert.equal(summary([session(false, 'approval')], here, false, 1).text, '1 待审批')
+})
+
 test('有好几台机器时，说出正在用的是哪台；太长的截短', () => {
   const say = (label: string, state: 'on' | 'joining' | 'off' | 'paused' = 'on', ...list: Parameters<typeof summary>[0]) => summary(list, { label, state }, false).text
   assert.equal(say('edy'), 'edy')

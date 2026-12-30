@@ -47,6 +47,11 @@ html, body { background: transparent; }
 .card.boss.done p { max-height: 220px; overflow: hidden auto; color: var(--ink); white-space: pre-wrap; user-select: text; }
 .card p { margin-top: 5px; line-height: 1.55; overflow-wrap: anywhere; }
 .card.done p, .card .hint { color: var(--dim); }
+/* 要在那台服务器上干什么，一件一行 */
+.card .what { margin: 8px 0 0; padding: 0; max-height: 150px; overflow: hidden auto; list-style: none; line-height: 1.55; }
+.card .what li { overflow-wrap: anywhere; }
+.card .what li + li { margin-top: 3px; }
+.card .why { color: var(--bad); }
 /* 要执行的内容 */
 .card .code { margin-top: 10px; max-height: 192px; padding: 8px 11px 9px; border-radius: 10px; overflow: hidden auto; background: #05070ac7; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .code div { min-height: 1lh; }

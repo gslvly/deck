@@ -1,5 +1,7 @@
-// 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起；秘书说的话一直留着；信任文件夹的只能在这里点。只报告用户点了什么
-import type { Alert, Machine, SessionState } from './bridge'
+// 提醒卡片：待审批可允许 / 拒绝 / 回复，已完成可回复，8 秒后自己收起；秘书说的话一直留着；信任文件夹、连服务器的只能在这里点。只报告用户点了什么
+import type { Alert, Door, Machine, SessionState } from './bridge'
+import { pick } from './cards-pick'
+import { doorCard } from './door-card'
 import { icon, iconButton, type IconName } from './icons'
 import { base, el, label } from './label'
 import { lamp, light } from './lamp'
@@ -23,11 +25,11 @@ function code({ tool, detail = '' }: Alert) {
   return box
 }
 
-interface Card { key: string; el: HTMLElement; dot: HTMLElement; /** 标明是哪台机器 */ from: HTMLElement; shown: string; timer?: number; stop?: () => void }
+interface Card { key: string; el: HTMLElement; dot?: HTMLElement; /** 标明是哪台机器 */ from: HTMLElement; shown: string; timer?: number; stop?: () => void }
 
 /** 标上是哪台。没变就不碰，徽记不用重画 */
-function mark(card: Card, s: SessionState, m?: Machine) {
-  setLook(card.el, s.look ?? 0)
+function mark(card: Card, look: number, m?: Machine) {
+  setLook(card.el, look)
   const now = m ? `${m.label} ${m.look} ${m.state}` : ''
   if (now === card.shown) return
   card.shown = now
@@ -37,6 +39,8 @@ function mark(card: Card, s: SessionState, m?: Machine) {
 
 export class Cards {
   onAction = (_sid: number, _a: Action, _text?: string) => {}
+  /** 点了连接哪台服务器的卡片 */
+  onDoor = (_n: number, _yes: boolean) => {}
   /** 要打字了，窗口得拿到键盘焦点 */
   onReply = () => {}
   /** 内容高度可能变了 */
@@ -52,19 +56,23 @@ export class Cards {
   get size() { return this.host.childElementCount }
 
   /** 对齐到最新状态；没变的卡片只管灯和标记，别的不动，免得打断正在写的回复。只有一台机器时不标 */
-  sync(list: SessionState[], machines: Machine[]) {
-    const wanted = new Map(list.filter((s) => s.card && s.alert).map((s) => [s.sid, s]))
-    for (const sid of this.cards.keys()) if (!wanted.has(sid)) this.leave(sid)
-    for (const [sid, s] of wanted) {
-      const key = JSON.stringify(s.alert), old = this.cards.get(sid)
-      const machine = machines.length > 1 || s.alert!.subtype === 'trust' ? machines.find((m) => m.id === (s.at ?? '')) : undefined
-      if (old?.key === key) { light(old.dot, s); mark(old, s, machine); continue }
-      this.remove(sid)
-      const dot = lamp(s), from = el('div', 'from'), card: Card = { key, el: this.build(s, dot, from), dot, from, shown: '-' }
-      mark(card, s, machine)
-      this.cards.set(sid, card)
+  sync(list: SessionState[], machines: Machine[], doors: Door[] = []) {
+    const wanted = pick(list, machines, doors, (id) => !!this.cards.get(id)?.el.querySelector('input'))
+    const ids = new Set(wanted.map((w) => w.id))
+    for (const id of this.cards.keys()) if (!ids.has(id)) this.leave(id)
+    for (const w of wanted) {
+      const s = 'session' in w ? w.session : undefined, at = 'door' in w ? w.door.at : (w.session.at ?? '')
+      const key = JSON.stringify('door' in w ? w.door : w.session.alert), old = this.cards.get(w.id)
+      const machine = machines.length > 1 || s?.alert!.subtype === 'trust' ? machines.find((m) => m.id === at) : undefined
+      const look = s?.look ?? machine?.look ?? 0
+      if (old?.key === key) { if (s) light(old.dot!, s); mark(old, look, machine); continue }
+      const from = el('div', 'from'), dot = s && lamp(s)
+      const card: Card = { key, el: 'door' in w ? doorCard(w.door, from, (yes) => this.onDoor(w.door.n, yes)) : this.build(w.session, dot!, from), dot, from, shown: '-' }
+      mark(card, look, machine)
+      this.remove(w.id)
+      this.cards.set(w.id, card)
       this.host.append(card.el)
-      if (s.alert!.kind === 'done' && s.role !== 'secretary') this.expire(sid, card)
+      if (s?.alert!.kind === 'done' && s.role !== 'secretary') this.expire(w.id, card)
     }
   }
 

@@ -114,7 +114,14 @@ EOF2
 # 冒充的服务器，家目录是临时的，装 deck 不会碰到真的
 if [[ " ${PARTS[*]} " = *" places "* ]]; then
   mkdir -p "$PLACES/home/项目"
-  touch "$PLACES/home/.zshrc" # 没有它 zsh 会先开新用户向导
+  # 那头也有个假 claude，给秘书派活用。没有 .zshrc 的话 zsh 会先开新用户向导
+  for rc in .zshrc .bash_profile .profile; do echo "PATH=$PLACES/home/bin:\$PATH; export PATH" > "$PLACES/home/$rc"; done
+  mkdir -p "$PLACES"/{home/bin,secretary/config}
+  cp "$OLDPWD/wsl/testdata/claude.sh" "$PLACES/home/bin/claude"
+  cp "$OLDPWD/wsl/testdata/claude.sh" "$PLACES/secretary/claude"
+  git init -q "$PLACES/home/shop/api"
+  echo '{"projects":{"'"$PLACES"'/home/shop/api":{"hasTrustDialogAccepted":true}}}' > "$PLACES/home/.claude.json"
+  echo '{"projects":{"'"$PLACES"'/secretary/home":{"hasTrustDialogAccepted":true}}}' > "$PLACES/secretary/config/.claude.json"
   KEEP=/tmp/deck-$(id -u); [ ! -e "$KEEP" ] || KEEP=
   "$BRIDGE-sshtest" "$PLACES/home" "密码 1" > "$PLACES/port" & SSHD=$!
 fi

@@ -12,6 +12,9 @@ export interface SessionState { sid: number; role?: Role; ws: string; cwd: strin
 /** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
 export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
 
+/** 秘书要用的服务器没连着，在等用户点连接。what 是要在那台上干什么，text 是点过以后没连上的原因 */
+export interface Door { n: number; at: string; what: string[]; text?: string }
+
 /** attach 的回应：从 at 到现在错过的输出。reset 表示接不上了，d 是从头画一遍要的，按 cols×rows 画 */
 export interface Missed { d: string; at: number; cols: number; rows: number; reset: boolean }
 
@@ -40,7 +43,7 @@ export interface Events {
   shell: { selftest: string; started: number; current: string; workspace: string; agents: boolean; previewWidth: number; open?: At<{ path: string }>[] | null }
   /** current 是那台上次的当前工作台 */
   workspaces: At<{ list: string[]; current?: string }>
-  state: { sessions: SessionState[]; machines: Machine[]; current: string; bar: boolean; /** 秘书开着没有；why 是没起来的原因 */ secretary?: { on: boolean; why: string } }
+  state: { sessions: SessionState[]; machines: Machine[]; current: string; bar: boolean; /** 秘书开着没有；why 是没起来的原因 */ secretary?: { on: boolean; why: string }; doors?: Door[] }
   /** keep：断线后终端还在那头跑，sessions 是还开着的；fresh：那头是新起的，以前的终端都不在了 */
   ready: At<{ home: string; distro: string; keep?: boolean; fresh?: boolean; sessions?: Kept[] | null }>
   open: At<{ path: string }>
