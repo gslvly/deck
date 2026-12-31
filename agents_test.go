@@ -7,7 +7,7 @@ import (
 
 func TestIsAgent(t *testing.T) {
 	for fg, want := range map[string]bool{
-		"claude": true, "Codex": true, "codex-linux-x64": true, "claude_dev": true, "cursor-agent": true,
+		"claude": true, "Codex": true, "codex-linux-x64": true, "claude_dev": true, "cursor-agent": true, "agy": true, "agy-ram": true,
 		"": false, "bash": false, "vim": false, "ampere": false, "cursor": false,
 	} {
 		if isAgent(fg) != want {

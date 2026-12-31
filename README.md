@@ -10,7 +10,7 @@
 
 - 每个项目文件夹是一个工作台，有自己的目录树和终端标签，下次打开还在。
 - 侧栏可以切到「智能体」，按工作台列出正在开着的智能体和它们的状态。
-- 认得 Claude Code、Codex、Aider、Goose、OpenCode、Gemini、Amp、Copilot 和 Cursor Agent。
+- 认得 Claude Code、Codex、Aider、Goose、OpenCode、Gemini、Antigravity（`agy`）、Amp、Copilot 和 Cursor Agent。
 
 **不用守着终端等**
 

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -117,6 +118,8 @@ var (
 	versionCommRe = regexp.MustCompile(`^\d+\.\d+`)
 )
 
+// prettyCmd 把前台程序换成用户认得的名字，不用换时返回空。
+// shell 在跑脚本时用脚本的名字：智能体外面包一层脚本，前台进程组的头是 bash，不这么做就认不出来。
 func prettyCmd(comm string, argv []string) string {
 	if len(argv) == 0 {
 		return ""
@@ -135,6 +138,9 @@ func prettyCmd(comm string, argv []string) string {
 			return filepath.Base(pkg)
 		}
 		return filepath.Base(script)
+	}
+	if slices.Contains(plainShells, first) && len(argv) > 1 && !strings.HasPrefix(argv[1], "-") {
+		return filepath.Base(argv[1])
 	}
 	if versionCommRe.MatchString(comm) || comm == "MainThread" {
 		if strings.Contains(argv[0], "/claude/versions/") {

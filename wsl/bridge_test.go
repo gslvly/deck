@@ -351,6 +351,10 @@ func TestPrettyCmd(t *testing.T) {
 		{"2.1.347", []string{"/home/edy/.local/share/claude/versions/2.1.347"}, "claude"},
 		{"MainThread", []string{"/usr/bin/claude"}, "claude"},
 		{"sleep", []string{"sleep", "30"}, ""},
+		{"bash", []string{"bash", "/Users/gs/.local/bin/agy-ram", "--conversation=1"}, "agy-ram"},
+		{"bash", []string{"bash", "-c", "sleep 1"}, ""},
+		{"zsh", []string{"/bin/zsh", "-l"}, ""},
+		{"zsh", []string{"-zsh"}, ""},
 	}
 	for _, tc := range cases {
 		if got := prettyCmd(tc.comm, tc.argv); got != tc.want {

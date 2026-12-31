@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,4 +251,11 @@ func TestInfoTellsWhetherProgramIsWorking(t *testing.T) {
 	until("里面又开了个 bash，停在提示符上", func(i aliveInfoItem) bool { return i.Busy && i.Fg != nil && *i.Fg == "bash" && i.Keys })
 	run("bash -c 'sleep 0.5; true'")
 	until("bash 在跑脚本", func(i aliveInfoItem) bool { return i.Fg != nil && *i.Fg == "bash" && !i.Keys })
+
+	wrapper := filepath.Join(t.TempDir(), "agy-ram")
+	if err := os.WriteFile(wrapper, []byte("#!/usr/bin/env bash\nsleep 0.5\ntrue\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(wrapper)
+	until("外面包了一层脚本，用脚本的名字", func(i aliveInfoItem) bool { return i.Busy && i.Fg != nil && *i.Fg == "agy-ram" })
 }
