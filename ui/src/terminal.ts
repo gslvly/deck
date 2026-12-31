@@ -5,6 +5,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { Missed } from './bridge'
+import { macTyping } from './mac-typing'
 import { command, MAC, tabCommand } from './platform'
 import { sweepTyped } from './typed-rest'
 
@@ -35,6 +36,7 @@ export class TerminalView {
     this.term.unicode.activeVersion = '11'
     this.term.open(this.el)
     const clearTyped = sweepTyped(this.term.textarea!)
+    if (MAC) macTyping(this.el, this.term.textarea!, (d) => this.term.input(d), clearTyped)
     this.useWebgl()
     this.term.attachCustomKeyEventHandler((e) => this.key(e))
     this.term.onData((d) => { if (!this.replaying) onInput(d) })

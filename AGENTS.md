@@ -38,6 +38,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 两台机器之间由 `ferry.go` 把两头的 `tar` 直接接起来，不在 Windows 盘上落地，不然权限、链接会丢。中间过一遍 `relay`，名字不对的拦下。
   - 正在传的都登记在 `jobs.go`，侧栏底下（`ui/src/jobs.ts`）显示进度，能停。
 - 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
+- 输入法打的字，xterm 弄错的在外面补：`typed-rest.ts` 清掉框里剩下的，`mac-typing.ts` 管 Mac 上先到的字和拼音里的空格。升级 xterm 时看一眼上游修好没有，修好了就删。
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。
