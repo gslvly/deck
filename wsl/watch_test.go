@@ -167,6 +167,39 @@ func TestDirWatcherSymlinkRetarget(t *testing.T) {
 	waitPaths(t, told, 2*time.Second, link)
 }
 
+// 没展开的软链接也列在目录里：删掉、重新建、指向的东西不存在，都要刷新它所在的目录。
+func TestDirWatcherSymlinkItself(t *testing.T) {
+	root, target := t.TempDir(), t.TempDir()
+	link := filepath.Join(root, "cur")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan string, 16)
+	w, err := newDirWatcher(30*time.Millisecond, func(p string) { told <- p })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if !w.Watch(root) {
+		t.Fatal("watch 失败")
+	}
+	for _, step := range []func() error{
+		func() error { return os.Remove(link) },
+		func() error { return os.Symlink(filepath.Join(root, "没有"), link) },
+		func() error { return os.Remove(link) },
+		func() error { return os.Symlink(target, link) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+		waitPaths(t, told, 2*time.Second, root)
+		time.Sleep(80 * time.Millisecond) // 等这一步的通知都到齐，不算到下一步头上
+		for len(told) > 0 {
+			<-told
+		}
+	}
+}
+
 // 文件夹改名时，里面盯着的子目录也换到新路径；之后取消老路径，不能把新的一起取消。
 func TestDirWatcherRenamedAbove(t *testing.T) {
 	root := t.TempDir()

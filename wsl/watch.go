@@ -17,6 +17,7 @@ import (
 type dirWatcher struct {
 	mu       sync.Mutex
 	fsw      *fsnotify.Watcher
+	names    *nameWatch                     // 补 fsnotify 在 macOS 上漏掉的
 	entries  map[string]*watchEntry         // 虚拟路径 -> 登记项
 	byReal   map[string]map[string]struct{} // 真实路径 -> 正在共用它的虚拟路径
 	debounce time.Duration
@@ -46,6 +47,10 @@ func newDirWatcher(debounce time.Duration, onChange func(dir string)) (*dirWatch
 		debounce: debounce,
 		onChange: onChange,
 		done:     make(chan struct{}),
+	}
+	if w.names, err = newNameWatch(w.namesChanged); err != nil {
+		_ = fsw.Close()
+		return nil, err
 	}
 	go w.loop()
 	return w, nil
@@ -149,7 +154,7 @@ func (w *dirWatcher) Clear() {
 		delete(w.entries, dir)
 	}
 	for real := range w.byReal {
-		_ = w.fsw.Remove(real)
+		w.unhook(real)
 		delete(w.byReal, real)
 	}
 }
@@ -170,6 +175,7 @@ func (w *dirWatcher) Close() {
 	w.byReal = nil
 	w.mu.Unlock()
 
+	w.names.Close()
 	_ = w.fsw.Close()
 	<-w.done
 }
@@ -186,6 +192,7 @@ func (w *dirWatcher) attachRealLocked(dir string, rec *watchEntry, real string) 
 		if err := w.fsw.Add(real); err != nil {
 			return false
 		}
+		w.names.Add(real)
 		vdirs = make(map[string]struct{})
 		w.byReal[real] = vdirs
 	}
@@ -204,9 +211,14 @@ func (w *dirWatcher) detachRealLocked(dir string, rec *watchEntry) {
 		delete(vdirs, dir)
 		if len(vdirs) == 0 {
 			delete(w.byReal, old)
-			_ = w.fsw.Remove(old)
+			w.unhook(old)
 		}
 	}
+}
+
+func (w *dirWatcher) unhook(real string) {
+	_ = w.fsw.Remove(real)
+	w.names.Remove(real)
 }
 
 func (w *dirWatcher) loop() {
@@ -294,7 +306,7 @@ func (w *dirWatcher) handleEvent(ev fsnotify.Event) {
 
 // dropRealLocked 摘掉一个已经不在原处的真实目录，登记留着，等它重建。
 func (w *dirWatcher) dropRealLocked(real string, vdirs map[string]struct{}) {
-	_ = w.fsw.Remove(real)
+	w.unhook(real)
 	delete(w.byReal, real)
 	for vdir := range vdirs {
 		if rec, ok := w.entries[vdir]; ok {
@@ -338,6 +350,33 @@ func (w *dirWatcher) recheckCandidatesLocked(name, parent string, op fsnotify.Op
 			w.detachRealLocked(cand, rec)
 		}
 		w.scheduleLocked(cand, rec)
+	}
+}
+
+// namesChanged：真实目录 real 里多了、少了或换了名字，但不知道是哪个。
+// 刷新它，再看里面登记着的目录是不是还指着原来的地方。
+func (w *dirWatcher) namesChanged(real string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	w.scheduleRealLocked(real)
+	for vdir, rec := range w.entries {
+		parent := filepath.Dir(vdir)
+		if _, ok := w.byReal[real][parent]; !ok && parent != real || parent == vdir {
+			continue
+		}
+		now, valid := resolveRealDir(vdir)
+		switch {
+		case valid && rec.real != now:
+			_ = w.attachRealLocked(vdir, rec, now)
+		case !valid && rec.real != "":
+			w.detachRealLocked(vdir, rec)
+		default:
+			continue
+		}
+		w.scheduleLocked(vdir, rec)
 	}
 }
 

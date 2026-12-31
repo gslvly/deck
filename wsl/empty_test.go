@@ -71,9 +71,10 @@ func TestEmptyMeansNothingLeft(t *testing.T) {
 	send("q")
 	want("脚本也退了", true, idle)
 
-	send("(sleep 300 &)\r") // 开它的已经退了，也还在这个终端里
+	pidFile := filepath.Join(dir, "pid")
+	send("(sleep 300 & echo $! > " + pidFile + ")\r") // 开它的已经退了，也还在这个终端里
 	want("后台还有程序", false, idle)
-	send("pkill -s $$ sleep\r")
+	send("kill $(cat " + pidFile + ")\r") // macOS 的 pkill 没有 -s
 	want("后台的结束了", true, idle)
 
 	send("bash --norc --noprofile\r")
