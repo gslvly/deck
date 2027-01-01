@@ -20,29 +20,33 @@ type relayed struct {
 	in    io.WriteCloser
 	out   *bufio.Reader
 	cmd   *exec.Cmd
+	line  string // 它说的第一行
 	ready struct {
 		PID      int
 		Run      string
+		Build    string
 		Sessions []keptSession
 	}
 }
 
-func relay(dir, home string) (*relayed, error) {
+func relay(dir, home string) (*relayed, error) { return relayAs("", dir, home) }
+
+// relayAs 冒充第 build 份 deck 来连。
+func relayAs(build, dir, home string, flags ...string) (*relayed, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	r := &relayed{cmd: exec.Command(exe, "bridge", "--keep="+dir)}
-	r.cmd.Env = append(os.Environ(), "HOME="+home)
+	r := &relayed{cmd: exec.Command(exe, append([]string{"bridge", "--keep=" + dir}, flags...)...)}
+	r.cmd.Env = append(os.Environ(), "HOME="+home, "DECK_TEST_BUILD="+build)
 	r.in, _ = r.cmd.StdinPipe()
 	out, _ := r.cmd.StdoutPipe()
 	r.out = bufio.NewReader(out)
 	if err := r.cmd.Start(); err != nil {
 		return nil, err
 	}
-	line, err := r.out.ReadString('\n')
-	if err == nil {
-		err = json.Unmarshal([]byte(strings.TrimPrefix(line, frameMark)), &r.ready)
+	if r.line, err = r.out.ReadString('\n'); err == nil && strings.Contains(r.line, `"t":"ready"`) {
+		err = json.Unmarshal([]byte(strings.TrimPrefix(r.line, frameMark)), &r.ready)
 	}
 	return r, err
 }
@@ -167,7 +171,7 @@ func TestJoinRetriesWhenKeeperIsLeaving(t *testing.T) {
 		starts++
 		says := ""
 		if starts == 2 {
-			says = "hi"
+			says = "hi\n"
 		}
 		l, err := net.FileListener(ln)
 		if err != nil {
@@ -183,9 +187,9 @@ func TestJoinRetriesWhenKeeperIsLeaving(t *testing.T) {
 		}()
 		return nil
 	}
-	conn, hello, err := joinKeeper(dir, start)
-	if err != nil || string(hello) != "hi" || starts != 2 {
-		t.Fatalf("%q %d %v", hello, starts, err)
+	conn, err := joinKeeper(dir, start)
+	if err != nil || string(conn.hello) != "hi\n" || starts != 2 {
+		t.Fatalf("%+v %d %v", conn, starts, err)
 	}
 	_ = conn.Close()
 	time.Sleep(10 * time.Millisecond)

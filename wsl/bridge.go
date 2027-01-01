@@ -40,6 +40,7 @@ type bridgeConfig struct {
 type Bridge struct {
 	cfg     bridgeConfig
 	run     string // 这次运行的编号，常驻时才有
+	build   string // 跑着的是哪一份 deck，常驻时才有，见 upgrade.go
 	events  outlet
 	watcher *dirWatcher
 	signals *signalServer
@@ -58,12 +59,15 @@ type Bridge struct {
 
 func runBridge(args []string) error {
 	var socketFlag, trashDir, keepDir, serveDir, claude, claudeConfig, secretaryDir string
+	upgrade := false
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--keep":
 			keepDir = defaultKeepDir()
 		case strings.HasPrefix(args[i], "--keep="):
 			keepDir = strings.TrimPrefix(args[i], "--keep=")
+		case args[i] == "--upgrade":
+			upgrade = true
 		case strings.HasPrefix(args[i], serveFlag):
 			serveDir = strings.TrimPrefix(args[i], serveFlag)
 		case args[i] == "--socket" && i+1 < len(args):
@@ -85,7 +89,7 @@ func runBridge(args []string) error {
 	case serveDir != "":
 		return runServe(serveDir, trashDir)
 	case keepDir != "":
-		return runRelay(keepDir, trashDir, os.Stdin, os.Stdout)
+		return runRelay(keepDir, trashDir, upgrade, os.Stdin, os.Stdout)
 	}
 	if socketFlag == "" {
 		socketFlag = strings.TrimSpace(os.Getenv("DECK_SOCKET"))
@@ -143,7 +147,7 @@ func newBridge(cfg bridgeConfig) (*Bridge, error) {
 
 	b := &Bridge{cfg: cfg, trash: Trash{cfg.Home, cfg.TrashDir}, changed: make(chan struct{}, 1)}
 	if cfg.Keep {
-		b.run = newRunID()
+		b.run, b.build = newRunID(), ownBuild()
 	} else {
 		b.events.to = NewSender(cfg.Stdout, func(error) {
 			b.stop()
@@ -298,7 +302,7 @@ func (b *Bridge) ready() readyEvent {
 	}
 	if b.cfg.Keep {
 		kept := b.ptys.Kept()
-		e.Keep, e.Run, e.Sessions, e.Ended, e.Crew = true, b.run, &kept, b.ended.List(), crewVersion
+		e.Keep, e.Run, e.Sessions, e.Ended, e.Build = true, b.run, &kept, b.ended.List(), b.build
 	}
 	return e
 }

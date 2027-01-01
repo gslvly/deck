@@ -23,9 +23,10 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 主机公钥没认过或变了就不登录，由用户在连接窗口里确认，不能悄悄放行。
   - `sshtest/` 是测试用的服务器，家目录是临时的，单测和 `verify.sh places` 都用它。
   - 本机起不来程序就退出；服务器起不来只在它那一组里说，不能挡住窗口出现，也不能让程序退出。
-  - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `keep.go` 等），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
+  - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `serve.go`、`relay.go`），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
   - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候终端的自动应答不能发出去。
-  - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
+  - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就覆盖重装。
+  - 常驻进程也要是同一份（`wsl/upgrade.go`）：不是的话，里面空着就直接换；还有终端就不接（`stale`），由用户点「升级」，确认后结束旧的换上新的。所以外壳**不用兼容旧版的 `deck`**，别加迁就它的代码。
   - 传文件（`courier.go`、`tarball.go`）用另一条连接跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
 - 目录树里哪些被 git 忽略由 `wsl/ignore.go` 直接问 `git check-ignore`，不自己解析规则；问不到就不标。最暗的只给它们，点开头的只淡一点。
 - 目录有没有变由 `wsl/watch.go` 盯。fsnotify 在 macOS 上不报软链接自己被删、改指向，由 `names_darwin.go` 补；升级 fsnotify 时看一眼修好没有，修好了就删。

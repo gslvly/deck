@@ -203,11 +203,8 @@ func (e *Errands) machine(at string) (*Machine, error) {
 			return nil, errors.New("有几台都叫「" + at + "」，--at 写 ls 里括号中的地址")
 		}
 	}
-	switch {
-	case m == here && !m.connected():
+	if m == here && !m.connected() {
 		return nil, errors.New("本机的后台没连着，请用户点「重新连接」")
-	case m.online() && !m.link.Hires():
-		return nil, errors.New(m.About().Label + " 上还常驻着旧版的 deck，派不了活。请用户把那台上开着的终端都关掉，断开再连一次，就会换成新的")
 	}
 	return m, nil
 }

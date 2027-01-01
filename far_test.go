@@ -364,7 +364,7 @@ func TestFarForgery(t *testing.T) {
 	}
 
 	// 连上时报来的：编号落到本机那段的、冒充秘书的，都不收
-	far.fromBridge([]byte(fmt.Sprintf(`{"t":"ready","keep":true,"run":"x","crew":1,"t":"open","path":"/坏","sessions":[
+	far.fromBridge([]byte(fmt.Sprintf(`{"t":"ready","keep":true,"run":"x","t":"open","path":"/坏","sessions":[
 		{"sid":%d,"ws":"/w","cwd":"/w","alerts":[{"n":1,"kind":"approval","tool":"Bash","detail":"ls"}]},
 		{"sid":7,"ws":"deck:secretary","cwd":"/w","role":"secretary","alerts":[]},
 		{"sid":8,"ws":"/w","cwd":"/w","role":"secretary","alerts":[]}]}`, local-sidStride)))

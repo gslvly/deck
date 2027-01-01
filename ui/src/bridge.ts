@@ -10,7 +10,7 @@ export type Role = 'secretary' | 'worker'
 export interface SessionState { sid: number; role?: Role; ws: string; cwd: string; fg: string; title: string; /** 开着程序 */ busy: boolean; agent: boolean; /** 真的在运行：智能体打开着没干活不算 */ run: boolean; /** 有一阵没动静了 */ quiet: boolean; /** 空终端：停在提示符上，里面什么都没剩，也没有事找人 */ empty: boolean; alert?: Alert; card: boolean; /** 在哪台机器上 */ at: string; /** 那台机器的外观编号 */ look: number; /** 卡片上写给它的话，还有几句没交过去 */ held?: number }
 
 /** 一台机器。id 是空的就是本机。joining：正在连、在装 deck、在自动重连；off：不会自己好了，要用户点重连；paused：用户没让它连着。text 是没连上时给人看的说明 */
-export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
+export interface Machine { id: string; label: string; kind: string; look: number; state: 'on' | 'joining' | 'off' | 'paused'; text: string; /** 那头跑着的是旧版，等用户点升级。这时 state 是 off */ stale: boolean; /** 有可以撤销的文件操作 */ undo: boolean; folded: boolean }
 
 /** 秘书要用的服务器没连着，在等用户点连接。what 是要在那台上干什么，text 是点过以后没连上的原因 */
 export interface Door { n: number; at: string; what: string[]; text?: string }

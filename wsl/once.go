@@ -7,9 +7,6 @@ import (
 
 // 连接断在半路时，外壳不知道刚才那句送到没有。它连回来后拿同一个编号再说一遍，这里认得出，不会开两个工人、交两遍话。
 
-// crewVersion 写在 ready 里。以前的 deck 还常驻在服务器上时没有它，外壳就知道派不了活。
-const crewVersion = 1
-
 // hireBook 记着哪次 hire 开了哪个终端。
 type hireBook struct {
 	mu   sync.Mutex

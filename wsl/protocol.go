@@ -73,7 +73,7 @@ type readyEvent struct {
 	Run      string         `json:"run,omitempty"`      // 换了一次运行，以前的会话就都没了
 	Sessions *[]keptSession `json:"sessions,omitempty"` // 还开着的，按编号排
 	Ended    []endedWorker  `json:"ended,omitempty"`    // 已经结束、外壳还没说收到的工人
-	Crew     int            `json:"crew,omitempty"`     // 会不会开工人，见 crewVersion
+	Build    string         `json:"build,omitempty"`    // 跑着的是哪一份 deck，转接端靠它看要不要换
 }
 
 // keptSession 是常驻进程里还开着的一个会话。

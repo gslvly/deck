@@ -152,7 +152,7 @@ function wire(s: Station) {
   for (const h of s.heads) {
     h.onToggle = () => fleet.fold(s, !s.folded)
     h.onAdd = () => adder.open(target(s))
-    h.onRetry = () => reconnect(s)
+    h.onRetry = () => (s.machine.stale ? void upgrade(s) : reconnect(s))
     h.onPower = () => (paused(s) ? reconnect(s) : pause(s))
     h.onMenu = (e) => ops.openHead(headMenu(s), e, h.el)
   }
@@ -160,10 +160,15 @@ function wire(s: Station) {
 
 const paused = (s: Station) => s.machine.state === 'paused'
 const reconnect = (s: Station) => bridge.send('shell:reconnect', { at: s.id })
+/** 服务器上跑着的是旧版：说清楚会结束什么，点了才换 */
+async function upgrade(s: Station) {
+  const { label, text } = s.machine
+  if (await ask({ title: `要升级 ${label} 上的 deck 吗？`, detail: text, yes: '升级', danger: true })) bridge.send('shell:upgrade', { at: s.id })
+}
 /** 断开，还列在侧栏里。终端留在那头跑 */
 const pause = (s: Station) => bridge.send('shell:pause', { at: s.id })
 const headMenu = (s: Station): MenuItem[][] => [
-  [s.on ? ['add', '添加工作台', () => adder.open(target(s))] : paused(s) ? ['power', '连接', () => reconnect(s)] : ['retry', '重新连接', () => reconnect(s)]],
+  [s.on ? ['add', '添加工作台', () => adder.open(target(s))] : paused(s) ? ['power', '连接', () => reconnect(s)] : s.machine.stale ? ['retry', '升级', () => void upgrade(s)] : ['retry', '重新连接', () => reconnect(s)]],
   s.id ? [
     ...(places.editable(s.id) ? [['edit', '编辑', () => void places.edit(s.id)] as MenuItem] : [['render', '换外观', () => void places.restyle(s.id)] as MenuItem]),
     ...(s.on || s.machine.state === 'joining' ? [['power', '断开', () => pause(s)] as MenuItem] : []),
@@ -199,13 +204,15 @@ function refresh() {
   // 断线条只说正在用的那台，别的看组头。第一次在连的、用户没让连的，空着的屏上会说
   offline.hidden = !bridge.down && (machine.state === 'on' || (machine.state === 'joining' && !current.booted) || (paused(current) && sessions.empty))
   offline.querySelector('span')!.textContent = bridge.down ? '界面和后台的连接断了，正在自动重连。终端还在跑，这时打的字接上后会补发。' : lost(current)
-  offline.querySelector('button')!.hidden = bridge.down
+  const again = offline.querySelector('button')!
+  again.hidden = bridge.down
+  again.textContent = machine.stale ? '升级' : '重新连接'
   places.mark()
   dress()
   if (!sessions.empty || (!current.booted && (current.on || !current.id))) empty.hide()
   else if (machine.state === 'joining') empty.show((!current.booted && machine.text) || `正在连接 ${machine.label}`)
   else if (paused(current)) empty.show(`没有连接 ${machine.label}`, '连接', 'power')
-  else if (machine.state === 'off') empty.show(`没连上 ${machine.label}`)
+  else if (machine.state === 'off') empty.show(machine.stale ? `${machine.label} 上的 deck 要升级` : `没连上 ${machine.label}`)
   else if (watching()) empty.show(assistant.on ? '正在打开秘书' : assistant.why ? `秘书没开起来：${assistant.why}` : '秘书没开着，再打开会接着聊', assistant.on ? '' : '打开')
   else if (sessions.workspace) empty.show('这个工作台里没有打开的终端', '新终端')
   else empty.show(`${alone ? '' : `${machine.label} 上`}还没有工作台，先添加一个文件夹`, '添加工作台')
@@ -285,5 +292,5 @@ bridge.on('tell', ({ title, text }) => void tell(title, text))
 bridge.onDown = refresh
 const entrance = new Entrance($('body'), () => titleBar.sweep(), () => bridge.send('shell:painted'))
 bridge.on('enter', () => entrance.play())
-offline.querySelector('button')!.onclick = () => reconnect(fleet.current)
+offline.querySelector('button')!.onclick = () => { const s = fleet.current; if (s.machine.stale) void upgrade(s); else reconnect(s) }
 fleet.current.sessions.render()

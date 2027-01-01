@@ -149,6 +149,9 @@ func (d *Doors) State() []doorState {
 		s := doorState{N: x.n, At: x.at, What: slices.Clone(x.what)}
 		if x.pressed || state == stateOff || state == stateJoining {
 			s.Text = strings.TrimSpace(text)
+			if m.link.Outdated() { // 卡片上只能连，升级要去主窗口点
+				s.Text += "请到 Deck 主窗口里点「升级」。"
+			}
 		}
 		out = append(out, s)
 	}

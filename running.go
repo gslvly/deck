@@ -30,7 +30,6 @@ func (x *Session) running() bool {
 }
 
 // vacant 看会话是不是空终端，右下角入口的列表不列它。有事找人、还算在运行的照样列，不然数目和小条上说的对不上。
-// 服务器上还在跑旧版 deck 的不会报 Empty，就一直列着。
 func (x *Session) vacant() bool {
 	return x.Empty && x.Role == "" && x.Alert == nil && !x.running()
 }

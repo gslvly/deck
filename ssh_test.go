@@ -71,7 +71,7 @@ func TestBundleInstall(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	s := here{home}
 	connect := func() string {
-		out, _ := output(s, connectScript(b), nil)
+		out, _ := output(s, connectScript(b, false), nil)
 		return out
 	}
 	install := func() error {
@@ -87,6 +87,9 @@ func TestBundleInstall(t *testing.T) {
 	}
 	if got := connect(); got != "bridge --keep\n" {
 		t.Fatalf("%q", got)
+	}
+	if got, _ := output(s, connectScript(b, true), nil); got != "bridge --keep --upgrade\n" {
+		t.Fatalf("点了升级：%q", got)
 	}
 	installed := filepath.Join(home, ".local/bin/deck")
 	write(installed, "#!/bin/sh\n# 旧的\necho Claude Code\n")

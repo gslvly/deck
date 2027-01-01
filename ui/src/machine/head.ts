@@ -39,7 +39,7 @@ export class MachineHead {
   }
 
   show({ machine, sessions, current, folded }: HeadInfo) {
-    const { label, kind, look, state, text } = machine, waiting = urgent(sessions), busy = sessions.some((s) => s.run && !s.quiet)
+    const { label, kind, look, state, text, stale } = machine, waiting = urgent(sessions), busy = sessions.some((s) => s.run && !s.quiet)
     setLook(this.el, look)
     this.el.dataset.state = state
     this.el.classList.toggle('current', current)
@@ -47,7 +47,7 @@ export class MachineHead {
     this.go.ariaExpanded = String(!folded)
     this.go.title = text || `${label}（${kind}）`
     if (this.name.textContent !== label) this.name.textContent = label
-    const note = NOTES[state] ?? kind
+    const note = stale ? '要升级' : NOTES[state] ?? kind
     if (this.note.textContent !== note) this.note.textContent = note
     // 折叠着看不见里面的灯，有事就挂在组头上
     const dot = `dot ${folded && state === 'on' ? waiting : ''}`.trim()
@@ -56,6 +56,7 @@ export class MachineHead {
     this.add.hidden = state !== 'on'
     this.add.title = this.add.ariaLabel = `在 ${label} 上添加工作台`
     this.retry.hidden = state !== 'off'
+    this.retry.title = this.retry.ariaLabel = stale ? `升级 ${label} 上的 deck` : '重新连接'
     this.power.hidden = !machine.id || state === 'off' // 本机没有开关；没连上的给「重新连接」
     this.power.title = this.power.ariaLabel = state === 'paused' ? `连接 ${label}` : `断开 ${label}，终端留在上面跑`
     this.banner.show({ look, state, busy })

@@ -31,12 +31,13 @@ type Link struct {
 	up        bool           // 这一次连接收到过 ready
 	keep      bool           // 断开后终端还在那头跑着
 	run       string         // 那头常驻进程的编号，变了就是以前的终端都没了
-	crew      int            // 那头会不会开工人，见 wsl/once.go
 	seen      int            // 收到过的最后一条提醒
 	doomed    map[int]bool   // 要结束的终端，等那头确认
 	need      string         // 那头缺哪种架构的 deck
 	installed bool           // 已经装过一次，还说缺就不再装
 	taken     bool           // 被别的窗口接走了
+	stale     string         // 那头常驻的是旧版、里面还有终端，给人看的说明
+	upgrading bool           // 用户点了升级，连的时候结束旧的，直到连上
 	offline   []byte         // 断着的时候页面要显示的，页面后连上时补发
 	text      string         // 断着的说明
 	joining   bool           // 还没连上，但是会自己接着连；不是的话要用户点「重新连接」
@@ -140,6 +141,7 @@ func (l *Link) Pause() {
 	if !l.paused {
 		l.paused, l.up = true, false
 		l.leaving = l.Hang()
+		l.stale, l.upgrading = "", false
 		l.record(pausedText(l.host, l.keep), false)
 	}
 	l.mu.Unlock()
@@ -156,6 +158,9 @@ func (l *Link) Paused() bool {
 func (l *Link) dial() {
 	l.mu.Lock()
 	stop := l.closed || l.paused
+	if !stop {
+		l.stale = ""
+	}
 	l.mu.Unlock()
 	if stop {
 		return
@@ -175,7 +180,6 @@ func (l *Link) Ready(line []byte) (page []byte, back homecoming, unseen bool) {
 		Run      string
 		Sessions []kept
 		Ended    []endedWorker
-		Crew     int
 	}
 	hello := map[string]any{}
 	if json.Unmarshal(line, &r) != nil || json.Unmarshal(line, &hello) != nil {
@@ -183,15 +187,16 @@ func (l *Link) Ready(line []byte) (page []byte, back homecoming, unseen bool) {
 	}
 	hello["t"] = "ready"
 	delete(hello, "ended")
-	delete(hello, "crew")
+	delete(hello, "build")
 	l.redial.Reset()
 	l.mu.Lock()
 	fresh := l.run != "" && l.run != r.Run
 	if l.run != r.Run {
 		l.seen, l.doomed = 0, map[int]bool{}
 	}
-	l.hello, l.up, l.keep, l.run, l.crew = hello, true, r.Keep, r.Run, r.Crew
+	l.hello, l.up, l.keep, l.run = hello, true, r.Keep, r.Run
 	l.need, l.installed, l.taken, l.offline = "", false, false, nil
+	l.stale, l.upgrading = "", false
 	list := slices.DeleteFunc(r.Sessions, func(k kept) bool { return l.doomed[k.Sid] || !far(k) })
 	for i := range list {
 		if list[i].Role != roleWorker { // 秘书只在本机
@@ -220,13 +225,6 @@ func (l *Link) Run() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.run
-}
-
-// Hires 报告那头会不会开工人：旧版的 deck 常驻在那里没退的话，还不会。
-func (l *Link) Hires() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.host == "" || l.crew > 0
 }
 
 // restore 补上断开时错过的提醒；断开时已经有结果的审批去掉。
@@ -318,6 +316,27 @@ func (l *Link) Need(arch string) {
 	l.need = arch
 }
 
+// Stale 是那头常驻的还是旧版，里面有 sessions 个终端、ended 个工人的结果没交回。不接上去凑合用，等用户点升级。
+func (l *Link) Stale(sessions, ended int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stale = staleText(l.host, sessions, ended)
+}
+
+// Outdated 报告是不是在等用户点升级。
+func (l *Link) Outdated() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.stale != "" && !l.up && !l.joining && !l.paused
+}
+
+// Upgrading 报告这次去连时，要不要把旧的结束掉。
+func (l *Link) Upgrading() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.upgrading
+}
+
 // Taken 是别的窗口连上了同一台，把这里顶掉了。不能自动重连，不然会互相顶来顶去。
 func (l *Link) Taken() {
 	l.mu.Lock()
@@ -337,6 +356,7 @@ func (l *Link) Lost(reason string) []byte {
 	l.mu.Lock()
 	was, need, installed := l.up, l.need, l.installed
 	l.up, l.need = false, ""
+	stale := l.stale
 	keep, taken, host := l.keep, l.taken, l.host
 	paused, again := l.paused, l.leaving && !l.paused
 	l.leaving = false
@@ -355,6 +375,8 @@ func (l *Link) Lost(reason string) []byte {
 		go l.dial()
 	case taken:
 		text = "别处的 Deck 连上了 " + host + "，这里先断开了，终端还在上面跑着。"
+	case stale != "":
+		text = stale
 	case need != "" && installed:
 		text = "连不上 " + host + "：刚装上的 deck 还是和自带的对不上。"
 	case need != "":
@@ -383,13 +405,22 @@ func (l *Link) install(arch string) {
 }
 
 // Retry 是用户点了「连接」或「重新连接」。已经连着就什么也不做。
-func (l *Link) Retry() {
+func (l *Link) Retry() { l.retry(false) }
+
+// Upgrade 是用户点了「升级」：结束旧的常驻进程和里面的终端，换成新的。没在等升级就不理。
+func (l *Link) Upgrade() {
+	if l.Outdated() {
+		l.retry(true)
+	}
+}
+
+func (l *Link) retry(upgrade bool) {
 	l.mu.Lock()
 	if l.up {
 		l.mu.Unlock()
 		return
 	}
-	l.paused, l.taken, l.installed = false, false, false
+	l.paused, l.taken, l.installed, l.upgrading = false, false, false, upgrade
 	l.record(connecting(l.host), true)
 	leaving := l.leaving
 	l.mu.Unlock()
@@ -411,68 +442,4 @@ func (l *Link) say(text string, joining bool) []byte {
 func (l *Link) record(text string, joining bool) {
 	l.text, l.joining = text, joining
 	l.offline = mustJSON(map[string]any{"t": "bridge-exit", "at": l.ID, "text": text, "kept": l.keep})
-}
-
-func connecting(host string) string {
-	if host == "" {
-		return "正在启动。"
-	}
-	return "正在连接 " + host + "。"
-}
-
-func pausedText(host string, keep bool) string {
-	if keep {
-		return "已断开 " + host + "，终端还在上面跑着。"
-	}
-	return "没有连接 " + host + "。"
-}
-
-func lostText(host, reason string, was, keep bool) string {
-	text := "连不上 " + host + "，"
-	switch {
-	case keep:
-		text = "和 " + host + " 的连接断了，终端还在上面跑着，"
-	case was:
-		text = "和 " + host + " 的连接断了，终端都已结束，"
-	}
-	text += "正在重新连接。"
-	if why := lastLine(reason); why != "" {
-		text += "（" + why + "）"
-	}
-	return text
-}
-
-// 再试也没用的几种，等用户处理好了自己点「重新连接」。一直试登录还可能被服务器封掉。
-// 说明是空的就用原话。
-var hopelessSigns = []struct{ sign, text string }{
-	{"Permission denied", "登录不了。只支持密钥和 ssh-agent，先确认在终端里 ssh 不用输密码就能进去。"},
-	{"Too many authentication", "登录不了，试的密钥太多。在 ~/.ssh/config 里给它写明用哪个密钥。"},
-	{"Host key verification failed", "还没确认过它的主机密钥，或者密钥变了。先在终端里 ssh 一次。"},
-	{"登录不了：", ""}, // 这几句是 Direct 说的
-	{"读不了密钥", ""},
-	{"取不出存着的密码", ""},
-	{"服务器的指纹", ""},
-	{"从 Deck 里移除了", ""},
-	{"服务器上没有", "上面没有 deck，也没有自带适合它的。先自己编译一个放到 ~/.local/bin/deck。"},
-	{"o such file or directory", ""}, // 指定的 deck 不在
-	{"command not found", ""},
-	{"executable file not found", ""}, // 这台电脑上没有 ssh
-	{"bad configuration options", ""},
-}
-
-// hopeless 看是不是再试也没用。只看最后一行，前面可能是无关的警告。
-func hopeless(reason string) bool { return explain(reason) != "" }
-
-func explain(reason string) string {
-	why := lastLine(reason)
-	for _, h := range hopelessSigns {
-		if !strings.Contains(why, h.sign) {
-			continue
-		}
-		if h.text == "" {
-			return why
-		}
-		return h.text
-	}
-	return ""
 }

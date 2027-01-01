@@ -28,11 +28,16 @@ func (s SSH) command(script string) *exec.Cmd {
 func inShell(script string) string { return "exec sh -c " + shQuote(script) }
 
 // connectScript 起那头的 bridge。自带的和那头的不一样时不起，回一条 need 事件，装好再来。
-func connectScript(b *Bundle) string { return b.check() + loginRun(deckPath) }
+// 装好了，常驻着的还是旧的那份、里面又有终端，就回一条 stale；upgrade 是用户点了升级，结束它换成新的。
+func connectScript(b *Bundle, upgrade bool) string { return b.check() + loginRun(deckPath, upgrade) }
 
 // loginRun 经登录 shell 起 bridge，格式化时才找得到 node、gofmt。
-func loginRun(deck string) string {
-	return `exec "${SHELL:-/bin/sh}" -lc ` + shQuote("exec "+deck+" bridge --keep")
+func loginRun(deck string, upgrade bool) string {
+	run := "exec " + deck + " bridge --keep"
+	if upgrade {
+		run += " --upgrade"
+	}
+	return `exec "${SHELL:-/bin/sh}" -lc ` + shQuote(run)
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -29,7 +29,7 @@ export class Station {
   constructor(reach: Reach, { tabs, inbox, terms }: { tabs: TabStrip; inbox: Inbox; terms: HTMLElement }) {
     this.reach = reach
     this.id = reach.line.machine
-    this.machine = { id: this.id, label: this.id, kind: '', look: 0, state: 'joining', text: '', undo: false, folded: false }
+    this.machine = { id: this.id, label: this.id, kind: '', look: 0, state: 'joining', text: '', stale: false, undo: false, folded: false }
     this.sessions = new Sessions(reach.line, inbox, tabs, terms)
   }
   get on() { return this.machine.state === 'on' }

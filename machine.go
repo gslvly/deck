@@ -228,6 +228,12 @@ func (m *Machine) fromBridge(line []byte) {
 			m.link.Need(e.Arch)
 		}
 		return
+	case isEvent(line, "stale"):
+		var e struct{ Sessions, Ended int }
+		if json.Unmarshal(line, &e) == nil {
+			m.link.Stale(e.Sessions, e.Ended)
+		}
+		return
 	case isEvent(line, "taken"):
 		m.link.Taken()
 		return
@@ -348,6 +354,8 @@ func (m *Machine) Handle(r request, line []byte) {
 		}
 	case "shell:reconnect":
 		m.link.Retry()
+	case "shell:upgrade":
+		m.link.Upgrade()
 	case "shell:pause":
 		m.Pause()
 	default:

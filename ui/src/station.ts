@@ -81,7 +81,7 @@ export class Station {
 
   constructor(readonly reach: Reach, places: Places) {
     const id = this.id = reach.line.machine
-    this.machine = { id, label: id, kind: '', look: 0, state: 'joining', text: '', undo: false, folded: false }
+    this.machine = { id, label: id, kind: '', look: 0, state: 'joining', text: '', stale: false, undo: false, folded: false }
     this.folders = new Group(places.trees, id)
     this.agents = new Group(places.agents, id)
     this.sessions = new Sessions(reach.line, places.inbox, places.tabs, places.terms)

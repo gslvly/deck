@@ -173,6 +173,7 @@ type machineState struct {
 	About
 	State  string `json:"state"` // on、joining、off、paused，见 Link.Status
 	Text   string `json:"text"`
+	Stale  bool   `json:"stale"` // 那头常驻的是旧版，等用户点升级
 	Undo   bool   `json:"undo"`
 	Folded bool   `json:"folded"`
 }
@@ -185,7 +186,7 @@ func (h *Hub) state() []byte {
 	for _, m := range h.fleet.List() {
 		about := m.About()
 		state, text := m.link.Status()
-		machines = append(machines, machineState{about, state, text, m.files.CanUndo(), h.fleet.Folded(about.ID)})
+		machines = append(machines, machineState{about, state, text, m.link.Outdated(), m.files.CanUndo(), h.fleet.Folded(about.ID)})
 		for _, s := range m.sessions.List() {
 			held := m.mail.Waiting(s.Sid)
 			s.Sid = m.slot.out(s.Sid)

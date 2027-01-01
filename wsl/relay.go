@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +23,8 @@ const (
 )
 
 // runRelay 是 `deck bridge --keep`：把标准输入输出接到常驻进程上，还没有就起一个。哪头断了都退出，终端留在常驻进程里。
-func runRelay(dir, trash string, in io.Reader, out io.Writer) error {
+// 常驻的是另一份 deck 时不接：里面空着，或者 upgrade（用户点了升级），就换成自己这份；不然说一声就走。
+func runRelay(dir, trash string, upgrade bool, in io.Reader, out io.Writer) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -28,12 +32,30 @@ func runRelay(dir, trash string, in io.Reader, out io.Writer) error {
 	if err := makeKeepDir(dir); err != nil {
 		return err
 	}
-	conn, hello, err := joinKeeper(dir, func(ln *os.File) error { return startKeeper(exe, dir, trash, ln) })
+	start := func(ln *os.File) error { return startKeeper(exe, dir, trash, ln) }
+	conn, err := joinKeeper(dir, start)
 	if err != nil {
 		return err
 	}
+	if old := conn.info(); !old.current() {
+		if !upgrade && !old.idle() {
+			_ = conn.Close()
+			return NewSender(out, nil).Send(staleEvent{"stale", len(old.Sessions), len(old.Ended)})
+		}
+		_ = conn.Close()
+		if err := old.quit(dir); err != nil {
+			return err
+		}
+		if conn, err = joinKeeper(dir, start); err != nil {
+			return err
+		}
+		if !conn.info().current() { // 正好又装了一份，或者别处的 Deck 抢先起了它的
+			_ = conn.Close()
+			return errors.New("服务器上的 deck 正在换")
+		}
+	}
 	defer conn.Close()
-	if _, err := out.Write(hello); err != nil {
+	if _, err := out.Write(conn.hello); err != nil {
 		return nil
 	}
 	done := make(chan struct{}, 2)
@@ -44,28 +66,42 @@ func runRelay(dir, trash string, in io.Reader, out io.Writer) error {
 	return nil
 }
 
-// joinKeeper 连上常驻进程，等它先开口，返回它说的第一段。它可能正好在退出，那就再来一次。
-func joinKeeper(dir string, start func(*os.File) error) (net.Conn, []byte, error) {
+// keeperConn 是连着常驻进程的一条连接，hello 是它的开场白，已经读出来了。
+type keeperConn struct {
+	net.Conn
+	r     *bufio.Reader
+	hello []byte
+}
+
+func (c *keeperConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+func (c *keeperConn) info() (i keeperInfo) {
+	_ = json.Unmarshal(bytes.TrimPrefix(c.hello, []byte(frameMark)), &i)
+	return i
+}
+
+// joinKeeper 连上常驻进程，等它先开口说完一行。它可能正好在退出，那就再来一次。
+func joinKeeper(dir string, start func(*os.File) error) (*keeperConn, error) {
 	var last error
 	for range relayTries {
 		conn, err := dialKeeper(dir, start)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		buf := make([]byte, 64<<10)
+		r := bufio.NewReader(conn)
 		_ = conn.SetReadDeadline(time.Now().Add(helloWithin))
-		n, err := conn.Read(buf)
-		if n > 0 {
+		hello, err := r.ReadBytes('\n')
+		if err == nil {
 			_ = conn.SetReadDeadline(time.Time{})
-			return conn, buf[:n], nil
+			return &keeperConn{conn, r, hello}, nil
 		}
 		_ = conn.Close()
 		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return nil, nil, errors.New("常驻的 deck 没有回应")
+			return nil, errors.New("常驻的 deck 没有回应")
 		}
 		last = err
 	}
-	return nil, nil, fmt.Errorf("常驻的 deck 起不来：%w", last)
+	return nil, fmt.Errorf("常驻的 deck 起不来：%w", last)
 }
 
 func dialKeeper(dir string, start func(*os.File) error) (net.Conn, error) {

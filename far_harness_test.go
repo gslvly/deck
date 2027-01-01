@@ -72,7 +72,7 @@ func (b *branch) wire() {
 	b.t.Cleanup(func() { _ = os.RemoveAll(keep) })
 	var z bytes.Buffer
 	w := gzip.NewWriter(&z)
-	_, _ = fmt.Fprintf(w, "#!/bin/sh\n[ \"$*\" != 'bridge --keep' ] || exec '%s' bridge --keep=%s\nexec '%s' \"$@\"\n", b.bridge, keep, b.bridge)
+	_, _ = fmt.Fprintf(w, "#!/bin/sh\ncase \"$*\" in 'bridge --keep'*) shift 2; exec '%s' bridge --keep=%s \"$@\";; esac\nexec '%s' \"$@\"\n", b.bridge, keep, b.bridge)
 	_ = w.Close()
 	files := fstest.MapFS{"remote/deck-linux-amd64.gz": {Data: z.Bytes()}, "remote/deck-linux-arm64.gz": {Data: z.Bytes()}}
 	settings, servers := b.hub.settings, &Servers{path: filepath.Join(b.home, "conf/servers.json")}

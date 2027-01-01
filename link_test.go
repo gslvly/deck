@@ -109,6 +109,15 @@ func TestLinkGivesUp(t *testing.T) {
 	}
 }
 
+func TestUpgradeStuck(t *testing.T) {
+	_, m, main, _, _ := startKeep(t, "", "")
+	m.bridge.Send([]byte("bye认不出旧的常驻进程（进程号 7），没有动它"))
+	eventually(t, "说明原因", func() bool { return main.has("连不上 edy：认不出旧的常驻进程") })
+	if m.link.redial.wait != 0 {
+		t.Fatal("结束不了就停下，不能一直试")
+	}
+}
+
 func TestLinkTaken(t *testing.T) {
 	_, m, main, _, _ := startKeep(t, `@{"t":"ready","keep":true,"run":"A","sessions":[]}
 @{"t":"taken"}
@@ -134,6 +143,38 @@ func TestLinkInstalls(t *testing.T) {
 	eventually(t, "装完再连", m.connected)
 	if !main.has("正在往 edy 上装 deck") {
 		t.Fatal("没说在装")
+	}
+}
+
+// 那头常驻的是旧版：不接，不自动重连，等用户点升级；点了才带着升级去连，连上就不再带。
+func TestLinkUpgrades(t *testing.T) {
+	h, m, main, _, _ := startKeep(t, `@{"t":"stale","sessions":3,"ended":1}
+`, `@{"t":"ready","keep":true,"run":"B","build":"新","sessions":[]}
+`)
+	m.link.Upgrade()
+	if m.link.Upgrading() {
+		t.Fatal("还没说要升级，不该理")
+	}
+	m.bridge.Send([]byte("bye"))
+	eventually(t, "说明要升级", func() bool {
+		return main.has("edy 上跑着的还是旧版 deck") && main.has("3 个开着的终端、1 个工人没交回的结果")
+	})
+	if state, _ := m.link.Status(); state != stateOff || !m.link.Outdated() || m.link.redial.wait != 0 || m.link.Upgrading() {
+		t.Fatal("该等着用户点", state)
+	}
+	if s := string(h.state()); !strings.Contains(s, `"stale":true`) {
+		t.Fatal("页面不知道要升级", s)
+	}
+	asked := make(chan bool, 1)
+	dial := m.link.Dial
+	m.link.Dial = func() { asked <- m.link.Upgrading(); dial() }
+	h.FromMain([]byte(`{"m":"shell:upgrade","at":"me@edy"}`))
+	if !<-asked {
+		t.Fatal("去连的时候没说要升级")
+	}
+	eventually(t, "换好连上", m.connected)
+	if m.link.Upgrading() || m.link.Outdated() {
+		t.Fatal("已经连上了，以后断线重连不能再结束终端")
 	}
 }
 

@@ -53,6 +53,7 @@ func usage() {
 子命令:
   bridge [--socket <path>]   启动桥接进程（stdin/stdout JSON 协议）
   bridge --keep[=<目录>]     同上，但断开后终端留着，再连上接着用（经 SSH 连接时用）
+  bridge --keep --upgrade    同上，常驻的是另一份 deck 时换掉它，里面的终端会结束
   hook [event]               接收 Claude Code hook stdin 并转发信号到 bridge
   open [dir]                 在 Deck 中打开指定目录（默认当前目录）
   task <命令>                看各个工作台、派工人干活，只有 Deck 里的秘书能用
