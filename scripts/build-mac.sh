@@ -10,7 +10,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 # 最低支持的 macOS，编译、链接和 Info.plist 都用它。Go 链接时默认写 11，不一致的话每个目标文件都要警告一次
 export MACOSX_DEPLOYMENT_TARGET=27.0
 # private_mac_apis：右下角入口的网页要透明，macOS 没有公开的办法
-go build -tags production,private_mac_apis -trimpath -ldflags "-s -w '-extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -Wl,-no_warn_duplicate_libraries,-no_adhoc_codesign'" -o "$APP/Contents/MacOS/Deck" .
+go build -tags production,private_mac_apis -trimpath -ldflags "-s -w '-extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -Wl,-no_warn_duplicate_libraries,-no_adhoc_codesign'" -o "$APP/Contents/MacOS/Deck" ./shell
 (cd wsl && go build -trimpath -ldflags '-s -w' -o "$OLDPWD/$APP/Contents/Resources/bin/deck" .)
 SET=$(mktemp -d)/icon.iconset
 mkdir "$SET"

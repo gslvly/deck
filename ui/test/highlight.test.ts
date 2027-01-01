@@ -15,7 +15,7 @@ import { colorsOf, grammars, openDocument } from '../tools/packs-node.mts'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const SAMPLES: Record<string, string> = {
-  go: read('../../transfer.go'), typescript: read('../src/tree.ts'), vue: read('samples/member-list.vue'),
+  go: read('../../shell/transfer.go'), typescript: read('../src/tree.ts'), vue: read('samples/member-list.vue'),
 }
 const whole = (text: string) => [{ from: 0, to: text.length }]
 

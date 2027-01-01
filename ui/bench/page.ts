@@ -4,7 +4,7 @@ import { highlightSelectionMatches, openSearchPanel, search, SearchQuery, setSea
 import { EditorState } from '@codemirror/state'
 import { drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
 import { vscodeKeymap } from '@replit/codemirror-vscode-keymap'
-import go from '../../transfer.go?raw'
+import go from '../../shell/transfer.go?raw'
 import ts from '../src/tree.ts?raw'
 import { editing } from '../src/editing/index.ts'
 import { highlight } from '../src/highlight/extension.ts'
