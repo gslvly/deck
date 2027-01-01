@@ -23,8 +23,8 @@ export class TerminalView {
     autoFocus: false, copyOnSelect: false, onLinkActivate: (url) => void Browser.OpenURL(url),
   })
   private fit = new FitAddon()
-  /** 正在补几段输出。补的时候终端的应答、改大小都不往外报 */
-  private replaying = 0
+  /** 正在补输出。补的时候终端的应答、改大小都不往外报 */
+  private replaying = false
 
   constructor(parent: HTMLElement, private onInput: (d: string) => void, onResize: (cols: number, rows: number) => void) {
     this.el.className = 'term'
@@ -41,7 +41,7 @@ export class TerminalView {
       e.stopPropagation()
       if (!this.copy()) void this.paste()
     }, true)
-    new ResizeObserver(() => { if (!this.replaying) this.fit.fit() }).observe(this.el)
+    new ResizeObserver(() => this.fit.fit()).observe(this.el)
     this.fit.fit()
   }
 
@@ -50,13 +50,14 @@ export class TerminalView {
     if (on) this.term.focus()
   }
 
-  /** 补上断线时错过的输出，画完才返回。里面的查询早就回答过了，终端这次的应答不能再发出去 */
-  async replay({ d, cols, rows, reset }: Missed) {
-    this.replaying++
-    if (reset) this.term.resize(cols, rows) // 按当时的大小画，画完再重排
-    await new Promise<void>((done) => this.term.write((reset ? '\x1bc' : '') + d, done))
-    if (this.replaying === 1) this.fit.fit()
-    this.replaying--
+  /** 补上断线时错过的输出。里面的查询早就回答过了，终端这次的应答不能再发出去。
+   *  write 不带回调才会当场解析完；带了就排到后面，紧跟着的新输出里的应答也会被吞掉 */
+  replay({ d, cols, rows, reset }: Missed) {
+    this.replaying = true
+    if (reset) this.term.resize(cols, rows) // 按当时的大小写，写完再重排
+    this.term.write((reset ? '\x1bc' : '') + d)
+    this.fit.fit()
+    this.replaying = false
   }
 
   dispose() {
@@ -66,7 +67,6 @@ export class TerminalView {
 
   /** 返回 false = 自己处理了，不交给终端 */
   private key(e: KeyboardEvent): boolean {
-    if (e.isComposing) return true
     const plain = !e.altKey && !e.metaKey
     const run = (fn: () => void) => {
       e.preventDefault()

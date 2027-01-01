@@ -25,7 +25,7 @@ export class Stage {
   private height = 0
   private density = 1
 
-  /** 显卡重启、终端开得太多时，浏览器会收走画布，过后再还。这中间画不了 */
+  /** 显卡重启时，浏览器会收走画布，过后再还。这中间画不了 */
   onLost = () => {}
   onBack = () => {}
 

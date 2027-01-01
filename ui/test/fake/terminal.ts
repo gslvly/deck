@@ -7,6 +7,6 @@ export class TerminalView {
   gone = false
   term = { cols: 80, rows: 24, write: (d: string) => { this.written += d }, focus() {} }
   show(on: boolean) { this.shown = on }
-  async replay({ d, reset }: Missed) { this.written = reset ? d : this.written + d }
+  replay({ d, reset }: Missed) { this.written = reset ? d : this.written + d }
   dispose() { this.gone = true }
 }

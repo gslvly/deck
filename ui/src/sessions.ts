@@ -233,7 +233,8 @@ export class Sessions {
       return
     }
     if (stale()) return
-    void s.view.replay(missed).then(() => this.resize(s)) // 断线时窗口可能改过大小
+    s.view.replay(missed)
+    this.resize(s) // 断线时窗口可能改过大小
     this.inbox.open(s.sid, missed.at).forEach((d) => s.view.term.write(d))
   }
 
