@@ -75,7 +75,6 @@ export async function runSelfTest(part: string, bridge: Bridge, fleet: Fleet, st
     const { term } = s.view
     await until('提示符', () => text(s).trim() !== '')
     out.promptMs = Date.now() - started
-    out.renderer = s.view.renderer
     out.size = `${term.cols}x${term.rows}`
     if (flat()) throw new Error('标题栏没画出光')
     await sleep(1500)

@@ -1,4 +1,3 @@
-import '@xterm/xterm/css/xterm.css'
 import { Browser } from '@wailsio/runtime'
 import './base.css'
 import './top.css'

@@ -50,18 +50,16 @@ export async function vineTest(row: HTMLElement) {
   await until('鼠标停着，光点接着跑下一趟', () => !resting(), 3000)
 }
 
-/** 浏览器收走画布时会在原处画白底和哭脸：标题栏和终端上的都要藏起来，还回来再露出来接着画 */
+/** 浏览器收走画布时会在原处画白底和哭脸：要藏起来，还回来再露出来接着画。只有 WebGL 的会被收走，终端的不是 */
 export async function lostTest(shot: () => Promise<unknown>) {
-  const all = [bar().querySelector('canvas')!, ...document.querySelectorAll<HTMLCanvasElement>('.term.active canvas')]
-  const lit = all.flatMap((el) => { const gl = el.getContext('webgl2'); return gl ? [{ el, gl, power: gl.getExtension('WEBGL_lose_context')! }] : [] })
-  if (lit.length !== 2) throw new Error(`应该有标题栏、终端两块画布，找到 ${lit.length} 块`)
-  const seen = () => lit.filter(({ el }) => getComputedStyle(el).visibility === 'visible').length
-  for (const { power } of lit) power.loseContext()
+  const canvas = bar().querySelector('canvas')!, gl = canvas.getContext('webgl2')!, power = gl.getExtension('WEBGL_lose_context')!
+  const seen = () => getComputedStyle(canvas).visibility === 'visible'
+  power.loseContext()
   await until('标题栏换成不带光的样子', flat, 2000)
   await shot()
   if (seen()) throw new Error('收走的画布还露着')
-  for (const { power } of lit) power.restoreContext()
-  await until('画布还回来', () => !flat() && seen() === 2 && lit.every(({ gl }) => !gl.isContextLost()), 2000)
+  power.restoreContext()
+  await until('画布还回来', () => !flat() && seen() && !gl.isContextLost(), 2000)
   await sleep(300)
   if (bright(await ring()) <= 40) throw new Error('画布还回来以后没接着画')
 }

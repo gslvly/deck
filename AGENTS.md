@@ -1,6 +1,6 @@
 # Deck（Go + Web 重做版）
 
-Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite + xterm.js，不用前端框架）+ WSL 端 `deck bridge`。
+Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite + ghostty-web，不用前端框架）+ WSL 端 `deck bridge`。
 旧 WPF 版已删：功能长什么样、踩过什么坑看 `docs/DESIGN-wpf.md`，源码在 `master` 分支，新版在 `main`。
 
 ## 结构
@@ -24,7 +24,7 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - `sshtest/` 是测试用的服务器，家目录是临时的，单测和 `verify.sh places` 都用它。
   - 本机起不来程序就退出；服务器起不来只在它那一组里说，不能挡住窗口出现，也不能让程序退出。
   - `bridge --keep` 只是转接，终端在服务器上的常驻进程里（`wsl/` 的 `keep.go` 等），断开也不结束。断了以后重连、装 `deck`、对上会话和提醒归 `link.go`；提醒带编号，靠它不重复弹。
-  - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候 xterm 的自动应答不能发出去。
+  - 重连时页面用 `attach` 补输出，`at` 是那头一共出了多少字节。补的时候终端的自动应答不能发出去。
   - 自带的 Linux 版 `deck` 由 `scripts/remote.sh` 编进 `remote/`，两个构建脚本都会先跑它；连接时比对 SHA-256，不一样就重装。
   - 传文件（`courier.go`、`tarball.go`）用另一条连接跑 `tar`，不占打字那条。服务器给的文件名不能信，解开时用 `os.Root`。
 - 目录树里哪些被 git 忽略由 `wsl/ignore.go` 直接问 `git check-ignore`，不自己解析规则；问不到就不标。最暗的只给它们，点开头的只淡一点。
@@ -39,7 +39,9 @@ Windows 外壳（Go + Wails v3，WebView2）+ 界面（`ui/`，TypeScript + Vite
   - 两台机器之间由 `ferry.go` 把两头的 `tar` 直接接起来，不在 Windows 盘上落地，不然权限、链接会丢。中间过一遍 `relay`，名字不对的拦下。
   - 正在传的都登记在 `jobs.go`，侧栏底下（`ui/src/jobs.ts`）显示进度，能停。
 - 界面里 `platform.ts` 只管按键和叫法，不代表 bridge 在哪。
-- 输入法打的字，xterm 弄错的在外面补：`typed-rest.ts` 清掉框里剩下的，`mac-typing.ts` 管 Mac 上先到的字和拼音里的空格。升级 xterm 时看一眼上游修好没有，修好了就删。
+- 终端用 ghostty-web（Ghostty 的核心编成 WASM，接口仿 xterm.js），装的是预览版，`package.json` 里写死版本，升级前先试输入法。
+  - 它用普通画布画，不走 WebGL。没在看的终端由 `style.css` 挪到屏外，它看自己没露出来就不画；不能改成 `display: none`，那样量不出大小。
+  - 输入法的字它自己管，外面只补两处：`pinyin.ts` 去掉拼音切到英文时带的空格，`terminal.ts` 让 Mac 上 ⌥ 打的符号不多带 ESC。
 - macOS 用 `scripts/build-mac.sh` 构建。必须带 `private_mac_apis` 标签，不然右下角入口的透明画布会变成一大块灰，挡住屏幕。
 - 安装用 `scripts/install.sh`：装成 `Programs\Deck\Deck.exe`，接替旧版的快捷方式和右键菜单；连哪个发行版、用哪个 deck 写在旁边的 `config.json`。
 - 图标在 `rsrc_windows_amd64.syso` 里，编译时自动带上；换图标用 `go-winres simply --arch amd64 --manifest none --icon assets/icon.png --out rsrc` 重新生成。

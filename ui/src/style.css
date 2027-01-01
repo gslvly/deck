@@ -14,10 +14,9 @@ body { display: flex; flex-direction: column; }
 .screen.dyed::after { content: ''; position: absolute; z-index: 2; inset: 0; padding: 1.5px; border-radius: inherit; corner-shape: inherit; background: radial-gradient(70% 90% at 0 0, var(--m), color-mix(in srgb, var(--m2) 70%, transparent) 45%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
 
 #terms { flex: 1; min-width: 0; overflow: hidden; }
-.term { position: absolute; inset: 11px 3px 7px 14px; visibility: hidden; }
-.term.active { visibility: visible; }
-/* xterm 自己画的滚动条，瘦到和别处一样 */
-.term .scrollbar > .slider { left: 5px !important; width: 6px !important; border-radius: 3px; }
+/* 没在看的挪到屏外：终端看自己露没露出来，挪走了就不画，大小还跟着窗口变 */
+.term { position: absolute; inset: 11px 3px 7px 14px; visibility: hidden; translate: 0 -200%; }
+.term.active { visibility: visible; translate: none; }
 
 #empty { position: absolute; inset: 0; overflow: hidden; }
 #empty canvas { position: absolute; left: 0; top: 0; }

@@ -141,7 +141,7 @@ scripts/build-mac.sh --install   # 再装到 ~/Applications，deck 命令放到 
 
 ## 开发
 
-Windows 外壳用 Go 和 [Wails v3](https://v3.wails.io/)，界面用 TypeScript 和 [xterm.js](https://xtermjs.org/)、[CodeMirror](https://codemirror.net/)，跑终端的那头（WSL、本机、服务器）是 `wsl/` 里单独的 Go 程序。结构和规范见 [AGENTS.md](AGENTS.md)。
+Windows 外壳用 Go 和 [Wails v3](https://v3.wails.io/)，界面用 TypeScript 和 [ghostty-web](https://github.com/coder/ghostty-web)、[CodeMirror](https://codemirror.net/)，跑终端的那头（WSL、本机、服务器）是 `wsl/` 里单独的 Go 程序。结构和规范见 [AGENTS.md](AGENTS.md)。
 
 ```sh
 go vet ./... && go test -race ./...
