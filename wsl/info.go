@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 )
@@ -17,7 +18,7 @@ type aliveInfoItem struct {
 	Fg    *string `json:"fg"`
 	Busy  bool    `json:"busy"`
 	Shell string  `json:"shell"`
-	Title string  `json:"title"` // terminal title set by the current foreground program, "" if none
+	Title string  `json:"title"` // 前台程序的标题：自己设的窗口标题优先，没有就用报状态时带的
 	// 前台程序自己报的状态（OSC 7501），没报过是空；Keys 见 ReadsKeys
 	Status string `json:"status"`
 	Keys   bool   `json:"keys"`
@@ -64,8 +65,9 @@ func inspectSessionProc(s *ptySession) aliveInfoItem {
 	}
 
 	item.Busy = true
-	item.Title = s.TitleFor(tpgid)
-	item.Status, item.Keys = s.status.For(tpgid), s.ReadsKeys()
+	status, title := s.status.For(tpgid)
+	item.Title = cmp.Or(s.TitleFor(tpgid), title)
+	item.Status, item.Keys = status, s.ReadsKeys()
 	fgPID := tpgid
 	fg := "?"
 	if isProcMissingOrZombie(fgPID) {

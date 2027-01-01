@@ -31,8 +31,8 @@ type oscScanner struct {
 	buf      []byte
 	overflow bool
 	onNotify func(oscNotification)
-	onTitle  func(string)                   // optional; empty string = title cleared
-	onStatus func(state string, query bool) // optional; see parseOSCStatus
+	onTitle  func(string)                          // optional; empty string = title cleared
+	onStatus func(state, title string, query bool) // optional; see parseOSCStatus
 }
 
 func newOSCScanner(onNotify func(oscNotification)) *oscScanner {
@@ -111,9 +111,9 @@ func (s *oscScanner) finish() {
 		}
 		return
 	}
-	if state, query, ok := parseOSCStatus(payload); ok {
+	if state, title, query, ok := parseOSCStatus(payload); ok {
 		if s.onStatus != nil {
-			s.onStatus(state, query)
+			s.onStatus(state, title, query)
 		}
 		return
 	}
@@ -128,13 +128,17 @@ func parseOSCTitle(payload string) (string, bool) {
 	if !ok || (code != "0" && code != "2") {
 		return "", false
 	}
-	title := strings.Map(func(r rune) rune {
+	return oneLineTitle(rest), true
+}
+
+// oneLineTitle 去掉标题里的换行和控制字符。
+func oneLineTitle(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, strings.ToValidUTF8(rest, ""))
-	return strings.TrimSpace(title), true
+	}, strings.ToValidUTF8(s, "")))
 }
 
 // ConEmu / Windows Terminal OSC 9 subcommands (e.g., 9;4;... progress bar, 9;9;... cwd).

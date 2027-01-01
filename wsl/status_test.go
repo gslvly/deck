@@ -23,6 +23,7 @@ const (
 	claudeBlocked = "7501;state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBnaXQgc3Rhc2ggZHJvcA=="
 	codexWorking  = "7501;state=working:app=codex"
 	codexBlocked  = "7501;state=blocked:app=codex:kind=permission"
+	agyIdle       = "7501;state=idle:app=antigravity:title=5L+u5aSN55m75b2VCui2heaXtg" // agy 1.6.7 的格式，标题换过
 	codexApproval = "9;Approval requested: touch /tmp/deck-bypass-fix/cx.txt"
 	codexAnswer   = "9;改好了。请确认一下是否符合预期，需要的话我再调整 permission 部分。"
 	claudeIdle    = "9;Claude is waiting for your input"
@@ -30,23 +31,26 @@ const (
 
 func TestParseOSCStatus(t *testing.T) {
 	for _, c := range []struct {
-		payload, state string
-		query, ok      bool
+		payload, state, title string
+		query, ok             bool
 	}{
-		{"7501;?", "", true, true},
-		{claudeWorking, "working", false, true},
-		{claudeBlocked, "blocked", false, true},
-		{"7501;state=blocked:app=claude-code:kind=question:msg=TUNQIGlucHV0OiBlbA==", "blocked", false, true},
-		{codexBlocked, "blocked", false, true},
-		{"7501;state=done:app=codex", "done", false, true},
-		{"7501;state=clear", "", false, true},
-		{"7501;state=working:app=claude-code:id=a1327b1d79a1163f9:title=eA==", "", false, false}, // 子代理的
-		{"7501;state=dancing", "", false, false},
-		{codexApproval, "", false, false},
+		{"7501;?", "", "", true, true},
+		{claudeWorking, "working", "", false, true},
+		{claudeBlocked, "blocked", "", false, true},
+		{"7501;state=blocked:app=claude-code:kind=question:msg=TUNQIGlucHV0OiBlbA==", "blocked", "", false, true},
+		{codexBlocked, "blocked", "", false, true},
+		{"7501;state=done:app=codex", "done", "", false, true},
+		{"7501;state=clear", "", "", false, true},
+		{"7501;state=working:app=claude-code:id=a1327b1d79a1163f9:title=eA==", "", "", false, false}, // 子代理的
+		{agyIdle, "idle", "修复登录 超时", false, true},                                                    // 补不补等号都行，换行压成空格
+		{agyIdle + "==", "idle", "修复登录 超时", false, true},
+		{"7501;state=idle:app=x:title=%%%", "idle", "", false, true}, // 标题坏了，状态照样算
+		{"7501;state=dancing", "", "", false, false},
+		{codexApproval, "", "", false, false},
 	} {
-		state, query, ok := parseOSCStatus(c.payload)
-		if state != c.state || query != c.query || ok != c.ok {
-			t.Errorf("%s：得到 %q %v %v", c.payload, state, query, ok)
+		state, title, query, ok := parseOSCStatus(c.payload)
+		if state != c.state || title != c.title || query != c.query || ok != c.ok {
+			t.Errorf("%s：得到 %q %q %v %v", c.payload, state, title, query, ok)
 		}
 	}
 }
@@ -55,15 +59,18 @@ func TestProgramStatusBelongsToItsProgram(t *testing.T) {
 	var p programStatus
 	set := func(state string, wantChanged, wantResolved bool) {
 		t.Helper()
-		if changed, resolved := p.Set(state, 1); changed != wantChanged || resolved != wantResolved {
+		if changed, resolved := p.Set(state, "标题", 1); changed != wantChanged || resolved != wantResolved {
 			t.Errorf("%s：变了 %v，有结果 %v", state, changed, resolved)
 		}
 	}
 	set("working", true, false)
 	set("working", false, false) // 只换了说明，不用再通知
 	set("blocked", true, false)
-	if p.For(1) != "blocked" || p.For(2) != "" {
-		t.Error("状态只对报它的程序有效")
+	if state, title := p.For(1); state != "blocked" || title != "标题" {
+		t.Errorf("得到 %q %q", state, title)
+	}
+	if state, title := p.For(2); state != "" || title != "" {
+		t.Error("状态和标题只对报它的程序有效")
 	}
 	set("working", true, true) // 只在不再等用户的那一下算有结果
 	set("done", true, false)
@@ -246,6 +253,13 @@ func TestInfoTellsWhetherProgramIsWorking(t *testing.T) {
 	b.waitEvent(2*time.Second, func(m rawMsg) bool { return m.Type == "status" && m.Sid == b.sid })
 	until("闲着", func(i aliveInfoItem) bool { return i.Busy && i.Status == "idle" })
 	until("退出后不留着", func(i aliveInfoItem) bool { return !i.Busy && i.Status == "" })
+
+	// 标题（甲、乙、窗口）：只在状态里带的也认，每次报都换成新的；自己设了窗口标题的用窗口标题
+	run(`sh -c 'printf "\033]7501;state=idle:app=x:title=55Sy\007"; sleep 0.5; printf "\033]7501;state=idle:app=x:title=5LmZ\007"; sleep 0.5; printf "\033]2;win\007"; sleep 0.5'`)
+	until("状态里带的标题", func(i aliveInfoItem) bool { return i.Title == "甲" })
+	until("换了标题", func(i aliveInfoItem) bool { return i.Title == "乙" && i.Status == "idle" })
+	until("窗口标题优先", func(i aliveInfoItem) bool { return i.Title == "win" })
+	until("退出后标题不留着", func(i aliveInfoItem) bool { return !i.Busy && i.Title == "" })
 
 	run("bash --norc --noprofile")
 	until("里面又开了个 bash，停在提示符上", func(i aliveInfoItem) bool { return i.Busy && i.Fg != nil && *i.Fg == "bash" && i.Keys })

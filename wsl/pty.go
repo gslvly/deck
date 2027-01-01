@@ -189,7 +189,8 @@ func (s *ptySession) Hooked() bool {
 
 // Status 是前台程序自己报的状态，没报过就是空。
 func (s *ptySession) Status() string {
-	return s.status.For(s.foregroundPgid())
+	state, _ := s.status.For(s.foregroundPgid())
+	return state
 }
 
 type ptyManager struct {
@@ -311,10 +312,10 @@ func (m *ptyManager) readLoop(s *ptySession) {
 		})
 	)
 	osc.onTitle = s.SetTitle
-	osc.onStatus = func(state string, query bool) {
+	osc.onStatus = func(state, title string, query bool) {
 		if query {
 			s.EnqueueWrite([]byte(statusQueryReply))
-		} else if changed, resolved := s.status.Set(state, s.foregroundPgid()); changed && m.onStatus != nil {
+		} else if changed, resolved := s.status.Set(state, title, s.foregroundPgid()); changed && m.onStatus != nil {
 			m.onStatus(s.sid, resolved)
 			if s.crew != nil {
 				s.crew.Status(state)

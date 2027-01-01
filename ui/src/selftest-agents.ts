@@ -48,6 +48,11 @@ export async function agentsTest(bridge: Bridge, sessions: Sessions, out: Record
   report(shop, 'working')
   report(blog, 'working')
   await until('干活的算上', () => sign() === '3 运行中' && !!agent('codex').querySelector('.dot.busy'), 1200)
+  // agy 不设窗口标题，只在报状态时带上
+  report(blog, 'working:title=5YaZ5pyI5oql')
+  await until('状态里带的标题', () => agent('写月报')?.querySelector('.where')!.textContent!.includes('codex') && rows().length === 2)
+  report(blog, 'working')
+  await until('标题撤掉了', () => rows()[1] === 'codex|web|')
   check('普通终端不该有选中的智能体', !$('.agent.current') && group(BLOG).classList.contains('current'))
 
   // 点一下切到它的工作台和标签
